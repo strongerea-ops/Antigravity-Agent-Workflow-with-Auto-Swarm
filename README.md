@@ -15,6 +15,8 @@
 Think of this kit as an **instruction manual, team structure, and safety net** for your AI assistant in **Antigravity**.  
 Even if you are **not a programmer**, you can drop these files into any project folder so your AI assistant works in an organized, safe, and easy-to-follow way instead of making sudden, risky changes.
 
+![End-to-End Process Flowchart — Antigravity Agent Workflow](./.github/assets/workflow-flowchart-en.jpg)
+
 ### What It Does for You
 
 - **Day-1 Initial Setup Wizard (Language, 4 Task Profiles & Optional `.diff`):** On first launch, the assistant presents **one clickable `ask_question` wizard** to pick: (1) your preferred language (`English`, `Thai`, `Japanese`, `Chinese`, or any language), (2) your **workflow profile matching the nature of the task** (`1. Coding` | `2. Visual & Video` | `3. Docs & Data Analysis` | `4. All-in-one` — automatically deploying the right agents, least-privilege tools, and tailored skills), and (3) **optional `.diff` saving** (choose whether to save code-editing `.diff` documents under `artifacts/diffs/`). Internal rules stay in English to save tokens while replies use plain, everyday words.
@@ -47,6 +49,11 @@ Even if you are **not a programmer**, you can drop these files into any project 
 | Run all health checks in one command | `workflow_ops.py inspect --mode quick` | Runs workflow audit + self-tests (+ optional reusable `--tool` scripts) |
 
 *(Note: Clicking a workflow command like `/handoff` or `/vibe` runs it immediately. Built-in Antigravity commands like `/compact` or `/plan` must be typed directly into the chat box followed by pressing `Enter`.)*
+
+<p align="center">
+  <img src="./.github/assets/memory-context-usage.jpg" alt="Memory Context Usage & Quota Pie Charts" width="380" /><br/>
+  <sub><b>Live Memory Context Usage &amp; Quota Monitor</b> — zero-token side pane plugin (4-level alerts: Normal / Warning / High / Critical)</sub>
+</p>
 
 ### 1-Minute Auto-Install (No Technical Background Needed!)
 
@@ -105,7 +112,7 @@ Antigravity-Agent-Workflow-with-Auto-Swarm/
 ├── .gitignore                             # Keeps local backups, scratch files & secrets out of Git
 ├── .github/
 │   ├── FUNDING.yml                        # GitHub Sponsor button (Ko-fi)
-│   ├── assets/                            # Sponsor QR codes (Ko-fi & PromptPay)
+│   ├── assets/                            # GitHub-only images (flowchart, context meter screenshot & sponsor QR codes)
 │   ├── workflows/ci.yml                   # Automated CI checks (Linux & Windows)
 │   ├── ISSUE_TEMPLATE/                    # Bug report & feature request templates
 │   └── PULL_REQUEST_TEMPLATE.md           # PR verification checklist
@@ -174,6 +181,8 @@ This project is licensed under the **GNU General Public License v3.0 (GPL-3.0)**
 ลองนึกภาพชุดไฟล์นี้เป็น **“คู่มือการทำงาน + ทีมผู้ช่วย + ระบบกันพลาด”** สำหรับ AI ในแอป **Antigravity**  
 แม้คุณจะ **ไม่เคยเขียนโปรแกรมมาก่อน** ก็นำชุดนี้ไปวางในโฟลเดอร์โปรเจกต์ได้ทันที เพื่อให้ AI ทำงานเป็นขั้นเป็นตอน อธิบายเข้าใจง่าย ขอความเห็นชอบก่อนแก้ และสำรองไฟล์ไว้ให้เสมอ ไม่แก้ไฟล์มั่วจนงานพัง
 
+![แผนภาพขั้นตอนการทำงานตั้งแต่ต้นจนจบ — Antigravity Agent Workflow](./.github/assets/workflow-flowchart-en.jpg)
+
 ### สิ่งที่ระบบนี้ช่วยคุณได้ทันที
 
 - **ตั้งค่าเริ่มต้นครบจบในเมนูเดียว (ภาษา, สายงาน 4 แบบ & ตัวเลือก `.diff`):** เมื่อเปิดแชตครั้งแรก AI จะเด้งเมนูคลิก 1 ชุดให้เลือก: (1) ภาษาที่อยากใช้คุยและบันทึกเอกสาร, (2) **สายงานเวิร์กโฟลว์ตามลักษณะงาน** (`1. Coding` | `2. Visual & Video` | `3. Docs & Data Analysis` | `4. All-in-one` — ปรับทีมเอเจนต์ สิทธิ์เครื่องมือ และสกิลให้ตรงสายงานอัตโนมัติ), และ (3) **ตัวเลือกบันทึกเอกสาร `.diff`** ว่าจะให้เซฟไฟล์สรุปการแก้โค้ดลง `artifacts/diffs/` หรือข้ามไปเลย โดยคงกติกาเบื้องหลังเป็นอังกฤษเพื่อประหยัดความจำ AI แต่คุยกับคุณด้วยภาษาธรรมดาที่อ่านเข้าใจง่าย
@@ -206,6 +215,11 @@ This project is licensed under the **GNU General Public License v3.0 (GPL-3.0)**
 | ตรวจสุขภาพเวิร์กโฟลว์และชุดทดสอบในคำสั่งเดียว | `workflow_ops.py inspect --mode quick` | รันตรวจโครงสร้าง + เทสต์ตัวเอง (+ สคริปต์เสริมใน `artifacts/tools/`) |
 
 *(หมายเหตุ: คำสั่งของเวิร์กโฟลว์ เช่น `/handoff` หรือ `/vibe` คลิกจากเมนูแล้ว AI รันต่อให้ทันที ส่วนคำสั่งหลักของแอป Antigravity เช่น `/compact` หรือ `/plan` ผู้ใช้พิมพ์ลงในช่องแชตแล้วกดปุ่ม `Enter` ด้วยตนเองครับ)*
+
+<p align="center">
+  <img src="./.github/assets/memory-context-usage.jpg" alt="หน้าต่างปลั๊กอิน Memory Context Usage และกราฟวงกลม Quota" width="380" /><br/>
+  <sub><b>ปลั๊กอิน Memory Context Usage &amp; Quota Monitor</b> — แสดง Token และโควตาแบบเรียลไทม์ไม่กินโควตาโมเดล (เตือน 4 ระดับ: ปกติ / เตือน / สูง / วิกฤต)</sub>
+</p>
 
 ### ติดตั้งอัตโนมัติใน 1 นาที (ไม่ต้องมีพื้นฐานเทคนิค!)
 
