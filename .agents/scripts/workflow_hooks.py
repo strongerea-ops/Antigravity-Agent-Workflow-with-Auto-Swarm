@@ -726,18 +726,18 @@ def classify_context_usage(
     if raw_pct >= red_pct:
         level = "red"
         emoji = "🔴"
-        label = "Critical (Red ≥80%)"
-        advice = "Near context limit — start `/handoff` immediately"
+        label = "Critical (≥80%)"
+        advice = "Critical context usage — start `/handoff` immediately"
     elif raw_pct >= orange_pct:
         level = "orange"
         emoji = "🟠"
-        label = "Orange (≥60%)"
-        advice = "Orange threshold reached — run `/handoff` or type `/compact`"
+        label = "High (≥60%)"
+        advice = "High context usage — run `/handoff` or type `/compact`"
     elif raw_pct >= yellow_pct or safe_used >= warn_tokens:
         level = "yellow"
         emoji = "🟡"
-        label = "Warning: Approaching Orange (≥450K / 45%)"
-        advice = "Approaching 60% orange threshold — prepare `/handoff`"
+        label = "Warning (≥450K / 45%)"
+        advice = "Approaching 60% High threshold — prepare `/handoff`"
     else:
         level = "green"
         emoji = "🟢"

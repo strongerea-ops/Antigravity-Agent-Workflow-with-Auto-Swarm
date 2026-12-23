@@ -1708,9 +1708,12 @@ def run_install_context_plugin(
                 raise ValueError(
                     f"Refusing to overwrite non-empty directory that is not an existing context-meter plugin: {target}"
                 )
-        shutil.rmtree(target)
+        try:
+            shutil.rmtree(target)
+        except PermissionError:
+            pass
     target.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(src, target)
+    shutil.copytree(src, target, dirs_exist_ok=True)
     print(f"[Plugin Installed] {target}")
     print("Restart Antigravity once, then open the 'Memory Context Usage' tab in the side pane.")
     return target

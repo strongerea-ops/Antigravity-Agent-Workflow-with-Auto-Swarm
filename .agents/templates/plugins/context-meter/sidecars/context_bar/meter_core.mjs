@@ -41,22 +41,22 @@ export function classifyUsage(usedTokens, capacity = DEFAULT_CAPACITY) {
   let level = 'green';
   let label = 'Normal';
   let labelTh = 'ปกติ';
-  let adviceTh = 'บริบทปลอดภัย • เตือนที่ 450K/45% → ส้ม 60% → แดง 80%';
+  let adviceTh = 'บริบทปกติ • เตือนที่ 450K/45% → มาก 60% → วิกฤต 80%';
   if (rawPct >= RED_PCT) {
     level = 'red';
     label = 'Critical (≥80%)';
     labelTh = 'วิกฤต';
-    adviceTh = 'ใกล้เพดานบริบท แนะนำหยุดงานใหญ่และรัน /handoff ทันที';
+    adviceTh = 'บริบทวิกฤต แนะนำหยุดงานใหญ่และรัน /handoff ทันที';
   } else if (rawPct >= ORANGE_PCT) {
     level = 'orange';
-    label = 'Orange (≥60%)';
-    labelTh = 'ระดับส้ม';
-    adviceTh = 'ถึงระดับส้มแล้ว แนะนำเริ่ม /handoff หรือพิมพ์ /compact';
+    label = 'High (≥60%)';
+    labelTh = 'มาก';
+    adviceTh = 'ใช้ความจำมากแล้ว (≥60%) แนะนำเริ่ม /handoff หรือพิมพ์ /compact';
   } else if (rawPct >= YELLOW_PCT || safeUsed >= WARN_TOKENS) {
     level = 'yellow';
     label = 'Warning (≥450K / 45%)';
-    labelTh = 'ใกล้ส้ม';
-    adviceTh = 'ผ่าน 450K/45% กำลังเข้าใกล้ระดับส้ม (60%) แนะนำเตรียม /handoff';
+    labelTh = 'เตือน';
+    adviceTh = 'เตือน: ผ่าน 450K/45% กำลังเข้าใกล้ระดับมาก (60%) แนะนำเตรียม /handoff';
   }
 
   return {
