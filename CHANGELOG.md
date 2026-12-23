@@ -10,6 +10,13 @@
 
 All notable changes to **Antigravity Agent Workflow with Auto-Swarm** are documented in this file in reverse chronological order.
 
+### [v1.9.1] — 2026-12-23 — Windows `cp1252` Console Encoding Fix for `context-usage`
+
+#### Fixed
+- **Encoding-Safe Console Printing (`workflow_ops.py`):** Added `_safe_print()` in `run_context_usage()` so direct Python/unittest calls under legacy Windows `cp1252` stdout (including `windows-latest` GitHub Actions CI) fall back safely without raising `UnicodeEncodeError` while preserving full UTF-8 emoji/bar rendering on UTF-8 terminals.
+
+---
+
 ### [v1.9.0] — 2026-12-23 — 4-Level Memory Context Usage Meter, Live Context & Quota Pie-Chart Sidecar Plugin & Canonical Workflow Version Metadata
 
 #### Added
@@ -127,6 +134,13 @@ All notable changes to **Antigravity Agent Workflow with Auto-Swarm** are docume
 ## ภาษาไทย
 
 บันทึกการเปลี่ยนแปลงสำคัญทั้งหมดของโปรเจกต์ **Antigravity Agent Workflow with Auto-Swarm** เรียงจากรุ่นล่าสุดลงไปครับ
+
+### [v1.9.1] — 2026-12-23 — แก้ไขปัญหา Windows `cp1252` Console Encoding สำหรับคำสั่ง `context-usage`
+
+#### แก้ไข (Fixed)
+- **การพิมพ์ผลลัพธ์อย่างปลอดภัยต่อ Encoding (`workflow_ops.py`):** เพิ่ม `_safe_print()` ใน `run_context_usage()` เพื่อป้องกัน `UnicodeEncodeError` เมื่อเรียกฟังก์ชันตรงภายใต้ stdout แบบ `cp1252` ของ Windows (รวมถึง `windows-latest` GitHub Actions CI) โดยยังคงแสดง emoji และแถบสีเต็มรูปแบบบนเทอร์มินัล UTF-8
+
+---
 
 ### [v1.9.0] — 2026-12-23 — แถบ Memory Context Usage 4 ระดับสี, ปลั๊กอินแผงข้างกราฟวงกลม Context & Quota และข้อมูลเวอร์ชันมาตรฐาน (`.agents/version.json`)
 

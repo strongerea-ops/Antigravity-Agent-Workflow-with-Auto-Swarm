@@ -1605,6 +1605,14 @@ def _resolve_transcript_for_cli(
     return None
 
 
+def _safe_print(text: str) -> None:
+    try:
+        print(text)
+    except UnicodeEncodeError:
+        enc = getattr(sys.stdout, "encoding", None) or "ascii"
+        print(text.encode(enc, errors="replace").decode(enc, errors="replace"))
+
+
 def run_context_usage(
     transcript: Optional[Path] = None,
     conversation_id: Optional[str] = None,
@@ -1626,11 +1634,11 @@ def run_context_usage(
         explicit_capacity=capacity,
     )
     if json_output:
-        print(json.dumps(usage, indent=2, ensure_ascii=False))
+        _safe_print(json.dumps(usage, indent=2, ensure_ascii=False))
     elif not usage.get("available"):
-        print(f'[Context Usage] Unavailable: {usage.get("reason", "unknown")}')
+        _safe_print(f'[Context Usage] Unavailable: {usage.get("reason", "unknown")}')
     else:
-        print(workflow_hooks.render_context_usage_markdown(usage))
+        _safe_print(workflow_hooks.render_context_usage_markdown(usage))
     return usage
 
 

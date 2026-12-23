@@ -1,5 +1,5 @@
 # {{PROJECT_NAME}} — Lean Workflow Root Index
-> **Workflow:** `Antigravity Agent Workflow with Auto-Swarm` `v1.9.0` ([.agents/version.json](./.agents/version.json))
+> **Workflow:** `Antigravity Agent Workflow with Auto-Swarm` `v1.9.1` ([.agents/version.json](./.agents/version.json))
 
 > **Setup:** On first launch, run the clickable Initial Setup Wizard (`python .agents/scripts/workflow_ops.py setup --lang "<Lang>" --profile <coding|visual-video|docs-data|all-in-one> --save-diff <on|off>`). Check blanks with `check-placeholders`; see [MANUAL_EN.md](./MANUAL_EN.md) or [MANUAL_TH.md](./MANUAL_TH.md).
 
