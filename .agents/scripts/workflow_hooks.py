@@ -9,6 +9,7 @@ camelCase JSON stdin/stdout and Pure Python 3.10+ Standard Library.
 import argparse
 import hashlib
 import json
+import os
 import re
 import shlex
 import sys
@@ -62,6 +63,16 @@ FORBIDDEN_COMMAND_PATTERNS: List[Tuple[str, str]] = [
         "Command blocked by project forbidden-command policy in .agents/scripts/workflow_hooks.py",
     ),
 ]
+
+CONTEXT_DEFAULT_CAPACITY = 1_000_000
+CONTEXT_WARN_TOKENS = 450_000
+CONTEXT_YELLOW_PCT = 45.0
+CONTEXT_ORANGE_PCT = 60.0
+CONTEXT_RED_PCT = 80.0
+CONTEXT_BAR_WIDTH = 20
+CONTEXT_LEVEL_RANK = {"none": 0, "green": 0, "yellow": 1, "orange": 2, "red": 3}
+CONTEXT_TAIL_BYTES = 262_144
+CONTEXT_STATE_FILENAME = ".context_meter_state.json"
 
 BUILTIN_GIT_BRANCH_RE = re.compile(
     r"\bgit\s+(?:checkout\s+(?:-[bB]|--orphan)\b|switch\s+(?:-[cC]|--create|--force-create)\b)",
@@ -669,9 +680,292 @@ def handle_stop(payload: Dict[str, Any], repo_root: Optional[Path] = None) -> Di
     return {"decision": "stop"}
 
 
+def infer_context_capacity(model_name: str = "", explicit_capacity: Optional[int] = None) -> int:
+    if explicit_capacity is not None and explicit_capacity > 0:
+        return int(explicit_capacity)
+    env_cap = str(os.environ.get("CONTEXT_METER_CAPACITY") or "").strip()
+    if env_cap.isdigit() and int(env_cap) > 0:
+        return int(env_cap)
+    low = (model_name or "").strip().lower()
+    if not low or low == "auto":
+        return CONTEXT_DEFAULT_CAPACITY
+    if "2m" in low:
+        return 2_000_000
+    if "1m" in low:
+        return 1_000_000
+    if "200k" in low:
+        return 200_000
+    if "claude" in low:
+        return 200_000
+    return CONTEXT_DEFAULT_CAPACITY
+
+
+def format_token_count(tokens: int) -> str:
+    if tokens >= 1_000_000:
+        val = f"{tokens / 1_000_000:.2f}".rstrip("0").rstrip(".")
+        return f"{val}M"
+    if tokens >= 1_000:
+        val = f"{tokens / 1_000:.1f}".rstrip("0").rstrip(".")
+        return f"{val}K"
+    return str(tokens)
+
+
+def classify_context_usage(
+    used_tokens: int,
+    capacity: int = CONTEXT_DEFAULT_CAPACITY,
+    warn_tokens: int = CONTEXT_WARN_TOKENS,
+    yellow_pct: float = CONTEXT_YELLOW_PCT,
+    orange_pct: float = CONTEXT_ORANGE_PCT,
+    red_pct: float = CONTEXT_RED_PCT,
+) -> Dict[str, Any]:
+    safe_used = max(0, int(used_tokens))
+    safe_cap = max(1, int(capacity))
+    raw_pct = (safe_used / safe_cap) * 100.0
+    pct = round(raw_pct, 1)
+    if raw_pct >= red_pct:
+        level = "red"
+        emoji = "🔴"
+        label = "Critical (Red ≥80%)"
+        advice = "Near context limit — start `/handoff` immediately"
+    elif raw_pct >= orange_pct:
+        level = "orange"
+        emoji = "🟠"
+        label = "Orange (≥60%)"
+        advice = "Orange threshold reached — run `/handoff` or type `/compact`"
+    elif raw_pct >= yellow_pct or safe_used >= warn_tokens:
+        level = "yellow"
+        emoji = "🟡"
+        label = "Warning: Approaching Orange (≥450K / 45%)"
+        advice = "Approaching 60% orange threshold — prepare `/handoff`"
+    else:
+        level = "green"
+        emoji = "🟢"
+        label = "Normal (Green)"
+        advice = ""
+
+    filled = min(CONTEXT_BAR_WIDTH, max(0, int(round((min(raw_pct, 100.0) / 100.0) * CONTEXT_BAR_WIDTH))))
+    bar = ("█" * filled) + ("░" * (CONTEXT_BAR_WIDTH - filled))
+    return {
+        "used_tokens": safe_used,
+        "capacity": safe_cap,
+        "percent": pct,
+        "level": level,
+        "emoji": emoji,
+        "label": label,
+        "advice": advice,
+        "warning": level in ("yellow", "orange", "red"),
+        "approaching_orange": level == "yellow",
+        "bar": bar,
+        "thresholds": {
+            "warn_tokens": warn_tokens,
+            "yellow_pct": yellow_pct,
+            "orange_pct": orange_pct,
+            "red_pct": red_pct,
+        },
+    }
+
+
+def _extract_latest_planner_usage(transcript_path: Path) -> Optional[Dict[str, Any]]:
+    if not transcript_path.is_file():
+        return None
+    try:
+        file_size = transcript_path.stat().st_size
+    except OSError:
+        return None
+    if file_size <= 0:
+        return None
+
+    def _scan_lines(lines: List[str]) -> Optional[Dict[str, Any]]:
+        for raw_line in reversed(lines):
+            text = raw_line.strip()
+            if not text or '"input_tokens"' not in text:
+                continue
+            try:
+                rec = json.loads(text)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(rec, dict):
+                continue
+            if rec.get("type") != "PLANNER_RESPONSE" and "input_tokens" not in rec:
+                continue
+            inp = rec.get("input_tokens")
+            cache = rec.get("cache_read_tokens", 0)
+            out = rec.get("output_tokens", 0)
+            if not isinstance(inp, int) or isinstance(inp, bool):
+                continue
+            cache_int = cache if isinstance(cache, int) and not isinstance(cache, bool) else 0
+            out_int = out if isinstance(out, int) and not isinstance(out, bool) else 0
+            step_idx = rec.get("step_index")
+            return {
+                "input_tokens": max(0, inp),
+                "cache_read_tokens": max(0, cache_int),
+                "output_tokens": max(0, out_int),
+                "used_tokens": max(0, inp) + max(0, cache_int),
+                "model": str(rec.get("model") or "").strip(),
+                "step_index": step_idx if isinstance(step_idx, int) and not isinstance(step_idx, bool) else -1,
+                "created_at": str(rec.get("created_at") or "").strip(),
+            }
+        return None
+
+    try:
+        with transcript_path.open("rb") as fh:
+            if file_size > CONTEXT_TAIL_BYTES:
+                fh.seek(file_size - CONTEXT_TAIL_BYTES)
+                chunk = fh.read().decode("utf-8", errors="replace")
+                found = _scan_lines(chunk.splitlines()[1:])
+                if found is not None:
+                    return found
+                fh.seek(0)
+            full_text = fh.read().decode("utf-8", errors="replace")
+        return _scan_lines(full_text.splitlines())
+    except OSError:
+        return None
+
+
+def read_transcript_context_usage(
+    transcript_path: Optional[Path],
+    fallback_model: str = "",
+    explicit_capacity: Optional[int] = None,
+) -> Dict[str, Any]:
+    if transcript_path is None:
+        return {"available": False, "reason": "missing transcript path"}
+    latest = _extract_latest_planner_usage(transcript_path)
+    if latest is None:
+        return {"available": False, "reason": "no token telemetry yet"}
+    model = latest["model"] or (fallback_model or "auto")
+    cap = infer_context_capacity(model, explicit_capacity=explicit_capacity)
+    classified = classify_context_usage(latest["used_tokens"], capacity=cap)
+    return {
+        "available": True,
+        **classified,
+        "input_tokens": latest["input_tokens"],
+        "cache_read_tokens": latest["cache_read_tokens"],
+        "output_tokens": latest["output_tokens"],
+        "model": model,
+        "step_index": latest["step_index"],
+        "created_at": latest["created_at"],
+    }
+
+
+def render_context_usage_markdown(usage: Dict[str, Any]) -> str:
+    used_str = format_token_count(int(usage["used_tokens"]))
+    cap_str = format_token_count(int(usage["capacity"]))
+    pct = float(usage["percent"])
+    line = (
+        f'{usage["emoji"]} **Memory Context Usage:** `{usage["bar"]}` '
+        f'**{pct:.1f}%** (`{used_str} / {cap_str}` tokens • {usage["label"]})'
+    )
+    if usage.get("advice"):
+        line += f' — {usage["advice"]}'
+    return line
+
+
+def _load_context_meter_state(state_path: Path) -> Dict[str, Any]:
+    if not state_path.is_file():
+        return {}
+    try:
+        data = json.loads(state_path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def _save_context_meter_state(state_path: Path, state: Dict[str, Any]) -> None:
+    try:
+        state_path.parent.mkdir(parents=True, exist_ok=True)
+        if len(state) > 64:
+            keys = list(state.keys())[-64:]
+            state = {k: state[k] for k in keys}
+        state_path.write_text(json.dumps(state, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    except OSError:
+        pass
+
+
+def handle_context_meter(payload: Dict[str, Any], phase: str) -> Dict[str, Any]:
+    raw_transcript = str(payload.get("transcriptPath") or "").strip()
+    if not raw_transcript:
+        return {}
+    transcript_path = Path(raw_transcript)
+    model_name = str(payload.get("modelName") or "").strip()
+    usage = read_transcript_context_usage(transcript_path, fallback_model=model_name)
+    if not usage.get("available"):
+        return {}
+
+    conv_id = str(payload.get("conversationId") or "default").strip() or "default"
+    raw_inv = payload.get("invocationNum", 0)
+    inv_num = raw_inv if isinstance(raw_inv, int) and not isinstance(raw_inv, bool) else 0
+
+    artifact_dir = str(payload.get("artifactDirectoryPath") or "").strip()
+    state_path = (Path(artifact_dir) / "scratch" / CONTEXT_STATE_FILENAME) if artifact_dir else None
+    all_state = _load_context_meter_state(state_path) if state_path else {}
+    conv_state = all_state.get(conv_id) if isinstance(all_state.get(conv_id), dict) else {}
+
+    prev_level = str(conv_state.get("last_alert_level") or "none")
+    prev_step = conv_state.get("last_rendered_step", -999)
+    curr_level = str(usage["level"])
+    curr_step = int(usage.get("step_index", -1))
+
+    prev_rank = CONTEXT_LEVEL_RANK.get(prev_level, 0)
+    curr_rank = CONTEXT_LEVEL_RANK.get(curr_level, 0)
+
+    if curr_rank == 0 and prev_rank > 0:
+        prev_level = "none"
+        prev_rank = 0
+
+    crossed_up = curr_rank > prev_rank
+    is_turn_start = phase == "pre-invocation" and inv_num == 0
+
+    should_render = crossed_up or (is_turn_start and curr_step != prev_step)
+    if not should_render:
+        if state_path and conv_state.get("last_alert_level") != prev_level:
+            all_state[conv_id] = {**conv_state, "last_alert_level": prev_level}
+            _save_context_meter_state(state_path, all_state)
+        return {}
+
+    new_alert_level = curr_level if crossed_up else prev_level
+    if state_path:
+        all_state[conv_id] = {
+            "last_alert_level": new_alert_level,
+            "last_rendered_step": curr_step,
+            "last_percent": usage["percent"],
+            "last_used_tokens": usage["used_tokens"],
+            "updated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+        }
+        _save_context_meter_state(state_path, all_state)
+
+    user_md = render_context_usage_markdown(usage)
+    model_notice = ""
+    if crossed_up:
+        used_str = format_token_count(int(usage["used_tokens"]))
+        cap_str = format_token_count(int(usage["capacity"]))
+        model_notice = (
+            f'[Context Meter Alert] Memory Context Usage crossed into {curr_level.upper()} '
+            f'({usage["percent"]:.1f}%, {used_str}/{cap_str} tokens). '
+            "Proactively present the clickable /handoff vs /compact ask_question menu at the end of this turn."
+        )
+
+    return {
+        "injectSteps": [
+            {
+                "systemMessage": {
+                    "systemMessage": model_notice,
+                    "metadata": {
+                        "user_markdown": user_md,
+                    },
+                }
+            }
+        ],
+    }
+
+
 def main(argv: Optional[List[str]] = None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description="Portable Agent Workflow — Hook Handler")
-    parser.add_argument("phase", choices=["session-start", "pre-tool", "post-tool", "stop"])
+    parser.add_argument(
+        "phase",
+        choices=["session-start", "pre-tool", "post-tool", "pre-invocation", "post-invocation", "stop"],
+    )
     args = parser.parse_args(argv)
     payload, parse_err = _read_stdin_payload_checked()
     if args.phase == "session-start":
@@ -683,9 +977,11 @@ def main(argv: Optional[List[str]] = None) -> int:
             result = handle_pre_tool(payload)
     elif args.phase == "post-tool":
         result = handle_post_tool(payload)
+    elif args.phase in ("pre-invocation", "post-invocation"):
+        result = handle_context_meter(payload, phase=args.phase)
     else:
         result = handle_stop(payload)
-    print(json.dumps(result, ensure_ascii=False))
+    print(json.dumps(result, ensure_ascii=True))
     return 0
 
 

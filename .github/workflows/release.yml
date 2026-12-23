@@ -23,18 +23,21 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Verify install.py version pin matches Git tag
+      - name: Verify install.py and .agents/version.json match Git tag
         env:
           TAG_NAME: ${{ github.ref_name }}
         run: |
           python - <<'PY'
-          import os, sys
+          import json, os, sys
+          from pathlib import Path
           sys.path.insert(0, ".")
           import install
           tag = os.environ["TAG_NAME"]
+          vdata = json.loads(Path(".agents/version.json").read_text(encoding="utf-8"))
+          assert vdata.get("workflow_version") == tag, f".agents/version.json={vdata.get('workflow_version')!r} != tag {tag!r}"
           assert install.REPO_VERSION == tag, f"install.REPO_VERSION={install.REPO_VERSION!r} != tag {tag!r}"
           assert f"/refs/tags/{tag}.zip" in install.REPO_ZIP_URL, f"install.REPO_ZIP_URL not pinned to {tag}: {install.REPO_ZIP_URL}"
-          print(f"[OK] install.py pinned cleanly to {tag}")
+          print(f"[OK] .agents/version.json and install.py pinned cleanly to {tag} ({vdata.get('workflow_name')})")
           PY
 
       - name: Audit workflow schemas, hooks, links & hygiene

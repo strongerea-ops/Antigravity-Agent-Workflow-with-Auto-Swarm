@@ -6,7 +6,9 @@ Uses isolated temporary directories so real workspace files are never mutated.
 """
 
 import json
+import os
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -883,17 +885,31 @@ class TestSecurityAndHardeningRegressions(unittest.TestCase):
             self.assertTrue(any("install.py: contains UTF-8 BOM" in e for e in errors))
             self.assertTrue(any(".agents/ck/context.json: contains UTF-8 BOM" in e for e in errors))
             self.assertTrue(any("Missing .agents/hooks.json" in e for e in errors))
+            self.assertTrue(any("Missing .agents/version.json" in e for e in errors))
 
             (root / "artifacts" / "README.md").write_text("# Artifacts\n", encoding="utf-8")
-            (root / "install.py").write_text("print('ok')\n", encoding="utf-8")
+            (root / "install.py").write_text('REPO_VERSION = "v1.0.0"\n', encoding="utf-8")
             (root / ".agents" / "ck" / "context.json").write_text("{}\n", encoding="utf-8")
             (root / ".agents" / "hooks.json").write_text(
                 json.dumps({"backup-and-command-guard": {"PreToolUse": []}}),
                 encoding="utf-8",
             )
+            (root / ".agents" / "version.json").write_text(
+                json.dumps({"workflow_name": "Portable Test", "workflow_version": "v1.8.1"}),
+                encoding="utf-8",
+            )
+            mismatch_errors = verify_workflow.audit_workspace(root)
+            self.assertTrue(any("AGENTS.md: missing matching workflow version 'v1.8.1'" in e for e in mismatch_errors))
+            self.assertTrue(any("install.py: REPO_VERSION 'v1.0.0' != .agents/version.json 'v1.8.1'" in e for e in mismatch_errors))
+
+            (root / "AGENTS.md").write_text("# Clean\n> **Workflow:** `Portable Test` `v1.8.1`\n", encoding="utf-8")
+            (root / "install.py").write_text('REPO_VERSION = "v1.8.1"\n', encoding="utf-8")
             workflow_ops.run_handoff("Verify conv link", conversation_id="abc-123-conv", repo_root=root)
             clean_errors = verify_workflow.audit_workspace(root)
             self.assertEqual(clean_errors, [])
+            ver_info = workflow_ops.run_version(repo_root=root)
+            self.assertEqual(ver_info["workflow_name"], "Portable Test")
+            self.assertEqual(ver_info["workflow_version"], "v1.8.1")
             with self.assertRaises(ValueError):
                 workflow_ops.run_handoff("Bad id", conversation_id="bad id) [inject]", repo_root=root)
 
@@ -962,6 +978,73 @@ class TestSecurityAndHardeningRegressions(unittest.TestCase):
                     lambda *a, **kw: None,
                 )
             )
+
+    def test_context_usage_four_level_cp1252_and_plugin_installer(self) -> None:
+        self.assertEqual(workflow_hooks.classify_context_usage(449_999, 1_000_000)["level"], "green")
+        self.assertEqual(workflow_hooks.classify_context_usage(450_000, 1_000_000)["level"], "yellow")
+        self.assertEqual(workflow_hooks.classify_context_usage(450_000, 2_000_000)["level"], "yellow")
+        self.assertEqual(workflow_hooks.classify_context_usage(90_000, 200_000)["level"], "yellow")
+        self.assertEqual(workflow_hooks.classify_context_usage(600_000, 1_000_000)["level"], "orange")
+        self.assertEqual(workflow_hooks.classify_context_usage(800_000, 1_000_000)["level"], "red")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            transcript = tmp_path / "transcript.jsonl"
+            art_dir = tmp_path / "art"
+            transcript.write_text(
+                json.dumps(
+                    {
+                        "step_index": 1,
+                        "type": "PLANNER_RESPONSE",
+                        "model": "gemini-4-neon-high",
+                        "input_tokens": 5_000,
+                        "cache_read_tokens": 455_000,
+                        "output_tokens": 250,
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            cp_env = {**os.environ, "PYTHONIOENCODING": "cp1252", "PYTHONUTF8": "0"}
+            cp_payload = json.dumps(
+                {
+                    "transcriptPath": str(transcript),
+                    "conversationId": "pw-cp1252",
+                    "artifactDirectoryPath": str(art_dir),
+                    "invocationNum": 0,
+                }
+            )
+            proc = subprocess.run(
+                [sys.executable, str(SCRIPT_DIR / "workflow_hooks.py"), "pre-invocation"],
+                input=cp_payload,
+                text=True,
+                capture_output=True,
+                env=cp_env,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            parsed = json.loads(proc.stdout)
+            self.assertNotIn("terminationBehavior", parsed)
+            smsg = parsed["injectSteps"][0]["systemMessage"]
+            self.assertIn("YELLOW", smsg["systemMessage"])
+            self.assertIn("🟡", smsg["metadata"]["user_markdown"])
+
+            res_dup = workflow_hooks.handle_context_meter(
+                {"transcriptPath": str(transcript), "conversationId": "pw-cp1252", "artifactDirectoryPath": str(art_dir), "invocationNum": 1},
+                phase="post-invocation",
+            )
+            self.assertEqual(res_dup, {})
+
+            cli_usage = workflow_ops.run_context_usage(transcript=transcript, json_output=False)
+            self.assertTrue(cli_usage["available"])
+            self.assertEqual(cli_usage["level"], "yellow")
+            self.assertEqual(cli_usage["used_tokens"], 460_000)
+
+            plugin_dest = tmp_path / "installed_plugins" / "context-meter"
+            installed = workflow_ops.run_install_context_plugin(dest=plugin_dest, repo_root=TEMPLATE_ROOT)
+            self.assertEqual(installed, plugin_dest.resolve())
+            self.assertTrue((plugin_dest / "plugin.json").is_file())
+            self.assertTrue((plugin_dest / "sidecars" / "context_bar" / "main.mjs").is_file())
 
 
 if __name__ == "__main__":

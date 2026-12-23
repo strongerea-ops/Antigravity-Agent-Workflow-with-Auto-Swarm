@@ -1163,6 +1163,34 @@ def resolve_inspect_script(raw_path: str, repo_root: Path) -> Path:
     return resolved
 
 
+def _load_workflow_version(root: Path) -> Dict[str, str]:
+    vf = root / ".agents" / "version.json"
+    if not vf.is_file():
+        return {"workflow_name": root.name, "workflow_version": "unversioned"}
+    try:
+        data = json.loads(vf.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            return {
+                "workflow_name": str(data.get("workflow_name") or root.name).strip(),
+                "workflow_version": str(data.get("workflow_version") or "unversioned").strip(),
+                "updated_at": str(data.get("updated_at") or "").strip(),
+                "source_repo": str(data.get("source_repo") or "").strip(),
+            }
+    except (OSError, json.JSONDecodeError):
+        pass
+    return {"workflow_name": root.name, "workflow_version": "unversioned"}
+
+
+def run_version(json_output: bool = False, repo_root: Optional[Path] = None) -> Dict[str, str]:
+    root = (repo_root or REPO_ROOT).resolve()
+    info = _load_workflow_version(root)
+    if json_output:
+        print(json.dumps(info, indent=2, ensure_ascii=False))
+    else:
+        print(f"{info['workflow_name']} {info['workflow_version']}")
+    return info
+
+
 def run_inspect(
     mode: str = "quick",
     tools: Optional[Sequence[str]] = None,
@@ -1242,8 +1270,11 @@ def run_inspect(
             if fail_fast:
                 break
 
+    wf_info = _load_workflow_version(root)
     summary: Dict[str, Any] = {
         "timestamp": _format_rfc3339_utc(_utc_now()),
+        "workflow_name": wf_info["workflow_name"],
+        "workflow_version": wf_info["workflow_version"],
         "mode": mode,
         "overall_status": "PASS" if failed == 0 else "FAIL",
         "exit_code": 0 if failed == 0 else 1,
@@ -1392,6 +1423,28 @@ def build_parser() -> argparse.ArgumentParser:
     tk.add_argument("--next", dest="next_step", default=None, help="Next concrete step")
     tk.add_argument("--json", action="store_true", dest="json_output", help="Output JSON for list")
     tk.add_argument("--repo-root", default=None, help="Override repository root")
+
+    ver = subparsers.add_parser("version", help="Print canonical workflow name and version (.agents/version.json)")
+    ver.add_argument("--json", action="store_true", dest="json_output", help="Output version metadata as JSON")
+    ver.add_argument("--repo-root", default=None, help="Override repository root")
+
+    cu = subparsers.add_parser(
+        "context-usage",
+        help="Show 4-level Memory Context Usage bar from transcript.jsonl (green/yellow/orange/red)",
+    )
+    cu.add_argument("--transcript", default=None, help="Explicit path to transcript.jsonl")
+    cu.add_argument("--conversation-id", default=None, help="Conversation ID to inspect")
+    cu.add_argument("--capacity", type=int, default=None, help="Override token capacity (default: 1,000,000)")
+    cu.add_argument("--model", default=None, help="Fallback model name for capacity inference")
+    cu.add_argument("--json", action="store_true", dest="json_output", help="Output JSON telemetry")
+    cu.add_argument("--repo-root", default=None, help="Override repository root")
+
+    icp = subparsers.add_parser(
+        "install-context-plugin",
+        help="Install the bundled Context & Quota Pie-Chart sidecar plugin into ~/.gemini/config/plugins/context-meter",
+    )
+    icp.add_argument("--dest", default=None, help="Override plugin destination directory")
+    icp.add_argument("--repo-root", default=None, help="Override repository root")
     return parser
 
 
@@ -1517,7 +1570,93 @@ def run_task(
     raise ValueError(f"Unsupported task action: {action}")
 
 
+def _resolve_transcript_for_cli(
+    transcript: Optional[Path] = None,
+    conversation_id: Optional[str] = None,
+    repo_root: Optional[Path] = None,
+) -> Optional[Path]:
+    if transcript is not None:
+        return transcript
+    conv = _validate_conversation_id(conversation_id or os.environ.get("ANTIGRAVITY_CONVERSATION_ID"))
+    if not conv:
+        root = (repo_root or REPO_ROOT).resolve()
+        ck_path = root / ".agents" / "ck" / "context.json"
+        if ck_path.is_file():
+            try:
+                ck = json.loads(ck_path.read_text(encoding="utf-8"))
+                if isinstance(ck, dict):
+                    conv = _validate_conversation_id(str(ck.get("source_conversation_id") or ""))
+            except (OSError, json.JSONDecodeError, ValueError):
+                conv = ""
+    if not conv:
+        return None
+    candidates: List[Path] = []
+    for env_key in ("ANTIGRAVITY_SIDECAR_APP_DATA_DIR", "ANTIGRAVITY_EXECUTABLE_DATA_DIR"):
+        raw_dir = str(os.environ.get(env_key) or "").strip()
+        if raw_dir:
+            candidates.append(Path(raw_dir))
+    gemini_dir = Path.home() / ".gemini"
+    for product in ("antigravity", "antigravity-ide", "antigravity-cli"):
+        candidates.append(gemini_dir / product)
+    for base in candidates:
+        cand = base / "brain" / conv / ".system_generated" / "logs" / "transcript.jsonl"
+        if cand.is_file():
+            return cand
+    return None
+
+
+def run_context_usage(
+    transcript: Optional[Path] = None,
+    conversation_id: Optional[str] = None,
+    capacity: Optional[int] = None,
+    model: Optional[str] = None,
+    json_output: bool = False,
+    repo_root: Optional[Path] = None,
+) -> Dict[str, Any]:
+    import workflow_hooks
+
+    resolved = _resolve_transcript_for_cli(
+        transcript=transcript,
+        conversation_id=conversation_id,
+        repo_root=repo_root,
+    )
+    usage = workflow_hooks.read_transcript_context_usage(
+        resolved,
+        fallback_model=(model or ""),
+        explicit_capacity=capacity,
+    )
+    if json_output:
+        print(json.dumps(usage, indent=2, ensure_ascii=False))
+    elif not usage.get("available"):
+        print(f'[Context Usage] Unavailable: {usage.get("reason", "unknown")}')
+    else:
+        print(workflow_hooks.render_context_usage_markdown(usage))
+    return usage
+
+
+def run_install_context_plugin(
+    dest: Optional[Path] = None,
+    repo_root: Optional[Path] = None,
+) -> Path:
+    root = (repo_root or REPO_ROOT).resolve()
+    src = root / ".agents" / "templates" / "plugins" / "context-meter"
+    if not (src / "plugin.json").is_file():
+        raise FileNotFoundError(f"Bundled context-meter plugin template not found at {src}")
+    target = (dest if dest is not None else (Path.home() / ".gemini" / "config" / "plugins" / "context-meter")).resolve()
+    if target.is_symlink():
+        raise ValueError(f"Refusing symlink destination: {target}")
+    if target.exists():
+        shutil.rmtree(target)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(src, target)
+    print(f"[Plugin Installed] {target}")
+    print("Restart Antigravity once, then open the 'Memory Context Usage' tab in the side pane.")
+    return target
+
+
 def main(argv: Optional[List[str]] = None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     args = build_parser().parse_args(argv)
     root = Path(args.repo_root) if getattr(args, "repo_root", None) else None
     if args.command == "backup":
@@ -1606,6 +1745,25 @@ def main(argv: Optional[List[str]] = None) -> int:
             blocker=args.blocker,
             next_step=args.next_step,
             json_output=args.json_output,
+            repo_root=root,
+        )
+        return 0
+    if args.command == "version":
+        run_version(json_output=args.json_output, repo_root=root)
+        return 0
+    if args.command == "context-usage":
+        run_context_usage(
+            transcript=Path(args.transcript) if args.transcript else None,
+            conversation_id=args.conversation_id,
+            capacity=args.capacity,
+            model=args.model,
+            json_output=args.json_output,
+            repo_root=root,
+        )
+        return 0
+    if args.command == "install-context-plugin":
+        run_install_context_plugin(
+            dest=Path(args.dest) if args.dest else None,
             repo_root=root,
         )
         return 0

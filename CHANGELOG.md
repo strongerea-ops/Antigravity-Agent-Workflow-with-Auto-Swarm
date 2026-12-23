@@ -10,6 +10,15 @@
 
 All notable changes to **Antigravity Agent Workflow with Auto-Swarm** are documented in this file in reverse chronological order.
 
+### [v1.9.0] — 2026-12-23 — 4-Level Memory Context Usage Meter, Live Context & Quota Pie-Chart Sidecar Plugin & Canonical Workflow Version Metadata
+
+#### Added
+- **4-Level Memory Context Usage Hook & CLI (`workflow_hooks.py`, `hooks.json`, `workflow_ops.py`):** Added `PreInvocation`/`PostInvocation` (`context-usage-meter`) reading live `input_tokens + cache_read_tokens` from `transcript.jsonl`, classifying usage into a 4-level scale (`🟢 Green <45% & <450K`, `🟡 Yellow ≥450K or ≥45%` warning approaching orange, `🟠 Orange ≥60%`, `🔴 Red ≥80%`), rendering a zero-token inline Markdown bar via `metadata.user_markdown`, debouncing threshold alerts per conversation in session `scratch/.context_meter_state.json`, enforcing Windows `cp1252`-safe ASCII JSON stdout, and adding `workflow_ops.py context-usage [--conversation-id "<id>"] [--json]`.
+- **Bundled Context & Quota Pie-Chart Sidecar Plugin (`.agents/templates/plugins/context-meter/` & `workflow_ops.py install-context-plugin`):** Packaged an Antigravity `aux_pane` Sidecar Web UI featuring a 100vh zero-scrollbar Pie/Donut dashboard: Memory Context ring (with 45%/60%/80% threshold markers, top-right status badge, and live Input/Cache/Output/Model telemetry) plus 2×2 Quota Usage rings (Gemini Weekly/5h and Claude & GPT Weekly/5h with reset countdowns via documented `agy usage --json`, `Cache-Control: no-store`, and Node unit tests). Install globally in one command with `python .agents/scripts/workflow_ops.py install-context-plugin`.
+- **Canonical Workflow Metadata & Zero-Drift Version Audit (`.agents/version.json`, `AGENTS.md`, `verify_workflow.py`, `workflow_ops.py`, `release.yml`):** Added `.agents/version.json` (`workflow_name`, `workflow_version`, `updated_at`, `source_repo`), a top-of-file workflow identity badge in `AGENTS.md`, `workflow_ops.py version [--json]`, version metadata inside `inspect` reports, and automated Zero-Drift validation across `.agents/version.json` ↔ `AGENTS.md` ↔ `install.py` (`REPO_VERSION`) ↔ Git release tags.
+
+---
+
 ### [v1.8.0] — 2026-12-23 — Lean `AGENTS.md` (-57%), Persistent Task Following, 9-Risk AI Safety & Security Hardening (Fixes Issues #1–#11)
 
 #### Added
@@ -118,6 +127,15 @@ All notable changes to **Antigravity Agent Workflow with Auto-Swarm** are docume
 ## ภาษาไทย
 
 บันทึกการเปลี่ยนแปลงสำคัญทั้งหมดของโปรเจกต์ **Antigravity Agent Workflow with Auto-Swarm** เรียงจากรุ่นล่าสุดลงไปครับ
+
+### [v1.9.0] — 2026-12-23 — แถบ Memory Context Usage 4 ระดับสี, ปลั๊กอินแผงข้างกราฟวงกลม Context & Quota และข้อมูลเวอร์ชันมาตรฐาน (`.agents/version.json`)
+
+#### เพิ่มเติม (Added)
+- **ฮุคและคำสั่ง CLI วัด Memory Context Usage 4 ระดับสี (`workflow_hooks.py`, `hooks.json`, `workflow_ops.py`):** เพิ่มฮุค `PreInvocation`/`PostInvocation` (`context-usage-meter`) อ่านค่า Token จริง (`input_tokens + cache_read_tokens`) จาก `transcript.jsonl` แยกเกณฑ์ 4 สี (`🟢 เขียว <45% & <450K`, `🟡 เหลือง ≥450K หรือ ≥45%` เตือนเข้าใกล้ระดับส้ม, `🟠 ส้ม ≥60%`, `🔴 แดง ≥80%`) แสดงแถบในแชตผ่าน `metadata.user_markdown` โดยไม่กิน Token โมเดล พร้อม Debounce ใน `scratch/.context_meter_state.json`, ป้องกันแครช `cp1252` บน Windows ด้วย ASCII JSON stdout, และเพิ่มคำสั่ง `workflow_ops.py context-usage [--conversation-id "<id>"] [--json]`
+- **ปลั๊กอินแผงข้างกราฟวงกลม Context & Quota (`.agents/templates/plugins/context-meter/` และ `workflow_ops.py install-context-plugin`):** แพ็ก Sidecar Web UI สำหรับ `aux_pane` แบบพอดีหน้าจอ `100vh` ไม่มี Scrollbar แสดงวงแหวน Memory Context (พร้อมขีดเกณฑ์ 45%/60%/80%, ป้ายสถานะมุมขวาบน และยอด `In`/`Cache`/`Out`/โมเดล) คู่กับวงแหวน Quota Usage 2×2 (Gemini และ Claude & GPT ทั้ง Weekly/5h พร้อมนับถอยหลังรีเซ็ตจากคำสั่งทางการ `agy usage --json`, `Cache-Control: no-store` และชุดทดสอบ Node) ติดตั้งระดับ Global ได้ในคำสั่งเดียวด้วย `python .agents/scripts/workflow_ops.py install-context-plugin`
+- **ข้อมูลชื่อและเวอร์ชันศูนย์กลางพร้อมตรวจ Zero-Drift (`.agents/version.json`, `AGENTS.md`, `verify_workflow.py`, `workflow_ops.py`, `release.yml`):** เพิ่ม `.agents/version.json`, ป้ายชื่อและเวอร์ชันที่บรรทัดหัวของ `AGENTS.md`, คำสั่ง `workflow_ops.py version [--json]`, แนบ metadata รุ่นในผล `inspect`, และตรวจความตรงกันอัตโนมัติระหว่าง `.agents/version.json` ↔ `AGENTS.md` ↔ `install.py` (`REPO_VERSION`) ↔ Git Tag ใน `release.yml`
+
+---
 
 ### [v1.8.0] — 2026-12-23 — ย่อ `AGENTS.md` (-57%), ระบบ Task Following, เกราะ AI Safety 9 ด้าน และยกระดับความปลอดภัยครบ Issues #1–#11
 

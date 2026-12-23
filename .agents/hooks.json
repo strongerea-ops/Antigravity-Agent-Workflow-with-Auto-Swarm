@@ -46,6 +46,22 @@
       }
     ]
   },
+  "context-usage-meter": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "python scripts/workflow_hooks.py pre-invocation",
+        "timeout": 10
+      }
+    ],
+    "PostInvocation": [
+      {
+        "type": "command",
+        "command": "python scripts/workflow_hooks.py post-invocation",
+        "timeout": 10
+      }
+    ]
+  },
   "alert-stop-gate": {
     "enabled": false,
     "Stop": [

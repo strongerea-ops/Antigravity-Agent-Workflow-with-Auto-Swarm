@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="frame-src 'none'; child-src 'none'">
+  <title>Memory Context &amp; Quota</title>
+  <script src="/preload.js"></script>
+  <link rel="stylesheet" href="/styles.css?v=6">
+</head>
+<body>
+  <main class="wrap">
+    <header class="hdr">
+      <div class="hdr-title">
+        <span id="dot" class="status-dot level-green" aria-hidden="true"></span>
+        <h1>Context &amp; Quota</h1>
+      </div>
+      <div class="hdr-controls">
+        <select id="capSelect" class="cap-select" aria-label="Context Capacity">
+          <option value="">Auto</option>
+          <option value="1000000">1M</option>
+          <option value="200000">200K</option>
+          <option value="2000000">2M</option>
+        </select>
+        <button id="refreshQuota" class="icon-btn" type="button" title="Refresh Quota">↻</button>
+      </div>
+    </header>
+
+    <section class="card ctx-card" aria-live="polite">
+      <div class="ctx-hdr">
+        <span class="sec-title">Memory Context</span>
+        <span id="badge" class="badge level-green">Init</span>
+      </div>
+      <div class="ctx-grid">
+        <div class="ctx-info">
+          <div id="tokText" class="tok-sub">Waiting...</div>
+          <div class="tok-meta">
+            <span>In <strong id="statInput">--</strong></span>
+            <span>Cache <strong id="statCache">--</strong></span>
+            <span>Out <strong id="statOutput">--</strong></span>
+          </div>
+          <div id="statModel" class="tok-model">--</div>
+        </div>
+
+        <div class="ctx-ring-wrap" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="barRole">
+          <svg id="ctxRingSvg" class="ctx-ring-svg" viewBox="0 0 120 120" aria-label="Memory Context Usage Pie Chart"></svg>
+        </div>
+      </div>
+    </section>
+
+    <section class="card quota-card" aria-live="polite">
+      <div class="sec-hdr">
+        <span class="sec-title">Quota Usage</span>
+        <span id="quotaStatus" class="muted">Loading...</span>
+      </div>
+      <div id="quotaList" class="quota-groups">
+        <div class="muted">Fetching quota...</div>
+      </div>
+    </section>
+
+    <footer class="ftr">
+      <span id="convInfo" class="muted">Conv: --</span>
+      <span id="pollInfo" class="muted">Live</span>
+    </footer>
+  </main>
+  <script src="/app.js?v=6"></script>
+</body>
+</html>

@@ -11,12 +11,15 @@
   - Blocks unauthorized Git branch creation (`git checkout -b/-B`, `git switch -c/--create`, `git branch <name>`) and destructive Git commands (`git reset --hard`, `git clean -f`, `git checkout -- .`).
   - Blocks automatic deletion commands targeting `artifacts/` (`rm`, `del`, `Remove-Item`, `shutil.rmtree`, `os.remove`, `.unlink(`) so user-managed reference files are never wiped automatically.
   - Evaluates optional project-specific regex patterns in `FORBIDDEN_COMMAND_PATTERNS`.
+- **`PreInvocation` / `PostInvocation` (`context-usage-meter`):** Reads live `input_tokens + cache_read_tokens` from `transcriptPath`, renders a 4-level inline bar (`🟢 <45%/450K`, `🟡 ≥450K/45% approaching orange`, `🟠 ≥60%`, `🔴 ≥80%`) via `metadata.user_markdown` (zero tokens to model), and debounces threshold alerts in session `scratch/.context_meter_state.json`.
 
-## 2. Expanded CLI Reference (`rollback`, `prune`, `inspect`)
+## 2. Expanded CLI Reference (`rollback`, `prune`, `inspect`, `context-usage`, `install-context-plugin`)
 ```bash
 python .agents/scripts/workflow_ops.py rollback --backup "<dir>" [--apply]  # Dry-run default; --apply restores (SHA-256) & removes absent
 python .agents/scripts/workflow_ops.py prune --keep-days 30 [--apply]       # Backup-only (max 30d; auto-runs on backup; never touches artifacts/)
 python .agents/scripts/workflow_ops.py inspect --mode quick                 # quick | full | tools-only (+ --tool, --fail-fast, --json, --report)
+python .agents/scripts/workflow_ops.py context-usage [--conversation-id "<id>"] [--json]  # 4-level Memory Context Usage bar from transcript.jsonl
+python .agents/scripts/workflow_ops.py install-context-plugin               # Install Context & Quota Pie-Chart sidecar plugin globally
 ```
 
 ## 3. Tool Storage, Artifact Retention & Promotion Hygiene

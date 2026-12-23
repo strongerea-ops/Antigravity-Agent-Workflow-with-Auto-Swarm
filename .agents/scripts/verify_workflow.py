@@ -96,6 +96,7 @@ def audit_workspace(root: Path) -> List[str]:
     skills_dir = root / ".agents" / "skills"
     rules_dir = root / ".agents" / "rules"
     hooks_json = root / ".agents" / "hooks.json"
+    version_json = root / ".agents" / "version.json"
     scripts_dir = root / ".agents" / "scripts"
     workflows_dir = root / ".agents" / "workflows"
     templates_dir = root / ".agents" / "templates"
@@ -227,6 +228,32 @@ def audit_workspace(root: Path) -> List[str]:
             if int(m.group(1)) != len(existing_skills):
                 errors.append(f"AGENTS.md/.agents/rules/rules.md: declared skill count '{m.group(0)}' != actual {len(existing_skills)}")
 
+    # Validate .agents/version.json and sync with AGENTS.md & install.py
+    declared_workflow_version = ""
+    if not version_json.is_file():
+        errors.append("Missing .agents/version.json")
+    else:
+        v_raw = version_json.read_bytes()
+        if v_raw.startswith(b"\xef\xbb\xbf"):
+            errors.append(".agents/version.json: contains UTF-8 BOM")
+        try:
+            v_data = json.loads(v_raw.decode("utf-8"))
+            if not isinstance(v_data, dict):
+                errors.append(".agents/version.json: root JSON value must be an object")
+            else:
+                wf_name = str(v_data.get("workflow_name") or "").strip()
+                wf_ver = str(v_data.get("workflow_version") or "").strip()
+                if not wf_name:
+                    errors.append(".agents/version.json: missing non-empty 'workflow_name'")
+                if not re.match(r"^v\d+\.\d+\.\d+$", wf_ver):
+                    errors.append(f".agents/version.json: invalid 'workflow_version' '{wf_ver}' (expected vX.Y.Z)")
+                else:
+                    declared_workflow_version = wf_ver
+                    if agents_md_text and wf_ver not in agents_md_text:
+                        errors.append(f"AGENTS.md: missing matching workflow version '{wf_ver}' from .agents/version.json")
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            errors.append(f".agents/version.json: invalid JSON ({exc})")
+
     # Validate hooks.json (Antigravity Hook Runner executes with CWD = .agents/)
     if not hooks_json.is_file():
         errors.append("Missing .agents/hooks.json")
@@ -278,6 +305,12 @@ def audit_workspace(root: Path) -> List[str]:
         for idx, line in enumerate(inst_src.splitlines(), 1):
             if drive_re.search(line):
                 errors.append(f"install.py:{idx}: hardcoded drive letter detected")
+        if declared_workflow_version:
+            ver_match = re.search(r'^REPO_VERSION\s*=\s*["\']([^"\']+)["\']', inst_src, re.M)
+            if ver_match and ver_match.group(1) != declared_workflow_version:
+                errors.append(
+                    f"install.py: REPO_VERSION '{ver_match.group(1)}' != .agents/version.json '{declared_workflow_version}'"
+                )
 
     # Validate JSON files under .agents/ck/
     if ck_dir.is_dir():
@@ -402,6 +435,22 @@ def audit_workspace(root: Path) -> List[str]:
     return errors
 
 
+def _read_version_label(root: Path) -> str:
+    vf = root / ".agents" / "version.json"
+    if not vf.is_file():
+        return ""
+    try:
+        data = json.loads(vf.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            name = str(data.get("workflow_name") or "").strip()
+            ver = str(data.get("workflow_version") or "").strip()
+            if name and ver:
+                return f" [{name} {ver}]"
+    except (OSError, json.JSONDecodeError):
+        pass
+    return ""
+
+
 def main(argv: List[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Audit Portable Agent Workflow integrity")
     parser.add_argument("--root", default=None, help="Target project root (default: workspace root)")
@@ -413,7 +462,7 @@ def main(argv: List[str] | None = None) -> int:
         for err in errors:
             print(f"  - {err}")
         return 1
-    print(f"[PASS] Workflow audit clean in {root.name} (0 errors)")
+    print(f"[PASS] Workflow audit clean in {root.name}{_read_version_label(root)} (0 errors)")
     return 0
 
 

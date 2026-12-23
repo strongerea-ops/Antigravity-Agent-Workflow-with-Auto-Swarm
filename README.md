@@ -42,6 +42,7 @@ Even if you are **not a programmer**, you can drop these files into any project 
 | Save recurring bug fixes or rule changes permanently | `/auto-learn` | Analyzes Rule vs. Skill, checks existing files to avoid duplicates, and proposes updates for `/approve` |
 | Chat is getting long — start a fresh window | `/handoff` *(clickable menu)* | Creates a handover note + ready-to-paste prompt for a brand-new chat |
 | Chat is getting long — stay in this window | `/compact` *(type & press `Enter`)* | Compresses old messages in Antigravity so you can keep going here |
+| Monitor live 4-color Memory Context & Quota Pie Charts | `workflow_ops.py context-usage` / `install-context-plugin` | Reads real `transcript.jsonl` tokens (`🟢<45%`, `🟡≥450K/45%`, `🟠≥60%`, `🔴≥80%`) and installs the live Context & Quota Pie-Chart side pane |
 | Undo recent changes or clean backups >30d | `workflow_ops.py rollback` / `prune` | Safe preview first (`dry-run`); add `--apply` to restore (`SHA-256`) or prune old backups |
 | Run all health checks in one command | `workflow_ops.py inspect --mode quick` | Runs workflow audit + self-tests (+ optional reusable `--tool` scripts) |
 
@@ -127,14 +128,15 @@ Antigravity-Agent-Workflow-with-Auto-Swarm/
 │   │   ├── auto-boost/SKILL.md            # Replaces routine /boost: 3-stage parallel investigation + 3-round loop
 │   │   ├── auto-learn/SKILL.md            # Replaces /learn: recurring error & rule-change proposals for /approve
 │   │   └── workflow-ops/SKILL.md          # Fast startup memory, 15 checkpoints, /handoff, setup/rollback/prune/inspect
-│   ├── hooks.json                         # Automatic safety hooks (startup wizard, pre-edit/cmd, post-edit, opt-in stop)
+│   ├── hooks.json                         # Automatic safety & telemetry hooks (startup wizard, pre-edit/cmd, post-edit, 4-level context meter, opt-in stop)
+│   ├── version.json                       # Canonical workflow name & release version metadata (v1.9.0)
 │   ├── scripts/                           # Zero-dependency Python 3.10+ helper scripts
-│   │   ├── workflow_hooks.py              # Startup wizard + PreToolUse guards (backup, Git safety, protect artifacts/)
-│   │   ├── workflow_ops.py                # setup, set-language, backup, diff, rollback, prune, inspect, log-turn, handoff, check-placeholders
-│   │   ├── verify_workflow.py             # Automated health checker for all workflow files & profiles
+│   │   ├── workflow_hooks.py              # Startup wizard, PreToolUse guards & 4-level Memory Context Usage hook
+│   │   ├── workflow_ops.py                # setup, set-language, backup, diff, rollback, prune, inspect, task, version, context-usage, install-context-plugin, log-turn, handoff
+│   │   ├── verify_workflow.py             # Automated health checker & zero-drift version audit
 │   │   └── test_workflow_ops_and_hooks.py # Built-in self-test suite
 │   ├── workflows/                         # Optional parallel multi-file analysis script (run_workflow)
-│   ├── templates/                         # MCP server example + 4 domain profiles (coding, visual-video, docs-data, all-in-one)
+│   ├── templates/                         # MCP server example, 4 domain profiles & Context/Quota Pie-Chart sidecar plugin (`plugins/context-meter/`)
 │   └── ck/                                # Rolling 15 memory snapshots (context.json, CONTEXT.md, history/)
 └── artifacts/                             # User-managed reference records (never auto-deleted: Conversations, blueprints, diffs, reviews, comments, tools)
 ```
@@ -199,6 +201,7 @@ This project is licensed under the **GNU General Public License v3.0 (GPL-3.0)**
 | บันทึกวิธีกันบั๊กซ้ำหรือคำสั่งปรับกฎถาวร | `/auto-learn` | วิเคราะห์ Rule vs Skill, เช็กไฟล์เดิมกันซ้ำ และร่าง Proposal รอคลิก `/approve` |
 | แชตเริ่มยาว อยากย้ายไปหน้าต่างใหม่สะอาดๆ | `/handoff` *(คลิกเลือกจากเมนูได้)* | สร้างสรุปส่งมอบงาน + ข้อความพร้อมวางในหน้าต่างแชตใหม่ทันที |
 | แชตเริ่มยาว แต่อยากทำต่อในหน้าต่างเดิม | `/compact` *(พิมพ์แล้วกด `Enter`)* | สั่งให้แอป Antigravity บีบอัดประวัติเก่าในหน้าต่างนี้ |
+| ดูแถบ Memory Context 4 สีและกราฟวงกลม Quota สด | `workflow_ops.py context-usage` / `install-context-plugin` | วัด Token จริง (`🟢<45%`, `🟡≥450K/45%`, `🟠≥60%`, `🔴≥80%`) และติดตั้งปลั๊กอินแผงข้าง Context & Quota Pie Chart |
 | อยากย้อนไฟล์กลับ หรือล้าง Backup เก่าเกิน 30 วัน | `workflow_ops.py rollback` / `prune` | แสดงตัวอย่างก่อน (`dry-run`) แล้วค่อยใส่ `--apply` เพื่อกู้คืน (`SHA-256`) หรือล้าง Backup เก่า |
 | ตรวจสุขภาพเวิร์กโฟลว์และชุดทดสอบในคำสั่งเดียว | `workflow_ops.py inspect --mode quick` | รันตรวจโครงสร้าง + เทสต์ตัวเอง (+ สคริปต์เสริมใน `artifacts/tools/`) |
 
