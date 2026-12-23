@@ -18,7 +18,7 @@ import zipfile
 from pathlib import Path
 from typing import Any, Iterable, List, Optional, Tuple
 
-REPO_VERSION = "v1.9.1"
+REPO_VERSION = "v1.9.2"
 REPO_ZIP_URL = (
     "https://github.com/strongerea-ops/"
     f"Antigravity-Agent-Workflow-with-Auto-Swarm/archive/refs/tags/{REPO_VERSION}.zip"
@@ -72,16 +72,30 @@ def _safe_extract_zip(
 
 
 def _merge_directory_missing(src_dir: Path, dst_dir: Path) -> None:
+    if dst_dir.is_symlink():
+        raise ValueError(f"Refusing to install into symlinked directory: {dst_dir}")
     dst_dir.mkdir(parents=True, exist_ok=True)
+    dst_root = dst_dir.resolve()
     for src_item in sorted(src_dir.rglob("*")):
         rel = src_item.relative_to(src_dir)
         dst_item = dst_dir / rel
+        if dst_item.is_symlink():
+            if src_item.is_dir():
+                raise ValueError(f"Refusing to traverse symlinked directory during merge: {dst_item}")
+            continue
+        parent_cursor = dst_dir
+        for part in rel.parts[:-1]:
+            parent_cursor = parent_cursor / part
+            if parent_cursor.is_symlink():
+                raise ValueError(f"Refusing to traverse symlinked directory during merge: {parent_cursor}")
         if src_item.is_dir():
             dst_item.mkdir(parents=True, exist_ok=True)
             continue
-        if dst_item.exists() or dst_item.is_symlink():
+        if dst_item.exists():
             continue
         dst_item.parent.mkdir(parents=True, exist_ok=True)
+        if dst_root != dst_item.parent.resolve() and dst_root not in dst_item.parent.resolve().parents:
+            raise ValueError(f"Refusing merge write outside destination root: {dst_item}")
         shutil.copy2(src_item, dst_item)
 
 
@@ -103,6 +117,8 @@ def _find_extracted_root(extract_dir: Path) -> Path:
 
 def update_gitignore(target_dir: Path, entries: Iterable[str] = GITIGNORE_ENTRIES) -> List[str]:
     gitignore = target_dir / ".gitignore"
+    if gitignore.is_symlink():
+        raise ValueError(f"Refusing to write through symlinked .gitignore: {gitignore}")
     existing_text = gitignore.read_text(encoding="utf-8") if gitignore.is_file() else ""
     existing_lines = {line.strip() for line in existing_text.splitlines()}
     added = [entry for entry in entries if entry not in existing_lines]
@@ -116,13 +132,13 @@ def update_gitignore(target_dir: Path, entries: Iterable[str] = GITIGNORE_ENTRIE
     return added
 
 
-def _python_meets_min_version(cmd: str, min_version: Tuple[int, int] = MIN_PYTHON_VERSION) -> bool:
-    exe = shutil.which(cmd)
+def _command_meets_min_version(cmd_argv: List[str], min_version: Tuple[int, int] = MIN_PYTHON_VERSION) -> bool:
+    exe = shutil.which(cmd_argv[0])
     if not exe:
         return False
     try:
         proc = subprocess.run(
-            [exe, "-c", "import sys; print(f'{sys.version_info[0]}.{sys.version_info[1]}')"],
+            [exe, *cmd_argv[1:], "-c", "import sys; print(f'{sys.version_info[0]}.{sys.version_info[1]}')"],
             capture_output=True,
             text=True,
             timeout=5,
@@ -142,22 +158,26 @@ def _python_meets_min_version(cmd: str, min_version: Tuple[int, int] = MIN_PYTHO
     return ver >= min_version
 
 
-def _rewrite_hook_commands(node: Any) -> bool:
+def _python_meets_min_version(cmd: str, min_version: Tuple[int, int] = MIN_PYTHON_VERSION) -> bool:
+    return _command_meets_min_version([cmd], min_version=min_version)
+
+
+def _rewrite_hook_commands(node: Any, replacement_cmd: str = "python3") -> bool:
     changed = False
     if isinstance(node, dict):
         cmd = node.get("command")
         if isinstance(cmd, str):
             stripped = cmd.lstrip()
-            updated = LEADING_PYTHON_RE.sub(r"python3\1", stripped, count=1)
+            updated = LEADING_PYTHON_RE.sub(lambda m: f"{replacement_cmd}{m.group(1)}", stripped, count=1)
             if updated != stripped:
                 node["command"] = updated
                 changed = True
         for val in node.values():
-            if _rewrite_hook_commands(val):
+            if _rewrite_hook_commands(val, replacement_cmd=replacement_cmd):
                 changed = True
     elif isinstance(node, list):
         for item in node:
-            if _rewrite_hook_commands(item):
+            if _rewrite_hook_commands(item, replacement_cmd=replacement_cmd):
                 changed = True
     return changed
 
@@ -166,19 +186,21 @@ def adjust_hooks_python(target_dir: Path, force_python3: Optional[bool] = None) 
     hooks_file = target_dir / ".agents" / "hooks.json"
     if not hooks_file.is_file():
         return False
-    need_python3 = (
-        force_python3
-        if force_python3 is not None
-        else (
-            os.name != "nt"
-            and not _python_meets_min_version("python")
-            and _python_meets_min_version("python3")
-        )
-    )
-    if not need_python3:
+    replacement_cmd: Optional[str] = None
+    if force_python3 is True:
+        replacement_cmd = "python3"
+    elif force_python3 is False:
+        return False
+    elif os.name != "nt":
+        if not _python_meets_min_version("python") and _python_meets_min_version("python3"):
+            replacement_cmd = "python3"
+    else:
+        if not _python_meets_min_version("python") and _command_meets_min_version(["py", "-3"]):
+            replacement_cmd = "py -3"
+    if not replacement_cmd:
         return False
     data = json.loads(hooks_file.read_text(encoding="utf-8"))
-    if not _rewrite_hook_commands(data):
+    if not _rewrite_hook_commands(data, replacement_cmd=replacement_cmd):
         return False
     hooks_file.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     return True
@@ -269,6 +291,14 @@ def install_from_zip_bytes(
     return 0
 
 
+class _HttpsOnlyRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> Any:
+        parsed = urllib.parse.urlparse(newurl)
+        if parsed.scheme.lower() != "https" or not parsed.netloc:
+            raise ValueError(f"Refusing non-HTTPS redirect target: {newurl}")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def download_zip(
     url: str = REPO_ZIP_URL,
     timeout: int = 30,
@@ -281,9 +311,13 @@ def download_zip(
     if expected_sha256 is not None and not SHA256_HEX_RE.match(expected_sha256.strip()):
         raise ValueError("expected_sha256 must be a valid 64-character hex string.")
 
+    opener = urllib.request.build_opener(_HttpsOnlyRedirectHandler())
     req = urllib.request.Request(url, headers={"User-Agent": "Antigravity-Workflow-Installer/1.0"})
     buf = bytearray()
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with opener.open(req, timeout=timeout) as resp:
+        final_parsed = urllib.parse.urlparse(resp.geturl())
+        if final_parsed.scheme.lower() != "https":
+            raise ValueError(f"Refusing non-HTTPS final archive URL: {resp.geturl()}")
         while True:
             chunk = resp.read(65536)
             if not chunk:

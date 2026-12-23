@@ -1046,6 +1046,94 @@ class TestSecurityAndHardeningRegressions(unittest.TestCase):
             self.assertTrue((plugin_dest / "plugin.json").is_file())
             self.assertTrue((plugin_dest / "sidecars" / "context_bar" / "main.mjs").is_file())
 
+            reinstalled = workflow_ops.run_install_context_plugin(dest=plugin_dest, repo_root=TEMPLATE_ROOT)
+            self.assertEqual(reinstalled, plugin_dest.resolve())
+
+            non_plugin_dir = tmp_path / "user_data"
+            non_plugin_dir.mkdir()
+            (non_plugin_dir / "important.txt").write_text("keep me\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                workflow_ops.run_install_context_plugin(dest=non_plugin_dir, repo_root=TEMPLATE_ROOT)
+            self.assertTrue((non_plugin_dir / "important.txt").is_file())
+
+            file_dest = tmp_path / "regular_file.txt"
+            file_dest.write_text("data\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                workflow_ops.run_install_context_plugin(dest=file_dest, repo_root=TEMPLATE_ROOT)
+
+            with self.assertRaises(ValueError):
+                workflow_ops.run_install_context_plugin(dest=TEMPLATE_ROOT, repo_root=TEMPLATE_ROOT)
+
+    def test_v192_security_hardening_regressions(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "repo"
+            (root / ".agents" / "scripts").mkdir(parents=True)
+            (root / ".agents" / "skills").mkdir(parents=True)
+            (root / ".agents" / "ck").mkdir(parents=True)
+            (root / ".agents" / "templates" / "plugins" / "demo").mkdir(parents=True)
+            (root / "artifacts").mkdir(parents=True)
+            (root / "AGENTS.md").write_text(
+                "# Demo\n> **Workflow:** `Demo` `v1.9.2`\n[Meter](sidecar://context-meter/context_bar/)\n",
+                encoding="utf-8",
+            )
+            (root / ".agents" / "hooks.json").write_text(
+                json.dumps({"backup-and-command-guard": {"PreToolUse": []}}),
+                encoding="utf-8",
+            )
+            (root / ".agents" / "version.json").write_text(
+                json.dumps({"workflow_name": "Demo", "workflow_version": "v1.9.2"}),
+                encoding="utf-8",
+            )
+            self.assertEqual(verify_workflow.audit_workspace(root), [])
+
+            bad_drive = "C" + ":" + "\\\\Users\\\\evil"
+            (root / ".agents" / "templates" / "plugins" / "demo" / "bad.mjs").write_text(
+                f"const p = '{bad_drive}';\n", encoding="utf-8"
+            )
+            errs = verify_workflow.audit_workspace(root)
+            self.assertTrue(any("bad.mjs" in e and "hardcoded drive letter" in e for e in errs))
+
+            bdir = root / "backup" / "20261223T000000000000Z_bad"
+            bdir.mkdir(parents=True)
+            (bdir / "manifest.json").write_text(
+                json.dumps({"files": {"../outside.txt": {"status": "absent"}}}),
+                encoding="utf-8",
+            )
+            with self.assertRaises(ValueError):
+                workflow_ops.run_diff(backup_dir=bdir, repo_root=root)
+
+            ext_bdir = Path(tmp) / "ext_backup"
+            ext_bdir.mkdir()
+            (ext_bdir / "manifest.json").write_text(json.dumps({"files": {}}), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                workflow_ops.run_diff(backup_dir=ext_bdir, repo_root=root)
+
+            (root / "subdir").mkdir()
+            with self.assertRaises(ValueError):
+                workflow_ops.run_backup(topic="dir_test", files=["subdir"], repo_root=root)
+
+            with self.assertRaises(ValueError):
+                workflow_ops.run_log_turn(title="t", summary="s", conversation_id="../bad", repo_root=root)
+
+            for dangerous in (
+                "cd artifacts & del secret.md",
+                "Set-Location -Path artifacts; Remove-Item note.md",
+                'cd "artifacts/my notes" && rm note.md',
+            ):
+                res = workflow_hooks.handle_pre_tool(
+                    {"toolCall": {"name": "run_command", "args": {"CommandLine": dangerous}}},
+                    repo_root=root,
+                )
+                self.assertEqual(res["decision"], "deny", f"Expected deny for: {dangerous}")
+
+            if str(TEMPLATE_ROOT) not in sys.path:
+                sys.path.insert(0, str(TEMPLATE_ROOT))
+            import install as wf_install
+
+            handler = wf_install._HttpsOnlyRedirectHandler()
+            with self.assertRaises(ValueError):
+                handler.redirect_request(None, None, 302, "Found", {}, "http://example.com/downgrade.zip")
+
 
 if __name__ == "__main__":
     unittest.main()

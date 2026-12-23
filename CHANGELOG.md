@@ -10,6 +10,17 @@
 
 All notable changes to **Antigravity Agent Workflow with Auto-Swarm** are documented in this file in reverse chronological order.
 
+### [v1.9.2] — 2026-12-23 — Security & Reliability Hardening (`#1`–`#8`)
+
+#### Fixed
+- **Plugin Installer Wipe & Symlink Guard (`workflow_ops.py`):** Fixed `run_install_context_plugin()` to check `is_symlink()` *before* `.resolve()`, block root/home/repo destinations and non-directory files, and refuse deleting non-empty directories unless they contain an existing `context-meter` `plugin.json`.
+- **Backup, Diff, Setup & Log-Turn Hardening (`workflow_ops.py`):** Contained `run_diff()` backup directories under `backup/` and validated every manifest `rel_path` inside `repo_root` (blocking arbitrary file reads via crafted manifests); rejected directory/symlink arguments in `run_backup()`; rejected symlinks in `run_setup()`; validated `conversation_id` and aligned `run_log_turn()` dates to UTC.
+- **Installer Symlink, HTTPS Redirect & Windows `py -3` Hardening (`install.py`):** Blocked symlinked subdirectories during `artifacts/` merge and symlinked `.gitignore` writes; enforced HTTPS-only redirects via `_HttpsOnlyRedirectHandler`; added Windows `py -3` hook adjustment when `python` is unavailable.
+- **PreToolUse Command-Chain & Bounded Transcript Reading (`workflow_hooks.py`, `meter_core.mjs`):** Added single-`&` (`cmd.exe`) command splitting and `Set-Location -Path`/quoted-space `artifacts/` matching in `PreToolUse`; replaced full-file `readFileSync()` / unbounded fallback reads with bounded tail-chunk scanning (`256 KB` → max `4 MB`), and expanded macOS/Linux `agy` binary discovery.
+- **Verifier & CI Coverage (`verify_workflow.py`, `ci.yml`, `release.yml`):** Whitelisted `sidecar://` Markdown links, added BOM/hardcoded-path scanning for bundled plugin source files, added `node --test` to CI and Release workflows, and validated strict `vX.Y.Z` SemVer tag syntax in `release.yml`.
+
+---
+
 ### [v1.9.1] — 2026-12-23 — Windows `cp1252` Console Encoding Fix for `context-usage`
 
 #### Fixed
@@ -134,6 +145,17 @@ All notable changes to **Antigravity Agent Workflow with Auto-Swarm** are docume
 ## ภาษาไทย
 
 บันทึกการเปลี่ยนแปลงสำคัญทั้งหมดของโปรเจกต์ **Antigravity Agent Workflow with Auto-Swarm** เรียงจากรุ่นล่าสุดลงไปครับ
+
+### [v1.9.2] — 2026-12-23 — ยกระดับความปลอดภัยและแก้บั๊กซ่อนเร้นครบ 8 รายการ (`#1`–`#8`)
+
+#### แก้ไข (Fixed)
+- **ป้องกันลบโฟลเดอร์ผิดและตรวจ Symlink ก่อน `.resolve()` (`workflow_ops.py`):** แก้ `run_install_context_plugin()` ให้ตรวจ `is_symlink()` ก่อน `.resolve()`, บล็อกปลายทางที่เป็น root/home/repo หรือไฟล์ปกติ และปฏิเสธการลบโฟลเดอร์ที่ไม่ว่างเว้นแต่มี `plugin.json` ของ `context-meter` เดิม
+- **ยกระดับความปลอดภัย `run_diff()`, `run_backup()`, `run_setup()` และ `run_log_turn()` (`workflow_ops.py`):** กัก `backup_dir` และตรวจทุก `rel_path` ใน `manifest.json` ของ `run_diff()` ป้องกันอ่านไฟล์นอกโปรเจกต์; ปฏิเสธโฟลเดอร์/symlink ใน `run_backup()` และ `run_setup()`; ตรวจ `conversation_id` และใช้วันที่ UTC ให้ตรงกันใน `run_log_turn()`
+- **ป้องกัน Symlink, HTTPS Redirect Downgrade และรองรับ `py -3` บน Windows (`install.py`):** บล็อก symlink ระหว่าง merge `artifacts/` และ `.gitignore`; บังคับ HTTPS ตลอดห่วงโซ่ redirect; ปรับ `hooks.json` เป็น `py -3` อัตโนมัติบน Windows ที่ไม่มี `python`
+- **อุดช่องหลุด `PreToolUse` (`&` เดี่ยว) และอ่าน `transcript.jsonl` แบบจำกัดขอบเขต (`workflow_hooks.py`, `meter_core.mjs`):** แยกคำสั่งด้วย `&` เดี่ยวของ `cmd.exe` และรองรับ `Set-Location -Path` / พาธมีช่องว่าง; เปลี่ยน Sidecar และ Hook เป็นการอ่าน tail chunk แบบจำกัดเพดาน (`256 KB` → สูงสุด `4 MB`) กันค้าง/กิน RAM ในแชตยาว พร้อมเพิ่มพาธค้นหา `agy` บน macOS/Linux
+- **ขยายการตรวจของ Verifier และ GitHub CI (`verify_workflow.py`, `ci.yml`, `release.yml`):** รองรับลิงก์ `sidecar://`, ตรวจ BOM/hardcoded path ในไฟล์โค้ดปลั๊กอิน, เพิ่ม `node --test` ใน `ci.yml`/`release.yml`, และตรวจรูปแบบแท็ก `vX.Y.Z` ใน `release.yml`
+
+---
 
 ### [v1.9.1] — 2026-12-23 — แก้ไขปัญหา Windows `cp1252` Console Encoding สำหรับคำสั่ง `context-usage`
 

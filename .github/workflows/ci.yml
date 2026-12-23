@@ -31,5 +31,8 @@ jobs:
       - name: Run deterministic hook & ops unit tests
         run: python -m unittest discover -s .agents/scripts -p "test_*.py" -v
 
+      - name: Run bundled sidecar plugin Node tests
+        run: node --test .agents/templates/plugins/context-meter/sidecars/context_bar/meter_core.test.mjs
+
       - name: Smoke-test placeholder scanner
         run: python .agents/scripts/workflow_ops.py check-placeholders

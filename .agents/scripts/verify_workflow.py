@@ -365,7 +365,7 @@ def audit_workspace(root: Path) -> List[str]:
                 if drive_re.search(line):
                     errors.append(f"{rel_py}:{idx}: hardcoded drive letter detected")
 
-    # Validate JSON templates under .agents/templates/ (including profile templates)
+    # Validate JSON and plugin source files under .agents/templates/
     if templates_dir.is_dir():
         for tmpl_json in sorted(templates_dir.rglob("*.json")):
             raw_j = tmpl_json.read_bytes()
@@ -376,6 +376,19 @@ def audit_workspace(root: Path) -> List[str]:
                 json.loads(raw_j.decode("utf-8"))
             except (UnicodeDecodeError, json.JSONDecodeError) as exc:
                 errors.append(f"{rel_j}: invalid JSON ({exc})")
+        for plugin_src in sorted(templates_dir.rglob("*")):
+            if not plugin_src.is_file() or plugin_src.suffix.lower() not in {".js", ".mjs", ".html", ".css", ".svg"}:
+                continue
+            raw_p = plugin_src.read_bytes()
+            rel_p = plugin_src.relative_to(root).as_posix()
+            if raw_p.startswith(b"\xef\xbb\xbf"):
+                errors.append(f"{rel_p}: contains UTF-8 BOM")
+            src_text = raw_p.decode("utf-8", errors="replace")
+            for idx, line in enumerate(src_text.splitlines(), 1):
+                if drive_re.search(line):
+                    errors.append(f"{rel_p}:{idx}: hardcoded drive letter detected")
+                if posix_abs_re.search(line):
+                    errors.append(f"{rel_p}:{idx}: hardcoded POSIX absolute path detected")
 
     # Validate artifacts catalog parity
     if artifacts_dir.is_dir():
@@ -415,7 +428,7 @@ def audit_workspace(root: Path) -> List[str]:
         for idx, line in enumerate(text.splitlines(), 1):
             for m in link_re.finditer(line):
                 target = unquote(m.group(1).split("#")[0].strip())
-                if not target or target.startswith(("http://", "https://", "mailto:", "customization://", "conversation://")):
+                if not target or target.startswith(("http://", "https://", "mailto:", "customization://", "conversation://", "sidecar://")):
                     continue
                 if target.lower().startswith("file://"):
                     errors.append(f"{rel}:{idx}: file:// link prohibited in committed Markdown -> {target}")

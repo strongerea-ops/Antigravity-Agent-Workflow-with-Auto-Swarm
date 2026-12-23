@@ -35,7 +35,7 @@ CUSTOM_PROTECTED_PREFIXES: Tuple[str, ...] = (
 PROTECTED_EXACT = {"AGENTS.md", ".agents/hooks.json"}
 SHA256_HEX_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]+")
-CMD_CHAIN_SPLIT_RE = re.compile(r"\s*(?:&&|\|\||[;|\r\n])\s*")
+CMD_CHAIN_SPLIT_RE = re.compile(r"\s*(?:&&|\|\||[;&|\r\n])\s*")
 GIT_GLOBAL_PREFIX_RE = re.compile(
     r"\bgit(?:\s+(?:-[Cc]\s+(?:\"[^\"]*\"|'[^']*'|\S+)"
     r"|--(?:git-dir|work-tree|namespace|super-prefix|exec-path|config-env)(?:=(?:\"[^\"]*\"|'[^']*'|\S+)|\s+(?:\"[^\"]*\"|'[^']*'|\S+))"
@@ -49,7 +49,7 @@ GIT_BRANCH_READONLY_FLAGS = {
     "--quiet", "-i", "--ignore-case", "--abbrev", "--no-abbrev",
 }
 CD_ARTIFACTS_RE = re.compile(
-    r"^(?:cd|set-location|sl|pushd)\s+['\"]?(?:\.[\\/])?artifacts(?:[\\/][^\s'\"]*)?['\"]?$",
+    r"^(?:cd|set-location|sl|pushd)\s+(?:(?:-path|-literalpath|-p|-l)\s+)*['\"]?(?:\.[\\/])?artifacts(?:[\\/][^'\"]*)?['\"]?$",
     re.IGNORECASE,
 )
 GENERIC_DELETE_CMD_RE = re.compile(
@@ -72,6 +72,7 @@ CONTEXT_RED_PCT = 80.0
 CONTEXT_BAR_WIDTH = 20
 CONTEXT_LEVEL_RANK = {"none": 0, "green": 0, "yellow": 1, "orange": 2, "red": 3}
 CONTEXT_TAIL_BYTES = 262_144
+CONTEXT_MAX_SCAN_BYTES = 4 * 1024 * 1024
 CONTEXT_STATE_FILENAME = ".context_meter_state.json"
 
 BUILTIN_GIT_BRANCH_RE = re.compile(
@@ -809,15 +810,25 @@ def _extract_latest_planner_usage(transcript_path: Path) -> Optional[Dict[str, A
 
     try:
         with transcript_path.open("rb") as fh:
-            if file_size > CONTEXT_TAIL_BYTES:
-                fh.seek(file_size - CONTEXT_TAIL_BYTES)
-                chunk = fh.read().decode("utf-8", errors="replace")
-                found = _scan_lines(chunk.splitlines()[1:])
+            scan_start = max(0, file_size - CONTEXT_MAX_SCAN_BYTES)
+            offset = file_size
+            carry = ""
+            while offset > scan_start:
+                read_from = max(scan_start, offset - CONTEXT_TAIL_BYTES)
+                fh.seek(read_from)
+                chunk = fh.read(offset - read_from).decode("utf-8", errors="replace")
+                combined = chunk + carry
+                lines = combined.splitlines()
+                if read_from > 0 and lines:
+                    carry = lines[0]
+                    lines = lines[1:]
+                else:
+                    carry = ""
+                found = _scan_lines(lines)
                 if found is not None:
                     return found
-                fh.seek(0)
-            full_text = fh.read().decode("utf-8", errors="replace")
-        return _scan_lines(full_text.splitlines())
+                offset = read_from
+        return None
     except OSError:
         return None
 

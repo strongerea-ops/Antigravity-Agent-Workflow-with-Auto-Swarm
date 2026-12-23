@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { closeSync, existsSync, openSync, readdirSync, readSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve as resolvePath, sep } from 'node:path';
 
@@ -8,6 +8,8 @@ export const WARN_TOKENS = 450_000;
 export const YELLOW_PCT = 45.0;
 export const ORANGE_PCT = 60.0;
 export const RED_PCT = 80.0;
+export const TRANSCRIPT_TAIL_BYTES = 262_144;
+export const TRANSCRIPT_MAX_SCAN_BYTES = 4 * 1024 * 1024;
 
 const ID_RE = /^[0-9a-f-]{8,}$/i;
 const SAFE_CONV_RE = /^[A-Za-z0-9._-]{1,128}$/;
@@ -131,11 +133,19 @@ export function parseAgyUsageJson(rawText, nowMs = Date.now()) {
 }
 
 export function resolveAgyBinary() {
+  const home = homedir();
   const candidates = [];
   if (process.platform === 'win32') {
-    const localApp = process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local');
+    const localApp = process.env.LOCALAPPDATA || join(home, 'AppData', 'Local');
     candidates.push(join(localApp, 'agy', 'bin', 'agy.exe'));
     candidates.push('agy.exe');
+  } else {
+    candidates.push(
+      join(home, '.local', 'bin', 'agy'),
+      join(home, '.agy', 'bin', 'agy'),
+      '/usr/local/bin/agy',
+      join(sep, 'opt', 'antigravity', 'bin', 'agy'),
+    );
   }
   candidates.push('agy');
   for (const cand of candidates) {
@@ -246,6 +256,31 @@ export function parseTranscriptText(text, explicitCapacity = null, maxHistory = 
   };
 }
 
+export function readTailTextBounded(filePath, fileSize, maxBytes = TRANSCRIPT_MAX_SCAN_BYTES) {
+  const safeSize = Math.max(0, Number(fileSize) || 0);
+  if (safeSize === 0) return { text: '', truncatedHead: false };
+  const readLen = Math.min(safeSize, Math.max(1, maxBytes));
+  const startOffset = safeSize - readLen;
+  const buf = Buffer.allocUnsafe(readLen);
+  const fd = openSync(filePath, 'r');
+  try {
+    let total = 0;
+    while (total < readLen) {
+      const n = readSync(fd, buf, total, readLen - total, startOffset + total);
+      if (n <= 0) break;
+      total += n;
+    }
+    const raw = buf.subarray(0, total).toString('utf-8');
+    if (startOffset > 0) {
+      const firstNl = raw.indexOf('\n');
+      return { text: firstNl >= 0 ? raw.slice(firstNl + 1) : raw, truncatedHead: true };
+    }
+    return { text: raw, truncatedHead: false };
+  } finally {
+    closeSync(fd);
+  }
+}
+
 export function readConversationContext(conversationId, explicitCapacity = null, appDataDirs = resolveAppDataDirs()) {
   const found = findTranscriptFile(conversationId, appDataDirs);
   if (!found) {
@@ -258,8 +293,19 @@ export function readConversationContext(conversationId, explicitCapacity = null,
     };
   }
   try {
-    const raw = readFileSync(found.path, 'utf-8');
-    return { conversationId, mtimeMs: found.mtimeMs, size: found.size, ...parseTranscriptText(raw, explicitCapacity) };
+    let parsed = { available: false, reason: 'Waiting for first model response in this conversation.' };
+    if (found.size <= TRANSCRIPT_TAIL_BYTES) {
+      const { text } = readTailTextBounded(found.path, found.size, TRANSCRIPT_TAIL_BYTES);
+      parsed = parseTranscriptText(text, explicitCapacity);
+    } else {
+      const fast = readTailTextBounded(found.path, found.size, TRANSCRIPT_TAIL_BYTES);
+      parsed = parseTranscriptText(fast.text, explicitCapacity);
+      if (!parsed.available && found.size > TRANSCRIPT_TAIL_BYTES) {
+        const wider = readTailTextBounded(found.path, found.size, TRANSCRIPT_MAX_SCAN_BYTES);
+        parsed = parseTranscriptText(wider.text, explicitCapacity);
+      }
+    }
+    return { conversationId, mtimeMs: found.mtimeMs, size: found.size, ...parsed };
   } catch (err) {
     return { conversationId, available: false, reason: `Failed reading transcript: ${err?.message || 'unknown error'}`, mtimeMs: 0, size: 0 };
   }

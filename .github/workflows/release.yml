@@ -28,11 +28,12 @@ jobs:
           TAG_NAME: ${{ github.ref_name }}
         run: |
           python - <<'PY'
-          import json, os, sys
+          import json, os, re, sys
           from pathlib import Path
           sys.path.insert(0, ".")
           import install
           tag = os.environ["TAG_NAME"]
+          assert re.match(r"^v\d+\.\d+\.\d+$", tag), f"Invalid SemVer release tag: {tag!r}"
           vdata = json.loads(Path(".agents/version.json").read_text(encoding="utf-8"))
           assert vdata.get("workflow_version") == tag, f".agents/version.json={vdata.get('workflow_version')!r} != tag {tag!r}"
           assert install.REPO_VERSION == tag, f"install.REPO_VERSION={install.REPO_VERSION!r} != tag {tag!r}"
@@ -45,6 +46,9 @@ jobs:
 
       - name: Run deterministic hook & ops unit tests
         run: python -m unittest discover -s .agents/scripts -p "test_*.py" -v
+
+      - name: Run bundled sidecar plugin Node tests
+        run: node --test .agents/templates/plugins/context-meter/sidecars/context_bar/meter_core.test.mjs
 
       - name: Build deterministic release archive & SHA256SUMS
         env:

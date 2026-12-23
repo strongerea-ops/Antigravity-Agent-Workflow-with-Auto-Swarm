@@ -183,8 +183,15 @@ def run_backup(
     manifest_files: Dict[str, Dict[str, object]] = {}
 
     for raw_path in files:
+        raw_cand = Path(raw_path)
+        if not raw_cand.is_absolute():
+            raw_cand = root / raw_cand
+        if raw_cand.is_symlink():
+            raise ValueError(f"Refusing to back up symlink path: {raw_path}")
         rel_path = _normalize_rel_path(raw_path, root)
         src_path = root / rel_path
+        if src_path.is_dir():
+            raise ValueError(f"Refusing to back up directory path (pass explicit files): {rel_path}")
         if src_path.is_file():
             backup_rel = f"files/{rel_path}"
             dest_path = backup_dir / "files" / Path(rel_path)
@@ -232,17 +239,42 @@ def run_diff(
     output: Optional[Path] = None,
     repo_root: Optional[Path] = None,
     force: bool = False,
+    allow_external_backup: bool = False,
 ) -> str:
     """Generates unified diff (-U1) against a Pre-Action Backup manifest (honoring save_diff preference)."""
     root = (repo_root or REPO_ROOT).resolve()
     if output is not None and not force and not _is_save_diff_enabled(root):
         print("[Diff] Skipped saving .diff file (save_diff=false in .agents/ck/context.json; pass --force to override).")
         return ""
-    bdir = backup_dir.resolve() if backup_dir else _find_latest_backup(root)
+    backup_base = (root / "backup").resolve()
+    bdir = (
+        (backup_dir if backup_dir.is_absolute() else root / backup_dir).resolve()
+        if backup_dir
+        else _find_latest_backup(root)
+    )
+    if not allow_external_backup:
+        try:
+            bdir.relative_to(backup_base)
+        except ValueError as exc:
+            raise ValueError(f"Refusing backup directory outside {backup_base}: {bdir}") from exc
     manifest = json.loads((bdir / "manifest.json").read_text(encoding="utf-8"))
 
     diff_lines: List[str] = []
-    for rel_path, entry in manifest.get("files", {}).items():
+    for raw_rel, entry in manifest.get("files", {}).items():
+        rel_path = str(raw_rel).replace("\\", "/")
+        rel_obj = Path(rel_path)
+        if not rel_path or rel_obj.is_absolute() or ".." in rel_obj.parts:
+            raise ValueError(f"Refusing manifest path outside repo root: {rel_path}")
+        raw_cur = root / rel_obj
+        if raw_cur.is_symlink():
+            raise ValueError(f"Refusing symlink target during diff: {rel_path}")
+        cur_file = raw_cur.resolve()
+        try:
+            cur_file.relative_to(root)
+        except ValueError as exc:
+            raise ValueError(f"Refusing manifest path outside repo root: {rel_path}") from exc
+        if not isinstance(entry, dict):
+            continue
         status = entry.get("status")
         old_lines: List[str] = []
         from_label = f"a/{rel_path}"
@@ -255,7 +287,6 @@ def run_diff(
         elif status == "absent":
             from_label = "/dev/null"
 
-        cur_file = root / rel_path
         new_lines: List[str] = []
         to_label = f"b/{rel_path}"
         if cur_file.is_file():
@@ -426,7 +457,8 @@ def run_log_turn(
 ) -> Dict[str, str]:
     """Appends a turn record, updates Conversations/README.md, and saves a checkpoint."""
     root = (repo_root or REPO_ROOT).resolve()
-    now = datetime.now()
+    conv_id = _validate_conversation_id(conversation_id)
+    now = _utc_now()
     date_str = now.strftime("%Y-%m-%d")
     ymd = now.strftime("%Y%m%d")
 
@@ -476,7 +508,7 @@ def run_log_turn(
         touched_files=touched_list,
         key_decisions=decisions_list,
         pending_next_steps=next_list,
-        source_conversation_id=conversation_id,
+        source_conversation_id=conv_id or None,
         repo_root=root,
     )
     print(
@@ -784,7 +816,10 @@ def run_setup(
         else {}
     )
     for rel_key in profile_files_map:
-        dest = (root / rel_key).resolve()
+        raw_dest = root / rel_key
+        if raw_dest.is_symlink():
+            raise ValueError(f"Refusing to overwrite symlink during setup: {rel_key}")
+        dest = raw_dest.resolve()
         try:
             dest.relative_to(root)
         except ValueError as exc:
@@ -1650,10 +1685,29 @@ def run_install_context_plugin(
     src = root / ".agents" / "templates" / "plugins" / "context-meter"
     if not (src / "plugin.json").is_file():
         raise FileNotFoundError(f"Bundled context-meter plugin template not found at {src}")
-    target = (dest if dest is not None else (Path.home() / ".gemini" / "config" / "plugins" / "context-meter")).resolve()
-    if target.is_symlink():
-        raise ValueError(f"Refusing symlink destination: {target}")
+    raw_target = dest if dest is not None else (Path.home() / ".gemini" / "config" / "plugins" / "context-meter")
+    if raw_target.is_symlink():
+        raise ValueError(f"Refusing symlink destination: {raw_target}")
+    target = raw_target.resolve()
+    forbidden = {target.parent, Path.home().resolve(), root}
+    if target in forbidden:
+        raise ValueError(f"Refusing unsafe plugin install destination: {target}")
     if target.exists():
+        if not target.is_dir():
+            raise ValueError(f"Refusing to overwrite non-directory destination: {target}")
+        if any(target.iterdir()):
+            manifest_file = target / "plugin.json"
+            is_same_plugin = False
+            if manifest_file.is_file() and not manifest_file.is_symlink():
+                try:
+                    existing_meta = json.loads(manifest_file.read_text(encoding="utf-8"))
+                    is_same_plugin = isinstance(existing_meta, dict) and existing_meta.get("name") == "context-meter"
+                except (OSError, json.JSONDecodeError):
+                    is_same_plugin = False
+            if not is_same_plugin:
+                raise ValueError(
+                    f"Refusing to overwrite non-empty directory that is not an existing context-meter plugin: {target}"
+                )
         shutil.rmtree(target)
     target.parent.mkdir(parents=True, exist_ok=True)
     shutil.copytree(src, target)

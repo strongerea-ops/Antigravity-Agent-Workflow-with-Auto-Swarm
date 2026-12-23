@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import {
   classifyRemainingQuota,
@@ -7,6 +10,7 @@ import {
   inferCapacity,
   parseAgyUsageJson,
   parseTranscriptText,
+  readTailTextBounded,
 } from './meter_core.mjs';
 
 test('classifyUsage enforces 4-level green/yellow/orange/red scale', () => {
@@ -79,4 +83,23 @@ test('parseAgyUsageJson extracts Gemini and Claude/GPT quota pools and countdown
   assert.equal(parsed.groups[1].buckets[1].level, 'red');
   assert.equal(classifyRemainingQuota(35), 'yellow');
   assert.equal(formatResetCountdown('2026-12-23T14:45:00Z', now), '45m');
+});
+
+test('readTailTextBounded reads only bounded tail bytes of large transcripts', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cm-tail-'));
+  try {
+    const file = join(dir, 'transcript.jsonl');
+    const filler = JSON.stringify({ step_index: 1, type: 'GENERIC', content: 'x'.repeat(2048) });
+    const latest = JSON.stringify({ step_index: 99, type: 'PLANNER_RESPONSE', model: 'gemini-4-neon-high', input_tokens: 5000, cache_read_tokens: 455000, output_tokens: 200 });
+    const big = `${Array(200).fill(filler).join('\n')}\n${latest}\n`;
+    writeFileSync(file, big, 'utf-8');
+    const tail = readTailTextBounded(file, Buffer.byteLength(big, 'utf-8'), 65536);
+    assert.equal(tail.truncatedHead, true);
+    const parsed = parseTranscriptText(tail.text);
+    assert.equal(parsed.available, true);
+    assert.equal(parsed.usedTokens, 460000);
+    assert.equal(parsed.level, 'yellow');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
