@@ -4,7 +4,8 @@
 Portable Agent Workflow — Unified Operations CLI
 Pure Python 3.10+ Standard Library only.
 Commands:
-  setup               Initial setup wizard: language, workflow profile (coding|visual-video|docs-data|all-in-one), optional .diff, Auto systems & Tier 2 swarm pool
+  setup               Initial setup wizard: language, workflow profile (coding|visual-video|docs-data|all-in-one), optional .diff, Auto systems & gated Tier 2 swarm config
+  scan-project        Analyze an existing project (profile, name, objective, tech stack, directories, commands) & optionally populate placeholders (--apply)
   set-language        Configure {{CHAT_AND_ARTIFACTS_LANGUAGE}} for first-time setup (with backup)
   backup              Pre-Action microsecond backup with SHA-256 manifest.json (auto-prunes >30d backups)
   diff                Unified diff (-U1) against backup manifest (honors save_diff; pass --force to override)
@@ -48,11 +49,62 @@ PERSISTENT_CONTEXT_KEYS: Tuple[str, ...] = (
     "save_diff",
     "auto_features",
     "swarm_pool",
+    "swarm_criteria",
     "setup_completed",
     "protected_prefixes",
 )
 VALID_SWARM_POOLS: Tuple[str, ...] = ("gemini-first", "claude-first", "gemini-only")
 DEFAULT_SWARM_POOL = "gemini-first"
+SWARM_TRIGGER_PRESETS: Dict[str, Dict[str, Any]] = {
+    "standard": {
+        "preset": "standard",
+        "min_files": 11,
+        "min_disjoint_streams": 2,
+        "require_disjoint_ownership": True,
+        "min_fallback_quota_pct": 20,
+    },
+    "conservative": {
+        "preset": "conservative",
+        "min_files": 20,
+        "min_disjoint_streams": 3,
+        "require_disjoint_ownership": True,
+        "min_fallback_quota_pct": 30,
+    },
+    "aggressive": {
+        "preset": "aggressive",
+        "min_files": 6,
+        "min_disjoint_streams": 2,
+        "require_disjoint_ownership": True,
+        "min_fallback_quota_pct": 20,
+    },
+}
+IGNORED_SCAN_DIRS = {
+    ".git",
+    ".agents",
+    "artifacts",
+    "backup",
+    "node_modules",
+    ".venv",
+    "venv",
+    "env",
+    "__pycache__",
+    "dist",
+    "build",
+    ".next",
+    ".nuxt",
+    "target",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+}
+WORKFLOW_OWNED_TOP_FILES = {
+    "AGENTS.md",
+    "MANUAL_EN.md",
+    "MANUAL_TH.md",
+    "install.py",
+    ".gitignore",
+    "LICENSE",
+}
 AUTO_FEATURE_KEYS: Tuple[str, ...] = (
     "auto_swarm",
     "auto_boost",
@@ -167,6 +219,98 @@ def _resolve_swarm_pool(
     if isinstance(existing_pool, str) and existing_pool.strip().lower() in VALID_SWARM_POOLS:
         return existing_pool.strip().lower()
     return DEFAULT_SWARM_POOL
+
+
+def _resolve_swarm_criteria(
+    existing_ck: Dict[str, Any],
+    swarm_trigger: Optional[str] = None,
+    min_files: Optional[int] = None,
+    min_streams: Optional[int] = None,
+    min_quota: Optional[int] = None,
+) -> Dict[str, Any]:
+    if swarm_trigger is not None:
+        trig_id = swarm_trigger.strip().lower()
+        if trig_id not in SWARM_TRIGGER_PRESETS:
+            raise ValueError(
+                f"Invalid swarm trigger preset '{swarm_trigger}'. Expected one of: {', '.join(SWARM_TRIGGER_PRESETS)}"
+            )
+        resolved = dict(SWARM_TRIGGER_PRESETS[trig_id])
+    elif isinstance(existing_ck.get("swarm_criteria"), dict):
+        resolved = dict(SWARM_TRIGGER_PRESETS["standard"])
+        prev = existing_ck["swarm_criteria"]
+        if isinstance(prev.get("preset"), str) and prev["preset"] in (*SWARM_TRIGGER_PRESETS.keys(), "custom"):
+            resolved["preset"] = prev["preset"]
+        for key in ("min_files", "min_disjoint_streams", "min_fallback_quota_pct"):
+            val = prev.get(key)
+            if isinstance(val, int) and not isinstance(val, bool):
+                resolved[key] = val
+        if isinstance(prev.get("require_disjoint_ownership"), bool):
+            resolved["require_disjoint_ownership"] = prev["require_disjoint_ownership"]
+    else:
+        resolved = dict(SWARM_TRIGGER_PRESETS["standard"])
+
+    overridden = False
+    if min_files is not None:
+        if min_files < 2:
+            raise ValueError(f"swarm min_files must be >= 2 (got {min_files})")
+        resolved["min_files"] = int(min_files)
+        overridden = True
+    if min_streams is not None:
+        if min_streams < 2:
+            raise ValueError(f"swarm min_disjoint_streams must be >= 2 (got {min_streams})")
+        resolved["min_disjoint_streams"] = int(min_streams)
+        overridden = True
+    if min_quota is not None:
+        if min_quota < 0 or min_quota > 90:
+            raise ValueError(f"swarm min_fallback_quota_pct must be between 0 and 90 (got {min_quota})")
+        resolved["min_fallback_quota_pct"] = int(min_quota)
+        overridden = True
+    if overridden:
+        matched_preset = None
+        for pname, pcfg in SWARM_TRIGGER_PRESETS.items():
+            if (
+                resolved["min_files"] == pcfg["min_files"]
+                and resolved["min_disjoint_streams"] == pcfg["min_disjoint_streams"]
+                and resolved["min_fallback_quota_pct"] == pcfg["min_fallback_quota_pct"]
+            ):
+                matched_preset = pname
+                break
+        resolved["preset"] = matched_preset or "custom"
+    return resolved
+
+
+def should_trigger_swarm(
+    modified_files: Sequence[str],
+    disjoint_streams: int = 1,
+    fallback_quota_pct: Optional[int] = None,
+    repo_root: Optional[Path] = None,
+) -> Tuple[bool, str]:
+    root = (repo_root or REPO_ROOT).resolve()
+    if not _is_auto_feature_enabled(root, "auto_swarm", default=True):
+        return False, "auto_swarm is disabled in .agents/ck/context.json"
+    ck = _load_context_json(root)
+    criteria = _resolve_swarm_criteria(ck)
+    min_files = int(criteria["min_files"])
+    min_streams = int(criteria["min_disjoint_streams"])
+    min_quota = int(criteria["min_fallback_quota_pct"])
+    if fallback_quota_pct is not None and fallback_quota_pct < min_quota:
+        return (
+            False,
+            f"fallback/sole pool quota {fallback_quota_pct}% is below minimum threshold ({min_quota}%)",
+        )
+    meaningful = [
+        p.replace("\\", "/")
+        for p in modified_files
+        if not any(p.replace("\\", "/").startswith(prefix) for prefix in SIBLING_RECHECK_IGNORED_PREFIXES)
+    ]
+    if len(meaningful) >= min_files:
+        return True, f"{len(meaningful)} non-artifact files >= min_files ({min_files})"
+    if disjoint_streams >= min_streams:
+        return True, f"{disjoint_streams} disjoint streams >= min_disjoint_streams ({min_streams})"
+    return (
+        False,
+        f"below swarm criteria ({len(meaningful)}/{min_files} files, {disjoint_streams}/{min_streams} disjoint streams)",
+    )
 
 
 def _utc_now() -> datetime:
@@ -888,10 +1032,14 @@ def run_setup(
     auto_preset: Optional[str] = None,
     auto_features: Optional[Dict[str, Optional[bool]]] = None,
     swarm_pool: Optional[str] = None,
+    swarm_trigger: Optional[str] = None,
+    swarm_min_files: Optional[int] = None,
+    swarm_min_streams: Optional[int] = None,
+    swarm_min_quota: Optional[int] = None,
     repo_root: Optional[Path] = None,
     create_backup: bool = True,
 ) -> Dict[str, Any]:
-    """Runs first-time or reconfiguration setup: language, workflow profile (coding|visual-video|docs-data|all-in-one), optional .diff saving, auto-feature toggles, Tier 2 swarm pool, and protected source dir."""
+    """Runs first-time or reconfiguration setup: language, workflow profile, optional .diff, auto-feature toggles, gated Tier 2 swarm pool/criteria, and protected source dir."""
     root = (repo_root or REPO_ROOT).resolve()
     existing_ck = _load_context_json(root)
     old_lang = (
@@ -1015,20 +1163,43 @@ def run_setup(
         auto_preset=auto_preset,
         auto_overrides=auto_features,
     )
-    effective_swarm_pool = _resolve_swarm_pool(existing_ck, swarm_pool=swarm_pool)
+    swarm_enabled = bool(effective_auto_features.get("auto_swarm"))
+    effective_swarm_pool: Optional[str] = None
+    effective_swarm_criteria: Optional[Dict[str, Any]] = None
+    if swarm_enabled:
+        effective_swarm_pool = _resolve_swarm_pool(existing_ck, swarm_pool=swarm_pool)
+        effective_swarm_criteria = _resolve_swarm_criteria(
+            existing_ck,
+            swarm_trigger=swarm_trigger,
+            min_files=swarm_min_files,
+            min_streams=swarm_min_streams,
+            min_quota=swarm_min_quota,
+        )
+        ck["swarm_pool"] = effective_swarm_pool
+        ck["swarm_criteria"] = effective_swarm_criteria
+    else:
+        ck.pop("swarm_pool", None)
+        ck.pop("swarm_criteria", None)
+
     ck["save_diff"] = effective_save_diff
     ck["auto_features"] = effective_auto_features
-    ck["swarm_pool"] = effective_swarm_pool
     ck["setup_completed"] = True
     ck_path.parent.mkdir(parents=True, exist_ok=True)
     ck_path.write_text(json.dumps(ck, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
     enabled_auto = [k for k in AUTO_FEATURE_KEYS if effective_auto_features.get(k)]
     auto_summary = ",".join(enabled_auto) if enabled_auto else "none"
+    swarm_note = ""
+    if swarm_enabled and effective_swarm_pool and effective_swarm_criteria:
+        swarm_note = (
+            f", swarm_pool='{effective_swarm_pool}', "
+            f"swarm_trigger='{effective_swarm_criteria['preset']}'"
+            f"(>={effective_swarm_criteria['min_files']}f|>={effective_swarm_criteria['min_disjoint_streams']}s)"
+        )
     print(
         f"[Setup] Configured lang='{ck.get('chat_language', 'unset')}', "
         f"profile='{ck['workflow_profile']}', save_diff={ck['save_diff']}, "
-        f"auto=[{auto_summary}], swarm_pool='{ck['swarm_pool']}' ({len(touched_rel)} file(s) updated)."
+        f"auto=[{auto_summary}]{swarm_note} ({len(touched_rel)} file(s) updated)."
     )
     print(
         "[Next Step] Once installation is complete, use /plan to begin project planning, "
@@ -1040,11 +1211,486 @@ def run_setup(
         "save_diff": ck["save_diff"],
         "auto_features": effective_auto_features,
         "swarm_pool": effective_swarm_pool,
+        "swarm_criteria": effective_swarm_criteria,
         "protected_prefixes": ck.get("protected_prefixes", []),
         "setup_completed": True,
         "updated_files": touched_rel,
         "backup_dir": str(backup_dir) if backup_dir else None,
     }
+
+
+def _sanitize_scanned_value(text: Any, max_len: int = 160) -> str:
+    cleaned = re.sub(r"[\x00-\x1f\x7f-\x9f]+", " ", str(text or ""))
+    cleaned = cleaned.replace("{{", "(").replace("}}", ")")
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    if len(cleaned) > max_len:
+        return cleaned[: max(1, max_len - 3)].rstrip() + "..."
+    return cleaned
+
+
+def _parse_pyproject_basic(pyproject_path: Path) -> Tuple[str, str, List[str]]:
+    raw = pyproject_path.read_text(encoding="utf-8", errors="replace")
+    name = ""
+    desc = ""
+    deps: List[str] = []
+    try:
+        import tomllib
+
+        data = tomllib.loads(raw)
+        proj = data.get("project") if isinstance(data.get("project"), dict) else {}
+        poetry = data.get("tool", {}).get("poetry", {}) if isinstance(data.get("tool"), dict) else {}
+        name = str(proj.get("name") or poetry.get("name") or "").strip()
+        desc = str(proj.get("description") or poetry.get("description") or "").strip()
+        for item in proj.get("dependencies", []) if isinstance(proj.get("dependencies"), list) else []:
+            deps.append(str(item).lower())
+        if isinstance(proj.get("optional-dependencies"), dict):
+            for grp in proj["optional-dependencies"].values():
+                if isinstance(grp, list):
+                    deps.extend(str(x).lower() for x in grp)
+        if isinstance(poetry.get("dependencies"), dict):
+            deps.extend(str(k).lower() for k in poetry["dependencies"].keys())
+        if isinstance(data.get("tool"), dict):
+            for tname in data["tool"].keys():
+                deps.append(str(tname).lower())
+        return name, desc, deps
+    except Exception:
+        pass
+
+    m_name = re.search(r'(?m)^\s*name\s*=\s*["\']([^"\']+)["\']', raw)
+    if m_name:
+        name = m_name.group(1).strip()
+    m_desc = re.search(r'(?m)^\s*description\s*=\s*["\']([^"\']+)["\']', raw)
+    if m_desc:
+        desc = m_desc.group(1).strip()
+    deps.append(raw.lower())
+    return name, desc, deps
+
+
+def _extract_readme_summary(readme_path: Path) -> str:
+    if not readme_path.is_file() or readme_path.is_symlink():
+        return ""
+    text = readme_path.read_text(encoding="utf-8", errors="replace")
+    if "Antigravity Agent Workflow with Auto-Swarm" in text[:400]:
+        return ""
+    in_code = False
+    for raw_line in text.splitlines()[:80]:
+        line = raw_line.strip()
+        if line.startswith("```"):
+            in_code = not in_code
+            continue
+        if in_code or not line:
+            continue
+        if line.startswith(("#", ">", "![", "[![", "<", "|", "---", "***", "- ", "* ")):
+            continue
+        return _sanitize_scanned_value(line, max_len=160)
+    return ""
+
+
+def scan_project(repo_root: Optional[Path] = None) -> Dict[str, Any]:
+    """Read-only analysis of an existing project to recommend profile, tech stack, key directories, and commands."""
+    root = (repo_root or REPO_ROOT).resolve()
+    top_dirs: List[str] = []
+    top_files: List[str] = []
+    for entry in sorted(root.iterdir(), key=lambda p: p.name.lower()):
+        if entry.is_symlink():
+            continue
+        if entry.is_dir():
+            if entry.name not in IGNORED_SCAN_DIRS and not entry.name.startswith("."):
+                top_dirs.append(entry.name)
+        elif entry.is_file():
+            if entry.name not in WORKFLOW_OWNED_TOP_FILES and not entry.name.startswith("."):
+                top_files.append(entry.name)
+
+    existing_project = bool(top_dirs or top_files)
+
+    ext_counts: Dict[str, int] = {}
+    scanned_files = 0
+    max_files = 400
+    stack_walk: List[Tuple[Path, int]] = [(root, 0)]
+    while stack_walk and scanned_files < max_files:
+        cur_dir, depth = stack_walk.pop()
+        if depth > 3:
+            continue
+        try:
+            entries = sorted(cur_dir.iterdir(), key=lambda p: p.name.lower())
+        except OSError:
+            continue
+        for item in entries:
+            if item.is_symlink():
+                continue
+            if item.is_dir():
+                if item.name in IGNORED_SCAN_DIRS or item.name.startswith("."):
+                    continue
+                if depth < 3:
+                    stack_walk.append((item, depth + 1))
+            elif item.is_file():
+                if depth == 0 and item.name in WORKFLOW_OWNED_TOP_FILES:
+                    continue
+                scanned_files += 1
+                ext = item.suffix.lower()
+                if ext:
+                    ext_counts[ext] = ext_counts.get(ext, 0) + 1
+                if scanned_files >= max_files:
+                    break
+
+    tech_items: List[str] = []
+    def _add_tech(label: str) -> None:
+        if label not in tech_items:
+            tech_items.append(label)
+
+    project_name = ""
+    project_objective = ""
+    commands: Dict[str, str] = {}
+    coding_score = 0
+    media_score = 0
+    data_score = 0
+
+    pkg_json = root / "package.json"
+    if pkg_json.is_file() and not pkg_json.is_symlink():
+        coding_score += 3
+        try:
+            pkg = json.loads(pkg_json.read_text(encoding="utf-8", errors="replace"))
+        except (OSError, json.JSONDecodeError):
+            pkg = {}
+        if isinstance(pkg, dict):
+            if isinstance(pkg.get("name"), str) and pkg["name"].strip():
+                project_name = _sanitize_scanned_value(pkg["name"], max_len=80)
+            if isinstance(pkg.get("description"), str) and pkg["description"].strip():
+                project_objective = _sanitize_scanned_value(pkg["description"], max_len=160)
+            all_deps = {}
+            for dk in ("dependencies", "devDependencies", "peerDependencies"):
+                if isinstance(pkg.get(dk), dict):
+                    all_deps.update({str(k).lower(): str(v) for k, v in pkg[dk].items()})
+            if "typescript" in all_deps or (root / "tsconfig.json").is_file():
+                _add_tech("TypeScript")
+            else:
+                _add_tech("Node.js")
+            for dep_key, label in (
+                ("next", "Next.js"),
+                ("react", "React"),
+                ("vue", "Vue"),
+                ("svelte", "Svelte"),
+                ("astro", "Astro"),
+                ("vite", "Vite"),
+                ("tailwindcss", "Tailwind CSS"),
+                ("hono", "Hono"),
+                ("express", "Express"),
+                ("vitest", "Vitest"),
+                ("jest", "Jest"),
+                ("playwright", "Playwright"),
+                ("eslint", "ESLint"),
+                ("remotion", "Remotion"),
+            ):
+                if dep_key in all_deps or any(k.startswith(f"@{dep_key}/") for k in all_deps):
+                    _add_tech(label)
+                    if dep_key == "remotion":
+                        media_score += 4
+            pm = "npm"
+            if (root / "pnpm-lock.yaml").is_file():
+                pm = "pnpm"
+            elif (root / "yarn.lock").is_file():
+                pm = "yarn"
+            elif (root / "bun.lockb").is_file() or (root / "bun.lock").is_file():
+                pm = "bun"
+            commands.setdefault("install", f"{pm} install")
+            scripts = pkg.get("scripts") if isinstance(pkg.get("scripts"), dict) else {}
+            run_prefix = "npm run " if pm == "npm" else f"{pm} "
+            for sname in ("dev", "start"):
+                if sname in scripts:
+                    commands.setdefault("run", f"{run_prefix}{sname}")
+                    break
+            if "build" in scripts:
+                commands.setdefault("build", f"{run_prefix}build")
+            if "test" in scripts:
+                commands.setdefault("test", f"{pm} test" if pm in ("npm", "pnpm", "yarn", "bun") else f"{run_prefix}test")
+            if "lint" in scripts:
+                commands.setdefault("lint", f"{run_prefix}lint")
+
+    pyproject = root / "pyproject.toml"
+    req_txt = root / "requirements.txt"
+    py_deps_blob = ""
+    if pyproject.is_file() and not pyproject.is_symlink():
+        coding_score += 3
+        _add_tech("Python")
+        p_name, p_desc, p_deps = _parse_pyproject_basic(pyproject)
+        if not project_name and p_name:
+            project_name = _sanitize_scanned_value(p_name, max_len=80)
+        if not project_objective and p_desc:
+            project_objective = _sanitize_scanned_value(p_desc, max_len=160)
+        py_deps_blob += " " + " ".join(p_deps)
+        if (root / "uv.lock").is_file():
+            commands.setdefault("install", "uv sync")
+        elif (root / "poetry.lock").is_file():
+            commands.setdefault("install", "poetry install")
+        else:
+            commands.setdefault("install", "pip install -e .")
+    if req_txt.is_file() and not req_txt.is_symlink():
+        coding_score += 2
+        _add_tech("Python")
+        py_deps_blob += " " + req_txt.read_text(encoding="utf-8", errors="replace").lower()
+        commands.setdefault("install", "pip install -r requirements.txt")
+
+    if py_deps_blob:
+        for kw, label, domain in (
+            ("fastapi", "FastAPI", "coding"),
+            ("django", "Django", "coding"),
+            ("flask", "Flask", "coding"),
+            ("pytest", "Pytest", "coding"),
+            ("ruff", "Ruff", "coding"),
+            ("pandas", "Pandas", "data"),
+            ("numpy", "NumPy", "data"),
+            ("duckdb", "DuckDB", "data"),
+            ("openpyxl", "OpenPyXL", "data"),
+            ("matplotlib", "Matplotlib", "data"),
+            ("moviepy", "MoviePy", "media"),
+            ("pillow", "Pillow", "media"),
+            ("ffmpeg", "FFmpeg", "media"),
+        ):
+            if kw in py_deps_blob:
+                _add_tech(label)
+                if domain == "data":
+                    data_score += 2
+                elif domain == "media":
+                    media_score += 2
+        if "pytest" in py_deps_blob:
+            commands.setdefault("test", "pytest")
+        if "ruff" in py_deps_blob:
+            commands.setdefault("lint", "ruff check .")
+
+    cargo_toml = root / "Cargo.toml"
+    if cargo_toml.is_file() and not cargo_toml.is_symlink():
+        coding_score += 3
+        _add_tech("Rust")
+        raw_cargo = cargo_toml.read_text(encoding="utf-8", errors="replace")
+        m_cname = re.search(r'(?m)^\s*name\s*=\s*"([^"]+)"', raw_cargo)
+        if not project_name and m_cname:
+            project_name = _sanitize_scanned_value(m_cname.group(1), max_len=80)
+        commands.setdefault("build", "cargo build")
+        commands.setdefault("test", "cargo test")
+        commands.setdefault("lint", "cargo clippy")
+
+    go_mod = root / "go.mod"
+    if go_mod.is_file() and not go_mod.is_symlink():
+        coding_score += 3
+        _add_tech("Go")
+        raw_go = go_mod.read_text(encoding="utf-8", errors="replace")
+        m_mod = re.search(r"(?m)^module\s+(\S+)", raw_go)
+        if not project_name and m_mod:
+            project_name = _sanitize_scanned_value(m_mod.group(1).rstrip("/").split("/")[-1], max_len=80)
+        commands.setdefault("build", "go build ./...")
+        commands.setdefault("test", "go test ./...")
+
+    if (root / "wrangler.toml").is_file() or (root / "wrangler.jsonc").is_file() or (root / "wrangler.json").is_file():
+        _add_tech("Cloudflare Workers")
+        coding_score += 1
+    if (root / "Dockerfile").is_file():
+        _add_tech("Docker")
+
+    code_exts = sum(ext_counts.get(e, 0) for e in (".py", ".ts", ".tsx", ".js", ".jsx", ".go", ".rs", ".java", ".cs", ".cpp", ".c"))
+    data_exts = sum(ext_counts.get(e, 0) for e in (".ipynb", ".csv", ".xlsx", ".xls", ".parquet", ".tsv"))
+    media_exts = sum(ext_counts.get(e, 0) for e in (".mp4", ".mov", ".wav", ".mp3", ".mkv", ".srt", ".psd"))
+    if code_exts >= 2:
+        coding_score += 2
+        if ext_counts.get(".py", 0) > 0:
+            _add_tech("Python")
+            commands.setdefault("test", "python -m unittest discover")
+    if data_exts >= 1 or any(d.lower() in ("data", "datasets", "notebooks", "reports") for d in top_dirs):
+        data_score += 3
+        if ext_counts.get(".ipynb", 0) > 0:
+            _add_tech("Jupyter")
+    if media_exts >= 1 or any(d.lower() in ("assets", "scenes", "video", "videos", "renders", "storyboards") for d in top_dirs):
+        media_score += 3
+
+    strong_domains = [
+        name
+        for name, sc in (("coding", coding_score), ("visual-video", media_score), ("docs-data", data_score))
+        if sc >= 3
+    ]
+    if len(strong_domains) >= 2:
+        recommended_profile = "all-in-one"
+    elif len(strong_domains) == 1:
+        recommended_profile = strong_domains[0]
+    elif media_score > coding_score and media_score >= data_score and media_score > 0:
+        recommended_profile = "visual-video"
+    elif data_score > coding_score and data_score > 0:
+        recommended_profile = "docs-data"
+    else:
+        recommended_profile = "coding"
+
+    if not project_name:
+        project_name = _sanitize_scanned_value(root.name, max_len=80)
+    if not project_objective:
+        project_objective = _extract_readme_summary(root / "README.md")
+
+    src_dir = ""
+    for cand in ("src", "app", "lib", "packages", "backend", "frontend", "cmd", "pkg", "notebooks", "scenes"):
+        if (root / cand).is_dir() and not (root / cand).is_symlink():
+            src_dir = f"{cand}/"
+            break
+    test_dir = ""
+    for cand in ("tests", "test", "__tests__", "spec"):
+        if (root / cand).is_dir() and not (root / cand).is_symlink():
+            test_dir = f"{cand}/"
+            break
+
+    protected_list: List[str] = []
+    if src_dir:
+        protected_list.append(src_dir)
+    for mfile in ("package.json", "pyproject.toml", "Cargo.toml", "go.mod"):
+        if (root / mfile).is_file():
+            protected_list.append(mfile)
+
+    target_glob = ""
+    if src_dir:
+        if ext_counts.get(".ts", 0) + ext_counts.get(".tsx", 0) > ext_counts.get(".py", 0):
+            target_glob = f"{src_dir}**/*.ts"
+        elif ext_counts.get(".py", 0) > 0:
+            target_glob = f"{src_dir}**/*.py"
+        elif ext_counts.get(".js", 0) + ext_counts.get(".jsx", 0) > 0:
+            target_glob = f"{src_dir}**/*.js"
+        else:
+            target_glob = f"{src_dir}**/*"
+
+    placeholders: Dict[str, str] = {}
+    if project_name:
+        placeholders["{{PROJECT_NAME}}"] = project_name
+    if project_objective:
+        placeholders["{{PROJECT_OBJECTIVE}}"] = project_objective
+    if tech_items:
+        placeholders["{{TECH_STACK}}"] = ", ".join(tech_items)
+    if src_dir:
+        placeholders["{{SRC_DIR}}"] = src_dir
+    if test_dir:
+        placeholders["{{TEST_DIR}}"] = test_dir
+    if protected_list:
+        placeholders["{{PROTECTED_PATHS}}"] = ", ".join(protected_list)
+    if target_glob:
+        placeholders["{{WORKFLOW_TARGET_GLOB}}"] = target_glob
+    for cmd_key, token in (
+        ("install", "{{INSTALL_COMMAND}}"),
+        ("run", "{{RUN_COMMAND}}"),
+        ("build", "{{BUILD_COMMAND}}"),
+        ("test", "{{TEST_COMMAND}}"),
+        ("lint", "{{LINT_COMMAND}}"),
+    ):
+        if commands.get(cmd_key):
+            placeholders[token] = commands[cmd_key]
+
+    return {
+        "existing_project": existing_project,
+        "project_name": project_name,
+        "project_objective": project_objective,
+        "recommended_profile": recommended_profile,
+        "tech_stack": tech_items,
+        "key_directories": {
+            "src_dir": src_dir,
+            "test_dir": test_dir,
+            "top_level_dirs": top_dirs[:20],
+            "protected_paths": protected_list,
+            "workflow_target_glob": target_glob,
+        },
+        "commands": commands,
+        "placeholders": placeholders,
+        "scanned_files": scanned_files,
+    }
+
+
+def run_scan_project(
+    apply: bool = False,
+    json_output: bool = False,
+    create_backup: bool = True,
+    repo_root: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Scans an existing project and optionally applies detected metadata to workflow placeholders (with Pre-Action Backup)."""
+    root = (repo_root or REPO_ROOT).resolve()
+    report = scan_project(repo_root=root)
+    applied_files: List[str] = []
+    backup_dir: Optional[Path] = None
+
+    if apply and report["placeholders"]:
+        candidates: List[Tuple[Path, str]] = []
+        for p in _placeholder_target_files(root):
+            if p.name == "workflow_hooks.py":
+                continue
+            raw = p.read_text(encoding="utf-8", errors="replace")
+            updated = raw
+            for token, value in report["placeholders"].items():
+                if token in updated:
+                    updated = updated.replace(token, value)
+            if updated != raw:
+                candidates.append((p, updated))
+
+        touched_rel = [p.relative_to(root).as_posix() for p, _ in candidates]
+        ck_path = root / ".agents" / "ck" / "context.json"
+        src_dir = str(report["key_directories"].get("src_dir") or "").strip()
+        update_ck = bool(src_dir)
+        if update_ck and ck_path.is_file():
+            rel_ck = ck_path.relative_to(root).as_posix()
+            if rel_ck not in touched_rel:
+                touched_rel.append(rel_ck)
+
+        if touched_rel and create_backup:
+            backup_dir = run_backup(
+                topic="scan_project_apply",
+                files=sorted(touched_rel),
+                desc="Auto-populate workflow placeholders from existing project scan",
+                repo_root=root,
+            )
+
+        for p, updated in candidates:
+            p.write_text(updated, encoding="utf-8")
+            applied_files.append(p.relative_to(root).as_posix())
+
+        if update_ck:
+            ck = _load_context_json(root)
+            existing_prefixes = [
+                str(x)
+                for x in ck.get("protected_prefixes", [])
+                if isinstance(x, str) and x.strip() and "{{" not in x
+            ] if isinstance(ck.get("protected_prefixes"), list) else []
+            norm_src = _normalize_protected_prefix(src_dir, root)
+            if norm_src not in existing_prefixes:
+                existing_prefixes.append(norm_src)
+                ck["protected_prefixes"] = existing_prefixes
+                ck_path.parent.mkdir(parents=True, exist_ok=True)
+                ck_path.write_text(json.dumps(ck, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    result = {
+        **report,
+        "applied": bool(apply),
+        "updated_files": applied_files,
+        "backup_dir": str(backup_dir) if backup_dir else None,
+    }
+    if json_output:
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+    else:
+        status_label = "EXISTING PROJECT" if report["existing_project"] else "NEW/EMPTY WORKSPACE"
+        print(
+            f"[ScanProject] {status_label}: name='{report['project_name']}', "
+            f"recommended_profile='{report['recommended_profile']}', "
+            f"tech=[{', '.join(report['tech_stack']) or 'none'}]"
+        )
+        if report["project_objective"]:
+            print(f"  - Objective: {report['project_objective']}")
+        kd = report["key_directories"]
+        print(
+            f"  - Directories: src='{kd['src_dir'] or 'unset'}', test='{kd['test_dir'] or 'unset'}', "
+            f"top={kd['top_level_dirs'][:8]}"
+        )
+        if report["commands"]:
+            cmd_pairs = ", ".join(f"{k}=`{v}`" for k, v in report["commands"].items())
+            print(f"  - Commands: {cmd_pairs}")
+        if apply:
+            print(
+                f"[ScanProject] Applied {len(report['placeholders'])} detected placeholder(s) "
+                f"across {len(applied_files)} file(s)."
+            )
+        else:
+            print(
+                f"[ScanProject] Preview only ({len(report['placeholders'])} placeholder(s) ready). "
+                "Re-run with --apply to populate workflow files safely (creates Pre-Action Backup first)."
+            )
+    return result
 
 
 def scan_placeholders(repo_root: Optional[Path] = None) -> Dict[str, List[Tuple[str, int]]]:
@@ -1591,10 +2237,28 @@ def build_parser() -> argparse.ArgumentParser:
         "--swarm-pool",
         choices=VALID_SWARM_POOLS,
         default=None,
-        help="Tier 2 Auto-Swarm model pool: gemini-first (default), claude-first, or gemini-only (do not use Claude models)",
+        help="Tier 2 Auto-Swarm model pool (used only when auto_swarm is enabled): gemini-first (default), claude-first, or gemini-only",
     )
+    su.add_argument(
+        "--swarm-trigger",
+        choices=tuple(SWARM_TRIGGER_PRESETS.keys()),
+        default=None,
+        help="Conditional Tier 2 swarm trigger preset (used only when auto_swarm is enabled): standard, conservative, or aggressive",
+    )
+    su.add_argument("--swarm-min-files", type=int, default=None, help="Override minimum non-artifact modified files to trigger swarm (>= 2)")
+    su.add_argument("--swarm-min-streams", type=int, default=None, help="Override minimum disjoint workstreams to trigger swarm (>= 2)")
+    su.add_argument("--swarm-min-quota", type=int, default=None, help="Override minimum fallback/sole pool quota percentage (0-90)")
     su.add_argument("--no-backup", action="store_true", help="Skip automatic Pre-Action Backup before applying")
     su.add_argument("--repo-root", default=None, help="Override repository root")
+
+    sp = subparsers.add_parser(
+        "scan-project",
+        help="Analyze an existing project (nature, name, objective, tech stack, key directories, commands) and optionally populate workflow placeholders (--apply)",
+    )
+    sp.add_argument("--apply", action="store_true", help="Populate detected placeholders in workflow files (creates Pre-Action Backup first)")
+    sp.add_argument("--json", action="store_true", dest="json_output", help="Output scan results as JSON")
+    sp.add_argument("--no-backup", action="store_true", help="Skip Pre-Action Backup when using --apply")
+    sp.add_argument("--repo-root", default=None, help="Override repository root")
 
     sl = subparsers.add_parser("set-language", help="Configure chat/artifacts language for first-time setup")
     sl.add_argument("--lang", required=True, help="Preferred user chat & artifacts language (e.g., English, Thai)")
@@ -1958,8 +2622,20 @@ def main(argv: Optional[List[str]] = None) -> int:
             auto_preset=args.auto_preset,
             auto_features=auto_overrides if any(v is not None for v in auto_overrides.values()) else None,
             swarm_pool=args.swarm_pool,
+            swarm_trigger=args.swarm_trigger,
+            swarm_min_files=args.swarm_min_files,
+            swarm_min_streams=args.swarm_min_streams,
+            swarm_min_quota=args.swarm_min_quota,
             repo_root=root,
             create_backup=not args.no_backup,
+        )
+        return 0
+    if args.command == "scan-project":
+        run_scan_project(
+            apply=args.apply,
+            json_output=args.json_output,
+            create_backup=not args.no_backup,
+            repo_root=root,
         )
         return 0
     if args.command == "set-language":

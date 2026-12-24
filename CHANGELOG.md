@@ -10,6 +10,18 @@
 
 All notable changes to **Antigravity Agent Workflow with Auto-Swarm** are documented in this file in reverse chronological order.
 
+### [v1.13.0] — 2026-12-24 — Gated Tier 2 Swarm Pool, Conditional Swarm Trigger Criteria & Existing-Project Auto-Scanner (`scan-project`)
+
+#### Added
+- **Conditional Swarm Trigger Criteria (`workflow_ops.py`, `workflow_hooks.py`, `agents-and-handoff.md`, `rules.md`, `plan-and-build`, `workflow-ops`, `@lead`, all `4` profiles, `AGENTS.md`, `install.py`):** Added `SWARM_TRIGGER_PRESETS` (`standard`: `>= 11` files or `>= 2` streams, `conservative`: `>= 20` or `>= 3`, `aggressive`: `>= 6` or `>= 2`), granular overrides (`--swarm-trigger`, `--swarm-min-files`, `--swarm-min-streams`, `--swarm-min-quota`), and deterministic `should_trigger_swarm()` persisted under `swarm_criteria` in `.agents/ck/context.json` and honored across all `4` domain profiles.
+- **Existing-Project Auto-Scanner (`workflow_ops.py scan-project [--apply] [--json]` & `SessionStart` Auto-Detection):** Added a zero-dependency Python 3.10+ scanner that inspects existing repositories (stack, `src` dir, test/lint commands, existing docs/manifests), previews updates safely by default, and applies placeholder values via `--apply` (with Pre-Action Backup). `SessionStart` now detects pre-existing project files and emits `[Existing Project Detected]` guidance during setup.
+- **Unit Test Coverage (`test_workflow_ops_and_hooks.py` — `36` tests):** Added coverage for gated `swarm_pool`/`swarm_criteria` persistence, `should_trigger_swarm()` presets/overrides, and `scan-project` preview/apply & `SessionStart` detection.
+
+#### Changed
+- **Gated Tier 2 Swarm Pool & Criteria Under `auto_swarm=true`:** `workflow_ops.py setup`, `workflow_hooks.py` `SessionStart`, `@lead`, and the Day-1 Setup Wizard now only prompt for, persist, and surface `swarm_pool` and `swarm_criteria` when `auto_features.auto_swarm=true` (keeping minimal/balanced setups clean without unnecessary Swarm prompts). Updated `MANUAL_EN.md`, `MANUAL_TH.md`, and `README.md` accordingly.
+
+---
+
 ### [v1.12.0] — 2026-12-24 — Configurable Tier 2 Auto-Swarm Model Pool (`3` Modes: `gemini-first` / `claude-first` / `gemini-only`)
 
 #### Added
@@ -181,6 +193,18 @@ All notable changes to **Antigravity Agent Workflow with Auto-Swarm** are docume
 ## ภาษาไทย
 
 บันทึกการเปลี่ยนแปลงสำคัญทั้งหมดของโปรเจกต์ **Antigravity Agent Workflow with Auto-Swarm** เรียงจากรุ่นล่าสุดลงไปครับ
+
+### [v1.13.0] — 2026-12-24 — กั้น Tier 2 Swarm Pool ใต้ `auto_swarm`, เงื่อนไขกระตุ้น Swarm แบบกำหนดเอง และเครื่องมือสแกนโปรเจกต์เดิม (`scan-project`)
+
+#### เพิ่มเติม (Added)
+- **เงื่อนไขกระตุ้น Tier 2 Auto-Swarm แบบกำหนดเอง (`workflow_ops.py`, `workflow_hooks.py`, `agents-and-handoff.md`, `rules.md`, สกิล `plan-and-build`/`workflow-ops`, `@lead`, โปรไฟล์ทั้ง `4` แบบ, `AGENTS.md`, `install.py`):** เพิ่ม `SWARM_TRIGGER_PRESETS` (`standard`: `>= 11` ไฟล์ หรือ `>= 2` สายงาน, `conservative`: `>= 20` หรือ `>= 3`, `aggressive`: `>= 6` หรือ `>= 2`), แฟล็กรายตัว (`--swarm-trigger`, `--swarm-min-files`, `--swarm-min-streams`, `--swarm-min-quota`) และฟังก์ชัน `should_trigger_swarm()` บันทึกถาวรใน `swarm_criteria` ของ `.agents/ck/context.json` พร้อมซิงค์เกณฑ์ตรงกันครบทั้ง `4` โปรไฟล์
+- **เครื่องมือสแกนโปรเจกต์เดิมอัตโนมัติ (`workflow_ops.py scan-project [--apply] [--json]` และ `SessionStart` Auto-Detection):** เพิ่มสแกนเนอร์ Python 3.10+ (Stdlib ล้วน) สำหรับตรวจจับ Tech Stack, โฟลเดอร์โค้ด, คำสั่ง Test/Lint และโครงสร้างเดิมของโปรเจกต์ (พรีวิวแบบปลอดภัยเป็นค่าเริ่มต้น และกรอกค่า Placeholder พร้อม Pre-Action Backup เมื่อระบุ `--apply`) โดย `SessionStart` จะตรวจจับและแจ้ง `[Existing Project Detected]` ให้อัตโนมัติ
+- **ชุดทดสอบเพิ่มเติม (`test_workflow_ops_and_hooks.py` — `36` เคส):** เพิ่มการทดสอบกั้น `swarm_pool`/`swarm_criteria`, เกณฑ์ `should_trigger_swarm()` และการทำงานของ `scan-project` + `SessionStart` detection
+
+#### เปลี่ยนแปลง (Changed)
+- **กั้นการถามและบันทึก Tier 2 Swarm Pool / Criteria ไว้เฉพาะเมื่อเปิด `auto_swarm=true`:** ทั้ง `workflow_ops.py setup`, `workflow_hooks.py` (`SessionStart`), `@lead` และ Setup Wizard วันแรกจะไม่ถาม ไม่บันทึก และไม่แสดงคอนฟิก Swarm เมื่อ `auto_swarm=false` เพื่อความกระชับในโปรไฟล์ `minimal`/`balanced` พร้อมอัปเดต `MANUAL_EN.md`, `MANUAL_TH.md` และ `README.md` ครบถ้วน
+
+---
 
 ### [v1.12.0] — 2026-12-24 — ตัวเลือก Tier 2 Auto-Swarm Model Pool (`3` โหมด: `gemini-first` / `claude-first` / `gemini-only`)
 

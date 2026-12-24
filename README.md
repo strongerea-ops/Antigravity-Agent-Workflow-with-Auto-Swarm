@@ -77,7 +77,8 @@ Open a terminal inside **your project's main folder** and run one line:
   curl -fsSL https://raw.githubusercontent.com/strongerea-ops/Antigravity-Agent-Workflow-with-Auto-Swarm/main/install.py | python3
   ```
 - **Next steps after terminal install:**
-  1. Run initial setup: `python .agents/scripts/workflow_ops.py setup --lang "English" --profile coding --save-diff on --auto-preset balanced --swarm-pool gemini-first` *(or click the Day-1 wizard in Antigravity: profiles `coding` | `visual-video` | `docs-data` | `all-in-one`; auto presets `minimal` | `balanced` | `full` or `--auto-* on|off`; Tier 2 swarm pool `gemini-first` | `claude-first` | `gemini-only`)*
+  1. *(Existing project?)* Preview & populate metadata automatically: `python .agents/scripts/workflow_ops.py scan-project` (add `--apply` after reviewing)
+  2. Run initial setup: `python .agents/scripts/workflow_ops.py setup --lang "English" --profile coding --save-diff on --auto-preset balanced` *(or click the Day-1 wizard; add `--swarm-pool <gemini-first|claude-first|gemini-only> --swarm-trigger <standard|conservative|aggressive>` only when `auto_swarm` is enabled)*
   2. View your `30` guided blanks: `python .agents/scripts/workflow_ops.py check-placeholders`
   3. Verify health (`0` errors): `python .agents/scripts/workflow_ops.py inspect --mode quick`
 
@@ -136,7 +137,7 @@ Antigravity-Agent-Workflow-with-Auto-Swarm/
 │   │   ├── auto-learn/SKILL.md            # Replaces /learn: recurring error & rule-change proposals for /approve
 │   │   └── workflow-ops/SKILL.md          # Fast startup memory, 15 checkpoints, /handoff, setup/rollback/prune/inspect
 │   ├── hooks.json                         # Automatic safety & telemetry hooks (startup wizard, pre-edit/cmd, post-edit, 4-level context meter, opt-in stop)
-│   ├── version.json                       # Canonical workflow name & release version metadata (v1.12.0)
+│   ├── version.json                       # Canonical workflow name & release version metadata (v1.13.0)
 │   ├── scripts/                           # Zero-dependency Python 3.10+ helper scripts
 │   │   ├── workflow_hooks.py              # Startup wizard, PreToolUse guards & 4-level Memory Context Usage hook
 │   │   ├── workflow_ops.py                # setup, set-language, backup, diff, rollback, prune, inspect, task, version, context-usage, install-context-plugin, log-turn, handoff
@@ -243,7 +244,8 @@ This project is licensed under the **GNU General Public License v3.0 (GPL-3.0)**
   curl -fsSL https://raw.githubusercontent.com/strongerea-ops/Antigravity-Agent-Workflow-with-Auto-Swarm/main/install.py | python3
   ```
 - **ขั้นตอนถัดไปหลังติดตั้งผ่าน Terminal:**
-  1. ตั้งค่าเริ่มต้น: `python .agents/scripts/workflow_ops.py setup --lang "Thai" --profile coding --save-diff on --auto-preset balanced --swarm-pool gemini-first` *(หรือคลิกเมนูต้อนรับใน Antigravity เลือกสายงาน `coding` | `visual-video` | `docs-data` | `all-in-one`, ชุดระบบ Auto `minimal` | `balanced` | `full` หรือ `--auto-* on|off`, และพูล Tier 2 Swarm `gemini-first` | `claude-first` | `gemini-only`)*
+  1. *(โปรเจกต์เดิมที่มีไฟล์อยู่แล้ว?)* สแกนและเติมข้อมูลอัตโนมัติ: `python .agents/scripts/workflow_ops.py scan-project` (ตรวจแล้วใส่ `--apply`)
+  2. ตั้งค่าเริ่มต้น: `python .agents/scripts/workflow_ops.py setup --lang "Thai" --profile coding --save-diff on --auto-preset balanced` *(หรือคลิกเมนูต้อนรับใน Antigravity; ใส่ `--swarm-pool` และ `--swarm-trigger` เฉพาะเมื่อเปิด `auto_swarm`)*
   2. ดูช่องว่าง `30` ช่องที่ต้องเติม: `python .agents/scripts/workflow_ops.py check-placeholders`
   3. ตรวจสุขภาพรวม (`0` ข้อผิดพลาด): `python .agents/scripts/workflow_ops.py inspect --mode quick`
 

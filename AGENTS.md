@@ -1,7 +1,7 @@
 # {{PROJECT_NAME}} — Lean Workflow Root Index
-> **Workflow:** `Antigravity Agent Workflow with Auto-Swarm` `v1.12.0` ([.agents/version.json](./.agents/version.json))
+> **Workflow:** `Antigravity Agent Workflow with Auto-Swarm` `v1.13.0` ([.agents/version.json](./.agents/version.json))
 
-> **Setup:** On first launch, run the clickable Initial Setup Wizard (`python .agents/scripts/workflow_ops.py setup --lang "<Lang>" --profile <coding|visual-video|docs-data|all-in-one> --save-diff <on|off> --auto-preset <minimal|balanced|full> --swarm-pool <gemini-first|claude-first|gemini-only>`). Check blanks with `check-placeholders`; see [MANUAL_EN.md](./MANUAL_EN.md) or [MANUAL_TH.md](./MANUAL_TH.md).
+> **Setup:** On first launch, run the clickable Initial Setup Wizard (`python .agents/scripts/workflow_ops.py setup --lang "<Lang>" --profile <coding|visual-video|docs-data|all-in-one> --save-diff <on|off> --auto-preset <minimal|balanced|full>`). On existing projects, run `scan-project [--apply]` first; check blanks with `check-placeholders`; see [MANUAL_EN.md](./MANUAL_EN.md) or [MANUAL_TH.md](./MANUAL_TH.md).
 
 ## 0. Language, Identity & Truthful Output
 - **First-Time Setup (`SessionStart`):** While initial setup is incomplete (`setup_completed` is unset), run the 1-shot clickable `ask_question` wizard ([agents-and-handoff.md](./.agents/rules/agents-and-handoff.md) §1) before other tasks; once complete, guide the user to **`/plan`** or **`/grill-me`**.
@@ -21,6 +21,7 @@
 {{LINT_COMMAND}}
 
 # Core Workflow CLI (Python 3.10+ Stdlib)
+python .agents/scripts/workflow_ops.py scan-project [--apply] [--json]   # analyze existing project & populate placeholders
 python .agents/scripts/workflow_ops.py inspect --mode quick
 python .agents/scripts/verify_workflow.py
 python .agents/scripts/workflow_ops.py backup --topic "<topic>" <files...>

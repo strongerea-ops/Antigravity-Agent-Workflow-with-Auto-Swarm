@@ -454,12 +454,30 @@ SWARM_POOL_DESCRIPTIONS: Dict[str, str] = {
     "claude-first": "claude-first (Swarm prioritizes Claude models -> Gemini fallback)",
     "gemini-only": "gemini-only (Do NOT use Claude models; Gemini models only)",
 }
+EXISTING_PROJECT_IGNORED_DIRS = {".git", ".agents", "artifacts", "backup", "__pycache__"}
+EXISTING_PROJECT_IGNORED_FILES = {"AGENTS.md", "MANUAL_EN.md", "MANUAL_TH.md", "install.py", ".gitignore", "LICENSE"}
+
+
+def _has_existing_project_files(repo_root: Path) -> bool:
+    try:
+        for entry in repo_root.iterdir():
+            if entry.is_symlink() or entry.name.startswith("."):
+                continue
+            if entry.is_dir() and entry.name not in EXISTING_PROJECT_IGNORED_DIRS:
+                return True
+            if entry.is_file() and entry.name not in EXISTING_PROJECT_IGNORED_FILES:
+                return True
+    except OSError:
+        return False
+    return False
 
 
 def _format_auto_features_note(ck: Dict[str, Any]) -> str:
     parts: List[str] = []
     af = ck.get("auto_features")
+    swarm_enabled = False
     if isinstance(af, dict):
+        swarm_enabled = af.get("auto_swarm") is True
         keys = ("auto_swarm", "auto_boost", "auto_learn", "auto_fix", "auto_sibling_recheck")
         enabled = [k for k in keys if af.get(k) is True]
         disabled = [k for k in keys if af.get(k) is False]
@@ -473,11 +491,23 @@ def _format_auto_features_note(ck: Dict[str, Any]) -> str:
                     f"Auto features (enabled: {', '.join(enabled)} | "
                     f"disabled — do not auto-trigger: {', '.join(disabled)})."
                 )
-    raw_pool = ck.get("swarm_pool")
-    if isinstance(raw_pool, str):
-        pool_key = raw_pool.strip().lower()
-        if pool_key in SWARM_POOL_DESCRIPTIONS:
-            parts.append(f"Tier 2 Swarm pool: {SWARM_POOL_DESCRIPTIONS[pool_key]}.")
+    if swarm_enabled:
+        raw_pool = ck.get("swarm_pool")
+        if isinstance(raw_pool, str):
+            pool_key = raw_pool.strip().lower()
+            if pool_key in SWARM_POOL_DESCRIPTIONS:
+                parts.append(f"Tier 2 Swarm pool: {SWARM_POOL_DESCRIPTIONS[pool_key]}.")
+        raw_crit = ck.get("swarm_criteria")
+        if isinstance(raw_crit, dict):
+            mf = raw_crit.get("min_files")
+            ms = raw_crit.get("min_disjoint_streams")
+            mq = raw_crit.get("min_fallback_quota_pct")
+            preset = _sanitize_untrusted_text(raw_crit.get("preset") or "standard", max_len=24)
+            if isinstance(mf, int) and isinstance(ms, int):
+                q_str = f", min_quota>={mq}%" if isinstance(mq, int) else ""
+                parts.append(
+                    f"Tier 2 Swarm trigger ({preset}): >={mf} non-artifact files OR >={ms} disjoint streams{q_str}."
+                )
     return (" " + " ".join(parts)) if parts else ""
 
 
@@ -492,18 +522,27 @@ def handle_session_start(
     parts: List[str] = []
 
     if _needs_first_time_language_setup(root):
+        existing_project_note = ""
+        if _has_existing_project_files(root):
+            existing_project_note = (
+                " [Existing Project Detected] Non-workflow project files exist in this workspace — "
+                "offer to run 'python .agents/scripts/workflow_ops.py scan-project' (read-only preview) and "
+                "'--apply' after user approval to auto-detect and populate project name, objective, tech stack, "
+                "key directories, and commands."
+            )
         parts.append(
-            f"[First-Time Setup — Initial Setup Wizard] {CHAT_LANG_PLACEHOLDER} / initial preferences are not configured yet. "
+            f"[First-Time Setup — Initial Setup Wizard] {CHAT_LANG_PLACEHOLDER} / initial preferences are not configured yet.{existing_project_note} "
             "Before proceeding with other tasks, present ONE clickable ask_question wizard with 4 questions (including tailored user-type recommendations for Q4): "
             "(1) Preferred language for chat replies and artifacts/ (English, Thai, Japanese, Chinese, or Other), "
             "(2) Workflow profile based on task nature (1. Coding | 2. Visual & Video | 3. Docs & Data Analysis | 4. All-in-one), "
             "(3) Optional: Save code-editing .diff documents under artifacts/diffs/ (Yes / No), and "
             "(4) Optional Auto Systems (avoid over-engineering): Minimal / all off (beginners, small scripts, tight quota), "
             "Balanced / auto_boost + auto_fix only (Recommended for typical solo/everyday projects), "
-            "Full / all 5 on (large >=11-file or long-term team repos), or Custom (toggle auto_swarm, auto_boost, auto_learn, auto_fix, auto_sibling_recheck individually); "
-            "if auto_swarm is enabled, also ask the Tier 2 Swarm Model Pool choice: gemini-first (Swarm prioritizes Gemini models — default), "
-            "claude-first (Swarm prioritizes Claude models), or gemini-only (Do not use Claude models). "
-            'Apply all choices in one command: python .agents/scripts/workflow_ops.py setup --lang "<Language>" --profile <coding|visual-video|docs-data|all-in-one> --save-diff <on|off> --auto-preset <minimal|balanced|full> [--swarm-pool <gemini-first|claude-first|gemini-only>] [--auto-swarm on|off ...].'
+            "Full / all 5 on (large >=11-file or long-term team repos), or Custom (toggle auto_swarm, auto_boost, auto_learn, auto_fix, auto_sibling_recheck individually). "
+            "ONLY if the user explicitly enables auto_swarm, follow up with Tier 2 Swarm Pool (gemini-first default | claude-first | gemini-only — do not use Claude models) "
+            "and conditional Swarm Trigger Criteria (standard: >=11 files or >=2 disjoint streams | conservative: >=20 or >=3 | aggressive: >=6 or >=2); "
+            "do NOT invoke or show Tier 2 Swarm Pool/Criteria options when auto_swarm is off. "
+            'Apply all choices in one command: python .agents/scripts/workflow_ops.py setup --lang "<Language>" --profile <coding|visual-video|docs-data|all-in-one> --save-diff <on|off> --auto-preset <minimal|balanced|full> [--auto-swarm on|off ...] [only when auto_swarm=on: --swarm-pool <gemini-first|claude-first|gemini-only> --swarm-trigger <standard|conservative|aggressive>].'
         )
 
     stale_bugs = _find_stale_recent_bug_reports(root, today=today)

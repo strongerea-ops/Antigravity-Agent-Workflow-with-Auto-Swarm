@@ -32,7 +32,7 @@
 - [project-tasks](../skills/project-tasks/SKILL.md) | [plan-and-build](../skills/plan-and-build/SKILL.md) | [verify-and-debug](../skills/verify-and-debug/SKILL.md) | [auto-boost](../skills/auto-boost/SKILL.md) | [auto-learn](../skills/auto-learn/SKILL.md) | [workflow-ops](../skills/workflow-ops/SKILL.md)
 
 ## 4. Triage (`Tier 0–2`), Swarm Safety & Core Directives
-- **3-Tier Auto Triage:** **Tier 0** (1–2 lines / `<= 3` reads); **Tier 1** (`1–10` files via `invoke_subagent` — trigger/suggest [auto-boost](../skills/auto-boost/SKILL.md) on complex problems or persistent bugs); **Tier 2** (`>= 11` files or `>= 2` disjoint workstreams via `swarm`; multi-file read fan-outs via `run_workflow`).
+- **3-Tier Auto Triage:** **Tier 0** (1–2 lines / `<= 3` reads); **Tier 1** (`1–10` files via `invoke_subagent` — trigger/suggest [auto-boost](../skills/auto-boost/SKILL.md) when enabled); **Tier 2** (only when `auto_features.auto_swarm=true` and `.agents/ck/context.json` `swarm_criteria` thresholds are met — default `>= 11` files or `>= 2` disjoint workstreams via `swarm`; multi-file read fan-outs via `run_workflow`).
 - **Swarm Workspace Isolation on Dirty Working Trees:** On uncommitted local changes, **never** use `workspace:"share"` (git worktree checks out `HEAD` and omits uncommitted edits). Use `workspace:"inherit"` with disjoint file ownership plus a consolidated Pre-Action Backup.
 - **4-Pillar Sync & Blueprints:** Architectural/workflow changes require a `U-ID` blueprint in `artifacts/blueprints/` and same-turn updates to `user-requirements/`, `project-memory/` (ADR), `Conversations/`, and `backup/`.
 

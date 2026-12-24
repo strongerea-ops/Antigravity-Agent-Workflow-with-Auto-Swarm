@@ -163,12 +163,19 @@ class TestWorkflowOps(unittest.TestCase):
             )
             self.assertEqual(res_min["auto_features"], workflow_ops.AUTO_FEATURE_PRESETS["minimal"])
             self.assertTrue(all(v is False for v in res_min["auto_features"].values()))
+            self.assertIsNone(res_min["swarm_pool"])
+            self.assertIsNone(res_min["swarm_criteria"])
+            min_msg = workflow_hooks.handle_session_start({}, repo_root=root)["injectSteps"][0]["systemMessage"]["systemMessage"]
+            self.assertNotIn("Tier 2 Swarm pool:", min_msg)
+            self.assertNotIn("Tier 2 Swarm trigger", min_msg)
 
             res_custom = workflow_ops.run_setup(
                 auto_preset="minimal",
                 auto_features={"auto_boost": True, "auto_sibling_recheck": True},
+                swarm_pool="claude-first",
                 repo_root=root,
             )
+            self.assertIsNone(res_custom["swarm_pool"])
             self.assertEqual(
                 res_custom["auto_features"],
                 {
@@ -183,6 +190,7 @@ class TestWorkflowOps(unittest.TestCase):
             workflow_ops.run_log_turn(title="Turn 1", summary="Kept auto prefs", repo_root=root)
             ck_after_log = json.loads((root / ".agents" / "ck" / "context.json").read_text(encoding="utf-8"))
             self.assertEqual(ck_after_log["auto_features"], res_custom["auto_features"])
+            self.assertNotIn("swarm_pool", ck_after_log)
 
             res_keep = workflow_ops.run_setup(language="Thai", repo_root=root)
             self.assertEqual(res_keep["auto_features"], res_custom["auto_features"])
@@ -190,13 +198,45 @@ class TestWorkflowOps(unittest.TestCase):
             start_msg = workflow_hooks.handle_session_start({}, repo_root=root)["injectSteps"][0]["systemMessage"]["systemMessage"]
             self.assertIn("enabled: auto_boost, auto_sibling_recheck", start_msg)
             self.assertIn("disabled — do not auto-trigger: auto_swarm, auto_learn, auto_fix", start_msg)
+            self.assertNotIn("Tier 2 Swarm pool:", start_msg)
+
+            ok_off, reason_off = workflow_ops.should_trigger_swarm(
+                [f"src/f{i}.py" for i in range(15)],
+                disjoint_streams=3,
+                repo_root=root,
+            )
+            self.assertFalse(ok_off)
+            self.assertIn("disabled", reason_off)
 
             res_full = workflow_ops.run_setup(auto_preset="full", repo_root=root)
             self.assertTrue(all(v is True for v in res_full["auto_features"].values()))
             self.assertEqual(res_full["swarm_pool"], "gemini-first")
+            self.assertEqual(res_full["swarm_criteria"], workflow_ops.SWARM_TRIGGER_PRESETS["standard"])
             full_msg = workflow_hooks.handle_session_start({}, repo_root=root)["injectSteps"][0]["systemMessage"]["systemMessage"]
             self.assertIn("all enabled: auto_swarm, auto_boost, auto_learn, auto_fix, auto_sibling_recheck", full_msg)
             self.assertIn("Tier 2 Swarm pool: gemini-first", full_msg)
+            self.assertIn("Tier 2 Swarm trigger (standard): >=11 non-artifact files OR >=2 disjoint streams", full_msg)
+
+            res_cons = workflow_ops.run_setup(swarm_trigger="conservative", repo_root=root)
+            self.assertEqual(res_cons["swarm_criteria"]["min_files"], 20)
+            self.assertEqual(res_cons["swarm_criteria"]["min_disjoint_streams"], 3)
+            ok_12, _ = workflow_ops.should_trigger_swarm([f"src/f{i}.py" for i in range(12)], disjoint_streams=2, repo_root=root)
+            self.assertFalse(ok_12)
+            ok_20, _ = workflow_ops.should_trigger_swarm([f"src/f{i}.py" for i in range(20)], disjoint_streams=1, repo_root=root)
+            self.assertTrue(ok_20)
+            ok_low_q, reason_q = workflow_ops.should_trigger_swarm(
+                [f"src/f{i}.py" for i in range(25)],
+                fallback_quota_pct=25,
+                repo_root=root,
+            )
+            self.assertFalse(ok_low_q)
+            self.assertIn("quota", reason_q)
+
+            res_aggr = workflow_ops.run_setup(swarm_min_files=8, swarm_min_streams=2, repo_root=root)
+            self.assertEqual(res_aggr["swarm_criteria"]["preset"], "custom")
+            self.assertEqual(res_aggr["swarm_criteria"]["min_files"], 8)
+            ok_8, _ = workflow_ops.should_trigger_swarm([f"src/f{i}.py" for i in range(8)], repo_root=root)
+            self.assertTrue(ok_8)
 
             res_claude = workflow_ops.run_setup(swarm_pool="claude-first", repo_root=root)
             self.assertEqual(res_claude["swarm_pool"], "claude-first")
@@ -208,6 +248,7 @@ class TestWorkflowOps(unittest.TestCase):
             workflow_ops.run_log_turn(title="Turn 2", summary="Kept swarm pool", repo_root=root)
             ck_pool = json.loads((root / ".agents" / "ck" / "context.json").read_text(encoding="utf-8"))
             self.assertEqual(ck_pool["swarm_pool"], "gemini-only")
+            self.assertEqual(ck_pool["swarm_criteria"]["min_files"], 8)
             res_keep_pool = workflow_ops.run_setup(language="English", repo_root=root)
             self.assertEqual(res_keep_pool["swarm_pool"], "gemini-only")
             no_claude_msg = workflow_hooks.handle_session_start({}, repo_root=root)["injectSteps"][0]["systemMessage"]["systemMessage"]
@@ -215,6 +256,67 @@ class TestWorkflowOps(unittest.TestCase):
 
             with self.assertRaises(ValueError):
                 workflow_ops.run_setup(swarm_pool="invalid-pool", repo_root=root)
+            with self.assertRaises(ValueError):
+                workflow_ops.run_setup(swarm_trigger="invalid-trigger", repo_root=root)
+            with self.assertRaises(ValueError):
+                workflow_ops.run_setup(swarm_min_files=1, repo_root=root)
+
+    def test_scan_project_detects_existing_repo_previews_and_applies_safely(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".agents" / "ck").mkdir(parents=True)
+            (root / ".agents" / "skills" / "project-tasks").mkdir(parents=True)
+            (root / "src").mkdir()
+            (root / "tests").mkdir()
+            (root / "src" / "main.py").write_text("print('hi')\n", encoding="utf-8")
+            (root / "src" / "api.py").write_text("x = 1\n", encoding="utf-8")
+            (root / "pyproject.toml").write_text(
+                '[project]\nname = "invoice-hub"\ndescription = "Automated invoice parser {{bad}}"\ndependencies = ["fastapi", "pytest", "ruff"]\n',
+                encoding="utf-8",
+            )
+            (root / "uv.lock").write_text("", encoding="utf-8")
+            (root / "AGENTS.md").write_text(
+                "# {{PROJECT_NAME}}\nLang: {{CHAT_AND_ARTIFACTS_LANGUAGE}}\nObj: {{PROJECT_OBJECTIVE}}\nStack: {{TECH_STACK}}\nSrc: {{SRC_DIR}} Test: {{TEST_DIR}}\n{{INSTALL_COMMAND}}\n{{TEST_COMMAND}}\n{{LINT_COMMAND}}\n",
+                encoding="utf-8",
+            )
+            (root / ".agents" / "ck" / "context.json").write_text(
+                json.dumps({"active_objective": "Init", "status": "TEMPLATE_READY"}) + "\n",
+                encoding="utf-8",
+            )
+
+            start_msg = workflow_hooks.handle_session_start({}, repo_root=root)["injectSteps"][0]["systemMessage"]["systemMessage"]
+            self.assertIn("[Existing Project Detected]", start_msg)
+            self.assertIn("workflow_ops.py scan-project", start_msg)
+
+            preview = workflow_ops.run_scan_project(apply=False, repo_root=root)
+            self.assertTrue(preview["existing_project"])
+            self.assertEqual(preview["project_name"], "invoice-hub")
+            self.assertIn("Automated invoice parser", preview["project_objective"])
+            self.assertNotIn("{{", preview["project_objective"])
+            self.assertEqual(preview["recommended_profile"], "coding")
+            self.assertIn("FastAPI", preview["tech_stack"])
+            self.assertEqual(preview["key_directories"]["src_dir"], "src/")
+            self.assertEqual(preview["key_directories"]["test_dir"], "tests/")
+            self.assertEqual(preview["commands"]["install"], "uv sync")
+            self.assertEqual(preview["commands"]["test"], "pytest")
+            self.assertEqual(preview["commands"]["lint"], "ruff check .")
+            self.assertIn("{{PROJECT_NAME}}", (root / "AGENTS.md").read_text(encoding="utf-8"))
+
+            applied = workflow_ops.run_scan_project(apply=True, repo_root=root)
+            self.assertTrue(applied["applied"])
+            self.assertIsNotNone(applied["backup_dir"])
+            self.assertIn("AGENTS.md", applied["updated_files"])
+            agents_text = (root / "AGENTS.md").read_text(encoding="utf-8")
+            self.assertIn("# invoice-hub", agents_text)
+            self.assertIn("FastAPI", agents_text)
+            self.assertIn("uv sync", agents_text)
+            self.assertIn("pytest", agents_text)
+            self.assertIn("ruff check .", agents_text)
+            ck = json.loads((root / ".agents" / "ck" / "context.json").read_text(encoding="utf-8"))
+            self.assertIn("src/", ck.get("protected_prefixes", []))
+
+            idempotent = workflow_ops.run_scan_project(apply=True, repo_root=root)
+            self.assertEqual(idempotent["updated_files"], [])
 
     def test_log_turn_and_rolling_15_checkpoints(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
