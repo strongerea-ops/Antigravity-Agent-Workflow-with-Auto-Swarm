@@ -8,7 +8,7 @@ description: "Post-task rule drafting and new-skill creation workflow (replaces 
 > **Purpose:** Turn recurring error fixes, user-provided rule changes, and repeatable multi-step workflows into durable, non-duplicated Linter/Rule/Skill updates without conflicting with Antigravity's native `/learn` command — strictly gated by `/approve`.
 
 ## 1. When to Suggest or Trigger `auto-learn`
-Proactively suggest `auto-learn` (via a clickable `ask_question` choice at task closure or immediately after a user correction) whenever:
+Proactively suggest `auto-learn` (via a clickable `ask_question` choice at task closure or immediately after a user correction) **only when `auto_features.auto_learn` is enabled** in `.agents/ck/context.json` (if disabled, never auto-suggest; users may still invoke `/auto-learn` manually anytime) whenever:
 1. **Recurring Error Fixed:** The task resolved a bug, hook/test failure, or operational mistake that could easily recur.
 2. **User Rule Modification:** The user gave new instructions, preferences, or guardrails for future sessions.
 3. **Agent Self-Mistake:** An agent discovered its own error and needs a permanent preventive guard.

@@ -27,12 +27,12 @@ When tests fail or bugs occur, do **not** guess-patch:
 4. Issue `Static Audit: PASS / FAIL / PARTIAL / NOT AUDITED` with severity-ranked findings (`Critical`, `Major`, `Minor`) back to `@lead`.
 
 ## 4. Optional Similar Root-Cause / Sibling Re-check (Read-Only)
-- **Trigger (User Opt-In Only):** Run only when the user accepts `@lead`'s optional pre-closure prompt (offered when modified work is complex or `>= 11` non-artifact files were edited, excluding `artifacts/`/`.agents/ck/`).
+- **Trigger (User Opt-In Only):** Offer/run only when `auto_features.auto_sibling_recheck` is enabled in `.agents/ck/context.json` (or when explicitly requested by the user) and the user accepts `@lead`'s optional pre-closure prompt (offered when modified work is complex or `>= 11` non-artifact files were edited, excluding `artifacts/`/`.agents/ck/`).
 - **Method:** Take the root-cause or anti-pattern just fixed (e.g., regex edge cases, trust-boundary validation, state/error handling, path/BOM hygiene) and scan/grep sibling files outside the current diff (use `@researcher` or `run_workflow` for wide scopes).
 - **Strict Read-Only & Scope Guard:** Never edit files outside the `/approve`d scope directly — report findings separately as **`Sibling Risks`** (`File:Line`, shared pattern, severity) back to `@lead` so the user can decide and grant a fresh `/approve` if fixes are desired.
 
 ## 5. Post-Task Auto-Learn Handover (`auto-learn`)
-After closing a recurring error fix or whenever the user provides additional instructions to modify workflow rules, hand off to **[auto-learn](../auto-learn/SKILL.md)** to select the cheapest durable guard (`Test/Lint -> Rule -> Skill -> Solution Doc`), check existing files first to avoid duplication, and present a Proposal for `/approve` before editing.
+When `auto_features.auto_learn` is enabled in `.agents/ck/context.json` (or on explicit `/auto-learn`), after closing a recurring error fix or whenever the user provides additional instructions to modify workflow rules, hand off to **[auto-learn](../auto-learn/SKILL.md)** to select the cheapest durable guard (`Test/Lint -> Rule -> Skill -> Solution Doc`), check existing files first to avoid duplication, and present a Proposal for `/approve` before editing.
 
 ## Default Coding Verification Stack (`AGENTS.md` §10)
 - Always run type-check, linter (`ruff`/`eslint`), and unit tests (`pytest`/`vitest`) via `code_verification`, plus `browser_preview`/`playwright` console checks for frontend apps before marking complete.

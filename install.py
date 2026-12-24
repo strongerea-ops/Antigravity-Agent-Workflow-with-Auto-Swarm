@@ -18,7 +18,7 @@ import zipfile
 from pathlib import Path
 from typing import Any, Iterable, List, Optional, Tuple
 
-REPO_VERSION = "v1.10.0"
+REPO_VERSION = "v1.11.0"
 REPO_ZIP_URL = (
     "https://github.com/strongerea-ops/"
     f"Antigravity-Agent-Workflow-with-Auto-Swarm/archive/refs/tags/{REPO_VERSION}.zip"
@@ -284,8 +284,9 @@ def install_from_zip_bytes(
 
     print(
         "[Next Step] Open this folder in Antigravity for the interactive Initial Setup Wizard "
-        "(language, task profile: coding|visual-video|docs-data|all-in-one, optional .diff saving), or run: "
-        "python .agents/scripts/workflow_ops.py setup --lang \"English\" --profile coding --save-diff on. "
+        "(language, task profile: coding|visual-video|docs-data|all-in-one, optional .diff saving, "
+        "optional Auto systems: minimal|balanced|full|custom), or run: "
+        "python .agents/scripts/workflow_ops.py setup --lang \"English\" --profile coding --save-diff on --auto-preset balanced. "
         "Once installation is complete, use /plan to begin project planning, or /grill-me to elicit requirements step-by-step."
     )
     return 0

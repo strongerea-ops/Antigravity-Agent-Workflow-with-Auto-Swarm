@@ -1,7 +1,7 @@
 # {{PROJECT_NAME}} — Lean Workflow Root Index
-> **Workflow:** `Antigravity Agent Workflow with Auto-Swarm` `v1.10.0` ([.agents/version.json](./.agents/version.json))
+> **Workflow:** `Antigravity Agent Workflow with Auto-Swarm` `v1.11.0` ([.agents/version.json](./.agents/version.json))
 
-> **Setup:** On first launch, run the clickable Initial Setup Wizard (`python .agents/scripts/workflow_ops.py setup --lang "<Lang>" --profile <coding|visual-video|docs-data|all-in-one> --save-diff <on|off>`). Check blanks with `check-placeholders`; see [MANUAL_EN.md](./MANUAL_EN.md) or [MANUAL_TH.md](./MANUAL_TH.md).
+> **Setup:** On first launch, run the clickable Initial Setup Wizard (`python .agents/scripts/workflow_ops.py setup --lang "<Lang>" --profile <coding|visual-video|docs-data|all-in-one> --save-diff <on|off> --auto-preset <minimal|balanced|full>`). Check blanks with `check-placeholders`; see [MANUAL_EN.md](./MANUAL_EN.md) or [MANUAL_TH.md](./MANUAL_TH.md).
 
 ## 0. Language, Identity & Truthful Output
 - **First-Time Setup (`SessionStart`):** While initial setup is incomplete (`setup_completed` is unset), run the 1-shot clickable `ask_question` wizard ([agents-and-handoff.md](./.agents/rules/agents-and-handoff.md) §1) before other tasks; once complete, guide the user to **`/plan`** or **`/grill-me`**.

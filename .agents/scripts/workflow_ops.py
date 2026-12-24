@@ -4,7 +4,7 @@
 Portable Agent Workflow — Unified Operations CLI
 Pure Python 3.10+ Standard Library only.
 Commands:
-  setup               Initial setup wizard: language, workflow profile (coding|visual-video|docs-data|all-in-one) & optional .diff saving
+  setup               Initial setup wizard: language, workflow profile (coding|visual-video|docs-data|all-in-one), optional .diff & Auto systems (minimal|balanced|full|custom)
   set-language        Configure {{CHAT_AND_ARTIFACTS_LANGUAGE}} for first-time setup (with backup)
   backup              Pre-Action microsecond backup with SHA-256 manifest.json (auto-prunes >30d backups)
   diff                Unified diff (-U1) against backup manifest (honors save_diff; pass --force to override)
@@ -46,9 +46,40 @@ PERSISTENT_CONTEXT_KEYS: Tuple[str, ...] = (
     "chat_language",
     "workflow_profile",
     "save_diff",
+    "auto_features",
     "setup_completed",
     "protected_prefixes",
 )
+AUTO_FEATURE_KEYS: Tuple[str, ...] = (
+    "auto_swarm",
+    "auto_boost",
+    "auto_learn",
+    "auto_fix",
+    "auto_sibling_recheck",
+)
+AUTO_FEATURE_PRESETS: Dict[str, Dict[str, bool]] = {
+    "minimal": {
+        "auto_swarm": False,
+        "auto_boost": False,
+        "auto_learn": False,
+        "auto_fix": False,
+        "auto_sibling_recheck": False,
+    },
+    "balanced": {
+        "auto_swarm": False,
+        "auto_boost": True,
+        "auto_learn": False,
+        "auto_fix": True,
+        "auto_sibling_recheck": False,
+    },
+    "full": {
+        "auto_swarm": True,
+        "auto_boost": True,
+        "auto_learn": True,
+        "auto_fix": True,
+        "auto_sibling_recheck": True,
+    },
+}
 SHA256_HEX_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 CONVERSATION_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 PROTECTED_OUTPUT_EXACT = {"AGENTS.md", ".agents/hooks.json"}
@@ -79,6 +110,43 @@ def _is_save_diff_enabled(root: Path) -> bool:
     if isinstance(val, bool):
         return val
     return True
+
+
+def _is_auto_feature_enabled(root: Path, key: str, default: bool = True) -> bool:
+    af = _load_context_json(root).get("auto_features")
+    if isinstance(af, dict) and isinstance(af.get(key), bool):
+        return bool(af[key])
+    return default
+
+
+def _resolve_auto_features(
+    existing_ck: Dict[str, Any],
+    auto_preset: Optional[str] = None,
+    auto_overrides: Optional[Dict[str, Optional[bool]]] = None,
+) -> Dict[str, bool]:
+    if auto_preset is not None:
+        preset_id = auto_preset.strip().lower()
+        if preset_id not in AUTO_FEATURE_PRESETS:
+            raise ValueError(
+                f"Invalid auto preset '{auto_preset}'. Expected one of: {', '.join(AUTO_FEATURE_PRESETS)}"
+            )
+        resolved = dict(AUTO_FEATURE_PRESETS[preset_id])
+    elif isinstance(existing_ck.get("auto_features"), dict):
+        resolved = dict(AUTO_FEATURE_PRESETS["balanced"])
+        for k in AUTO_FEATURE_KEYS:
+            v = existing_ck["auto_features"].get(k)
+            if isinstance(v, bool):
+                resolved[k] = v
+    else:
+        resolved = dict(AUTO_FEATURE_PRESETS["balanced"])
+
+    if auto_overrides:
+        for k, v in auto_overrides.items():
+            if k not in AUTO_FEATURE_KEYS:
+                raise ValueError(f"Unknown auto feature key: {k}")
+            if v is not None:
+                resolved[k] = bool(v)
+    return {k: bool(resolved[k]) for k in AUTO_FEATURE_KEYS}
 
 
 def _utc_now() -> datetime:
@@ -330,6 +398,7 @@ def run_diff(
                 diff_lines.extend(file_diff)
 
     suggest_recheck, meaningful_changed = should_suggest_sibling_recheck(changed_paths)
+    suggest_recheck = suggest_recheck and _is_auto_feature_enabled(root, "auto_sibling_recheck", default=True)
     if skip_write:
         if suggest_recheck:
             print(
@@ -796,10 +865,12 @@ def run_setup(
     profile: Optional[str] = None,
     save_diff: Optional[bool] = None,
     src_dir: Optional[str] = None,
+    auto_preset: Optional[str] = None,
+    auto_features: Optional[Dict[str, Optional[bool]]] = None,
     repo_root: Optional[Path] = None,
     create_backup: bool = True,
 ) -> Dict[str, Any]:
-    """Runs first-time or reconfiguration setup: language, workflow profile (coding|visual-video|docs-data|all-in-one), optional .diff saving, and protected source dir."""
+    """Runs first-time or reconfiguration setup: language, workflow profile (coding|visual-video|docs-data|all-in-one), optional .diff saving, auto-feature toggles, and protected source dir."""
     root = (repo_root or REPO_ROOT).resolve()
     existing_ck = _load_context_json(root)
     old_lang = (
@@ -918,15 +989,23 @@ def run_setup(
         ck["workflow_profile"] = "coding"
     if existing_prefixes:
         ck["protected_prefixes"] = existing_prefixes
+    effective_auto_features = _resolve_auto_features(
+        existing_ck,
+        auto_preset=auto_preset,
+        auto_overrides=auto_features,
+    )
     ck["save_diff"] = effective_save_diff
+    ck["auto_features"] = effective_auto_features
     ck["setup_completed"] = True
     ck_path.parent.mkdir(parents=True, exist_ok=True)
     ck_path.write_text(json.dumps(ck, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
+    enabled_auto = [k for k in AUTO_FEATURE_KEYS if effective_auto_features.get(k)]
+    auto_summary = ",".join(enabled_auto) if enabled_auto else "none"
     print(
         f"[Setup] Configured lang='{ck.get('chat_language', 'unset')}', "
-        f"profile='{ck['workflow_profile']}', save_diff={ck['save_diff']} "
-        f"({len(touched_rel)} file(s) updated)."
+        f"profile='{ck['workflow_profile']}', save_diff={ck['save_diff']}, "
+        f"auto=[{auto_summary}] ({len(touched_rel)} file(s) updated)."
     )
     print(
         "[Next Step] Once installation is complete, use /plan to begin project planning, "
@@ -936,6 +1015,7 @@ def run_setup(
         "language": ck.get("chat_language"),
         "profile": ck["workflow_profile"],
         "save_diff": ck["save_diff"],
+        "auto_features": effective_auto_features,
         "protected_prefixes": ck.get("protected_prefixes", []),
         "setup_completed": True,
         "updated_files": touched_rel,
@@ -1449,7 +1529,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     su = subparsers.add_parser(
         "setup",
-        help="Initial setup wizard: configure language, workflow profile (coding|visual-video|docs-data|all-in-one), and optional .diff saving",
+        help="Initial setup wizard: configure language, workflow profile (coding|visual-video|docs-data|all-in-one), optional .diff saving, and optional Auto systems",
     )
     su.add_argument("--lang", default=None, help="Preferred user chat & artifacts language (e.g., English, Thai)")
     su.add_argument(
@@ -1467,6 +1547,21 @@ def build_parser() -> argparse.ArgumentParser:
         "--src-dir",
         default=None,
         help="Relative source directory to protect with Pre-Action Backup (e.g., src/ or app/)",
+    )
+    su.add_argument(
+        "--auto-preset",
+        choices=tuple(AUTO_FEATURE_PRESETS.keys()),
+        default=None,
+        help="Preset for optional Auto systems: minimal (all off), balanced (auto_boost+auto_fix), or full (all 5 on)",
+    )
+    su.add_argument("--auto-swarm", default=None, help="Enable or disable Tier 2 Auto-Swarm (on|off)")
+    su.add_argument("--auto-boost", default=None, help="Enable or disable automatic Tier 1 auto-boost (on|off)")
+    su.add_argument("--auto-learn", default=None, help="Enable or disable post-task auto-learn proposals (on|off)")
+    su.add_argument("--auto-fix", default=None, help="Enable or disable Post-Approval Auto-Fix loops (on|off)")
+    su.add_argument(
+        "--auto-sibling-recheck",
+        default=None,
+        help="Enable or disable Optional Similar Root-Cause / Sibling Re-check prompts & diff hints (on|off)",
     )
     su.add_argument("--no-backup", action="store_true", help="Skip automatic Pre-Action Backup before applying")
     su.add_argument("--repo-root", default=None, help="Override repository root")
@@ -1816,11 +1911,22 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 0
     if args.command == "setup":
         save_diff_flag = _parse_bool_toggle(args.save_diff) if args.save_diff is not None else None
+        auto_overrides: Dict[str, Optional[bool]] = {
+            "auto_swarm": _parse_bool_toggle(args.auto_swarm) if args.auto_swarm is not None else None,
+            "auto_boost": _parse_bool_toggle(args.auto_boost) if args.auto_boost is not None else None,
+            "auto_learn": _parse_bool_toggle(args.auto_learn) if args.auto_learn is not None else None,
+            "auto_fix": _parse_bool_toggle(args.auto_fix) if args.auto_fix is not None else None,
+            "auto_sibling_recheck": (
+                _parse_bool_toggle(args.auto_sibling_recheck) if args.auto_sibling_recheck is not None else None
+            ),
+        }
         run_setup(
             language=args.lang,
             profile=args.profile,
             save_diff=save_diff_flag,
             src_dir=args.src_dir,
+            auto_preset=args.auto_preset,
+            auto_features=auto_overrides if any(v is not None for v in auto_overrides.values()) else None,
             repo_root=root,
             create_backup=not args.no_backup,
         )

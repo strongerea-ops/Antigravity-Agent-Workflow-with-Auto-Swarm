@@ -8,7 +8,7 @@ description: "Automated 3-stage deep-reasoning, parallel investigation, and boun
 > **Purpose:** Deliver deep, multi-angle problem solving inside Antigravity Desktop/CLI workflows without requiring the user to manually invoke native `/boost` on routine hard tasks. Keep heavy synthesis on the main chat model (`High`/`Extra High` effort) while parallel subagents gather evidence and run verification cheaply.
 
 ## 1. When to Suggest or Trigger `auto-boost`
-Suggest (via clickable `ask_question` when choosing approaches) or automatically activate `auto-boost` within Tier 1 (`1–10` files) whenever any condition holds:
+Suggest (via clickable `ask_question` when choosing approaches) or automatically activate `auto-boost` within Tier 1 (`1–10` files) **only when `auto_features.auto_boost` is enabled** in `.agents/ck/context.json` (if disabled, never auto-trigger; users may still invoke `/auto-boost` manually anytime) whenever any condition holds:
 - **Complex Problems or Persistent Bugs:** Root cause is unclear (race conditions, cascading build/test errors, cross-module state bugs), or an initial fix attempt failed verification.
 - **Coding Profile:** Cross-file feature design, non-trivial refactoring, performance bottlenecks, or persistent test failures.
 - **Visual & Video Profile:** Multi-scene storyboards (`>= 4` scenes) requiring strict character/color continuity, trend/spec research + full script/prompt sets (delegate final image generation to built-in `image-generator` subagent when requested).

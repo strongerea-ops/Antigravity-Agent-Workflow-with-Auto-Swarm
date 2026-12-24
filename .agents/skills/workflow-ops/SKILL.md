@@ -44,8 +44,8 @@ description: "O(1) session rehydration, Rolling 15 Checkpoints (/ck), new-window
 
 ## 5. Essential CLI Operations
 ```bash
-# First-time Initial Setup Wizard: language + task profile (coding|visual-video|docs-data|all-in-one) + optional .diff saving
-python .agents/scripts/workflow_ops.py setup --lang "<Language>" --profile coding --save-diff on
+# First-time Initial Setup Wizard: language + task profile (coding|visual-video|docs-data|all-in-one) + optional .diff + Auto systems (minimal|balanced|full or --auto-* on|off)
+python .agents/scripts/workflow_ops.py setup --lang "<Language>" --profile coding --save-diff on --auto-preset balanced
 
 # Legacy/standalone language update (creates backup automatically)
 python .agents/scripts/workflow_ops.py set-language --lang "<Language>"

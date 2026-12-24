@@ -128,6 +128,74 @@ class TestWorkflowOps(unittest.TestCase):
             self.assertFalse(skipped_out.exists())
             self.assertIn("[SiblingRecheck] 11 non-artifact files changed (>= 11)", err_skipped.getvalue())
 
+            (root / ".agents" / "ck" / "context.json").write_text(
+                json.dumps({"save_diff": True, "auto_features": {"auto_sibling_recheck": False}}),
+                encoding="utf-8",
+            )
+            err_disabled = io.StringIO()
+            with contextlib.redirect_stderr(err_disabled):
+                workflow_ops.run_diff(
+                    backup_dir=bdir,
+                    output=root / "artifacts" / "diffs" / "disabled_hint.diff",
+                    repo_root=root,
+                )
+            self.assertNotIn("[SiblingRecheck]", err_disabled.getvalue())
+
+    def test_setup_auto_feature_presets_overrides_persistence_and_session_start(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".agents" / "ck").mkdir(parents=True)
+            (root / "AGENTS.md").write_text("Lang: {{CHAT_AND_ARTIFACTS_LANGUAGE}}\n", encoding="utf-8")
+            (root / ".agents" / "ck" / "context.json").write_text(
+                json.dumps({"active_objective": "Init", "status": "TEMPLATE_READY"}) + "\n",
+                encoding="utf-8",
+            )
+
+            wizard_msg = workflow_hooks.handle_session_start({}, repo_root=root)["injectSteps"][0]["systemMessage"]["systemMessage"]
+            self.assertIn("4 questions", wizard_msg)
+            self.assertIn("--auto-preset", wizard_msg)
+            self.assertIn("auto_sibling_recheck", wizard_msg)
+
+            res_min = workflow_ops.run_setup(
+                language="English",
+                auto_preset="minimal",
+                repo_root=root,
+            )
+            self.assertEqual(res_min["auto_features"], workflow_ops.AUTO_FEATURE_PRESETS["minimal"])
+            self.assertTrue(all(v is False for v in res_min["auto_features"].values()))
+
+            res_custom = workflow_ops.run_setup(
+                auto_preset="minimal",
+                auto_features={"auto_boost": True, "auto_sibling_recheck": True},
+                repo_root=root,
+            )
+            self.assertEqual(
+                res_custom["auto_features"],
+                {
+                    "auto_swarm": False,
+                    "auto_boost": True,
+                    "auto_learn": False,
+                    "auto_fix": False,
+                    "auto_sibling_recheck": True,
+                },
+            )
+
+            workflow_ops.run_log_turn(title="Turn 1", summary="Kept auto prefs", repo_root=root)
+            ck_after_log = json.loads((root / ".agents" / "ck" / "context.json").read_text(encoding="utf-8"))
+            self.assertEqual(ck_after_log["auto_features"], res_custom["auto_features"])
+
+            res_keep = workflow_ops.run_setup(language="Thai", repo_root=root)
+            self.assertEqual(res_keep["auto_features"], res_custom["auto_features"])
+
+            start_msg = workflow_hooks.handle_session_start({}, repo_root=root)["injectSteps"][0]["systemMessage"]["systemMessage"]
+            self.assertIn("enabled: auto_boost, auto_sibling_recheck", start_msg)
+            self.assertIn("disabled — do not auto-trigger: auto_swarm, auto_learn, auto_fix", start_msg)
+
+            res_full = workflow_ops.run_setup(auto_preset="full", repo_root=root)
+            self.assertTrue(all(v is True for v in res_full["auto_features"].values()))
+            full_msg = workflow_hooks.handle_session_start({}, repo_root=root)["injectSteps"][0]["systemMessage"]["systemMessage"]
+            self.assertIn("all enabled: auto_swarm, auto_boost, auto_learn, auto_fix, auto_sibling_recheck", full_msg)
+
     def test_log_turn_and_rolling_15_checkpoints(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

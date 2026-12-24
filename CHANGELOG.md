@@ -10,6 +10,18 @@
 
 All notable changes to **Antigravity Agent Workflow with Auto-Swarm** are documented in this file in reverse chronological order.
 
+### [v1.11.0] — 2026-12-24 — Configurable Auto Systems in Initial Setup Wizard, Tailored User-Type Recommendations & Node.js 24 GitHub Actions
+
+#### Added
+- **Configurable "Auto" Systems in Initial Setup Wizard (`workflow_ops.py`, `workflow_hooks.py`, `agents-and-handoff.md`, `plan-and-build`, `auto-boost`, `auto-learn`, `verify-and-debug`, `workflow-ops`, `@lead`, all `4` profiles, `install.py`):** Expanded the clickable Day-1 Setup Wizard to `4` questions so users can enable or disable `5` optional automation systems (`auto_swarm`, `auto_boost`, `auto_learn`, `auto_fix`, `auto_sibling_recheck`) to prevent over-engineering on typical projects. Added `--auto-preset <minimal|balanced|full>` plus granular `--auto-* on|off` overrides persisted in `.agents/ck/context.json` (`PERSISTENT_CONTEXT_KEYS`), surfaced deterministically on `SessionStart`, and honored in `workflow_ops.py diff` (`auto_sibling_recheck=false` suppresses `[SiblingRecheck]`), while keeping core safety guardrails always active and manual slash commands usable anytime.
+- **Tailored User-Type Recommendations (`MANUAL_EN.md`, `MANUAL_TH.md`, `README.md`, `agents-and-handoff.md`):** Added clear preset guidance across `4` user profiles: **`minimal`** (beginners/small scripts/tight quota), **`balanced`** *(Recommended default for solo/everyday projects: `auto_boost` + `auto_fix` only)*, **`full`** (large `>= 11`-file/team codebases), and **`custom`** (strict/regulated repos keeping `auto_fix`/`auto_swarm` off).
+- **Unit Test Coverage (`test_workflow_ops_and_hooks.py` — `35` tests):** Added `test_setup_auto_feature_presets_overrides_persistence_and_session_start` and `run_diff()` suppression checks for `auto_sibling_recheck=False`.
+
+#### Changed
+- **GitHub Actions Node.js 24 Upgrade (`.github/workflows/ci.yml`, `.github/workflows/release.yml`, `7e3ba43`):** Upgraded `actions/checkout` and `actions/setup-python` to `@v6` to eliminate Node.js 20 deprecation warnings on GitHub-hosted runners.
+
+---
+
 ### [v1.10.0] — 2026-12-24 — Optional Similar Root-Cause / Sibling Re-check, Version Numbering Policy, Profile Parity & README Visuals
 
 #### Added
@@ -158,6 +170,18 @@ All notable changes to **Antigravity Agent Workflow with Auto-Swarm** are docume
 ## ภาษาไทย
 
 บันทึกการเปลี่ยนแปลงสำคัญทั้งหมดของโปรเจกต์ **Antigravity Agent Workflow with Auto-Swarm** เรียงจากรุ่นล่าสุดลงไปครับ
+
+### [v1.11.0] — 2026-12-24 — ตัวเลือกเปิด/ปิดระบบ "Auto" ใน Initial Setup Wizard, คำแนะนำตามกลุ่มผู้ใช้ และอัปเกรด GitHub Actions รองรับ Node.js 24
+
+#### เพิ่มเติม (Added)
+- **ตัวเลือกเปิด/ปิดระบบ "Auto" ทั้ง `5` ระบบใน Initial Setup Wizard (`workflow_ops.py`, `workflow_hooks.py`, `agents-and-handoff.md`, สกิล `plan-and-build`/`auto-boost`/`auto-learn`/`verify-and-debug`/`workflow-ops`, `@lead`, โปรไฟล์ทั้ง `4` แบบ, `install.py`):** ขยายเมนูตั้งค่าวันแรกเป็น `4` คำถามให้เลือกเปิด/ปิดระบบอัตโนมัติที่อาจดู Over-engineering ในงานทั่วไปได้แก่ `auto_swarm`, `auto_boost`, `auto_learn`, `auto_fix`, และ `auto_sibling_recheck` ผ่าน `--auto-preset <minimal|balanced|full>` หรือแฟล็กรายตัว `--auto-* on|off` บันทึกถาวรใน `.agents/ck/context.json`, ส่งสถานะเข้า `SessionStart` ทุกเซสชัน และบังคับใช้จริงใน `workflow_ops.py diff` โดยคงเกราะความปลอดภัยแกนหลักไว้เสมอและยังสั่งคำสั่งด้วยมือได้ตลอดเวลา
+- **ตารางคำแนะนำตามประเภทผู้ใช้ `4` กลุ่ม (`MANUAL_EN.md`, `MANUAL_TH.md`, `README.md`, `agents-and-handoff.md`):** แนะนำ **`minimal`** (มือใหม่/งานสั้น/ประหยัดโควตา), **`balanced`** *(แนะนำสำหรับงานทั่วไป: เปิดเฉพาะ `auto_boost` + `auto_fix`)*, **`full`** (โปรเจกต์ใหญ่ `>= 11` ไฟล์/ทีม), และ **`custom`** (งานคุมเข้มที่ปิด `auto_fix`/`auto_swarm`)
+- **ชุดทดสอบเพิ่มเติม (`test_workflow_ops_and_hooks.py` — `35` เคส):** เพิ่ม `test_setup_auto_feature_presets_overrides_persistence_and_session_start` และตรวจการปิด `[SiblingRecheck]` ใน `run_diff()`
+
+#### เปลี่ยนแปลง (Changed)
+- **อัปเกรด GitHub Actions รองรับ Node.js 24 (`.github/workflows/ci.yml`, `.github/workflows/release.yml`, `7e3ba43`):** อัปเกรด `actions/checkout` และ `actions/setup-python` เป็น `@v6` ล้างคำเตือน Node.js 20 deprecation ออกทั้งหมด
+
+---
 
 ### [v1.10.0] — 2026-12-24 — ทางเลือก Optional Similar Root-Cause / Sibling Re-check, กฎการตั้งหมายเลขเวอร์ชัน, ซิงค์ครบ 4 โปรไฟล์ และภาพประกอบ README
 
