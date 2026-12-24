@@ -26,7 +26,12 @@ When tests fail or bugs occur, do **not** guess-patch:
 3. Check Never Cut List (`{{NEVER_CUT_LIST}}`), **Anti-Reward Hacking** (no bypassed issues or deleted/weakened failing conditions to force completion), fresh verification evidence (reported test logs/exit codes must come from a run after the latest edit — no inherited `PASS` and no timeouts counted as pass/skip), redundant/unnecessary code (notify user and recommend removal), Zero-Mock, Zero In-Code Comments (notes in `artifacts/comments/`, allowing only high-importance exceptions/directives), crash-hiding `try-except`, `BOM=False`, no hardcoded drive letters, no truncation ellipses, and clean `.agents/ck/last_alert.log`.
 4. Issue `Static Audit: PASS / FAIL / PARTIAL / NOT AUDITED` with severity-ranked findings (`Critical`, `Major`, `Minor`) back to `@lead`.
 
-## 4. Post-Task Auto-Learn Handover (`auto-learn`)
+## 4. Optional Similar Root-Cause / Sibling Re-check (Read-Only)
+- **Trigger (User Opt-In Only):** Run only when the user accepts `@lead`'s optional pre-closure prompt (offered when modified work is complex or `>= 11` non-artifact files were edited, excluding `artifacts/`/`.agents/ck/`).
+- **Method:** Take the root-cause or anti-pattern just fixed (e.g., regex edge cases, trust-boundary validation, state/error handling, path/BOM hygiene) and scan/grep sibling files outside the current diff (use `@researcher` or `run_workflow` for wide scopes).
+- **Strict Read-Only & Scope Guard:** Never edit files outside the `/approve`d scope directly — report findings separately as **`Sibling Risks`** (`File:Line`, shared pattern, severity) back to `@lead` so the user can decide and grant a fresh `/approve` if fixes are desired.
+
+## 5. Post-Task Auto-Learn Handover (`auto-learn`)
 After closing a recurring error fix or whenever the user provides additional instructions to modify workflow rules, hand off to **[auto-learn](../auto-learn/SKILL.md)** to select the cheapest durable guard (`Test/Lint -> Rule -> Skill -> Solution Doc`), check existing files first to avoid duplication, and present a Proposal for `/approve` before editing.
 
 ## Default Coding Verification Stack (`AGENTS.md` §10)

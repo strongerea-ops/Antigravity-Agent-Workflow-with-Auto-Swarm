@@ -29,3 +29,9 @@ python .agents/scripts/workflow_ops.py install-context-plugin               # In
 - **Reusable Local Tools (`artifacts/tools/`):** Clean reusable diagnostic/inspection scripts to comply with Senior Invariants (`BOM=False`, relative paths, no hardcoded drive letters), save them under `artifacts/tools/`, and index them in `artifacts/tools/README.md`. They can be executed safely via `workflow_ops.py inspect --tool artifacts/tools/<script>.py`.
 - **Core Production Workflow Tooling (`.agents/scripts/`):** Keep Git-tracked workflow, hook, verifier, and unit test scripts here (pure Python 3.10+ stdlib only).
 - **Promotion Rule:** Clean and promote reusable scripts from session scratch into `artifacts/tools/`, and recurring invariant checks into the project's test suite or `.agents/scripts/`.
+
+## 4. Version Numbering Policy (`vX.Y.Z`)
+- **Minor non-functional changes** (docs, wording, formatting, non-behavioral tweaks) → increment the **3rd digit (`Z` — Patch)**, e.g., `v1.9.2` → `v1.9.3`.
+- **Significant changes** (**adding new features** or **fixing critical/security bugs**) → increment the **2nd digit (`Y` — Minor)** and reset `Z = 0`, e.g., `v1.9.2` → `v1.10.0`.
+- **Breaking architectural / incompatible changes** → increment the **1st digit (`X` — Major)** and reset `Y = 0, Z = 0`, e.g., `v1.10.0` → `v2.0.0`.
+- **Zero-Drift Release Sync:** Keep `.agents/version.json`, `AGENTS.md`, `install.py` (`REPO_VERSION`), `README.md`, `CHANGELOG.md`, and the Git release tag (`^v\d+\.\d+\.\d+$`) identical on every release.

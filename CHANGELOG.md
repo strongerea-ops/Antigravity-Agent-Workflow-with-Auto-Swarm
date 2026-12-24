@@ -10,6 +10,19 @@
 
 All notable changes to **Antigravity Agent Workflow with Auto-Swarm** are documented in this file in reverse chronological order.
 
+### [v1.10.0] — 2026-12-24 — Optional Similar Root-Cause / Sibling Re-check, Version Numbering Policy, Profile Parity & README Visuals
+
+#### Added
+- **Optional Similar Root-Cause / Sibling Re-check (`plan-and-build`, `verify-and-debug`, `@lead`, `@verifier`, all `4` profiles, `MANUAL_EN/TH`, `README.md`):** Before closing complex work or `>= 11` non-artifact modified files (excluding `artifacts/`/`.agents/ck/`), `@lead` offers a clickable `ask_question` opt-in for a Read-Only sibling pattern scan outside the diff (reporting `Sibling Risks` back to `@lead`; out-of-scope fixes require a fresh `/approve`).
+- **Deterministic `[SiblingRecheck]` Hint in `workflow_ops.py diff` (+ Unit Tests):** Added `should_suggest_sibling_recheck()` and a `stderr` hint `[SiblingRecheck]` when `>= 11` non-artifact files actually changed (keeping unified `.diff` output pure and continuing to emit the hint even when `save_diff=false` skips writing the `.diff` file).
+- **Version Numbering Policy (`.agents/rules/commands-and-tools.md` §4 & `plan-and-build/SKILL.md` §5):** Standardized release increments (`Z` Patch for minor non-functional tweaks, `Y` Minor for new features or critical bug fixes, `X` Major for breaking changes) with Zero-Drift release sync across all version-bearing files.
+- **README Visuals (`.github/assets/` & `README.md`, `36fa709`):** Added the end-to-end workflow flowchart (`workflow-flowchart-en.jpg`) and live Memory Context Usage & Quota pie-chart screenshot (`memory-context-usage.jpg`).
+
+#### Fixed
+- **4-Profile Template Parity (`.agents/templates/profiles/{coding,all-in-one,docs-data,visual-video}.json`):** Synced `coding.json` 7/7 with live `.agents/` files and aligned `Never Inherit a Pass Across Changes`, `Behavior > Performance > Size` (`all-in-one`), and `Anti-Reward Hacking` across the non-coding profile templates.
+
+---
+
 ### [v1.9.2] — 2026-12-23 — Security & Reliability Hardening (`#1`–`#8`)
 
 #### Fixed
@@ -145,6 +158,19 @@ All notable changes to **Antigravity Agent Workflow with Auto-Swarm** are docume
 ## ภาษาไทย
 
 บันทึกการเปลี่ยนแปลงสำคัญทั้งหมดของโปรเจกต์ **Antigravity Agent Workflow with Auto-Swarm** เรียงจากรุ่นล่าสุดลงไปครับ
+
+### [v1.10.0] — 2026-12-24 — ทางเลือก Optional Similar Root-Cause / Sibling Re-check, กฎการตั้งหมายเลขเวอร์ชัน, ซิงค์ครบ 4 โปรไฟล์ และภาพประกอบ README
+
+#### เพิ่มเติม (Added)
+- **ทางเลือก Optional Similar Root-Cause / Sibling Re-check (`plan-and-build`, `verify-and-debug`, `@lead`, `@verifier`, โปรไฟล์ทั้ง `4` แบบ, `MANUAL_EN/TH`, `README.md`):** ก่อนปิดงานที่ซับซ้อนหรือแก้ไขไฟล์จริง `>= 11` ไฟล์ (ไม่นับ `artifacts/`/`.agents/ck/`) ตัว `@lead` จะเปิดเมนูคลิก `ask_question` เสนอทางเลือกให้สแกนหาปัญหาแนวเดียวกันในจุดอื่นนอก Diff แบบอ่านอย่างเดียว (แยกรายงานเป็น `Sibling Risks` และต้องขอ `/approve` ใหม่ก่อนแก้จุดนอก Scope)
+- **ตัวนับแจ้งเตือน `[SiblingRecheck]` อัตโนมัติใน `workflow_ops.py diff` (+ Unit Tests):** เพิ่ม `should_suggest_sibling_recheck()` พิมพ์คำเตือน `[SiblingRecheck]` ทาง `stderr` เมื่อมีไฟล์จริงเปลี่ยนครบ `>= 11` ไฟล์ โดยไม่ปนเปื้อนเนื้อหา `.diff` และยังคงนับเตือนแม้ตั้งค่า `save_diff=false`
+- **กฎการตั้งหมายเลขเวอร์ชัน (`.agents/rules/commands-and-tools.md` §4 & `plan-and-build/SKILL.md` §5):** กำหนดมาตรฐานการขยับเลขรุ่น (`Z` Patch สำหรับแก้ย่อยไม่กระทบฟังก์ชัน, `Y` Minor สำหรับเพิ่มฟีเจอร์ใหม่หรือแก้บั๊กวิกฤต, `X` Major สำหรับ Breaking Change) พร้อม Zero-Drift ทุกไฟล์
+- **ภาพประกอบ README (`.github/assets/` & `README.md`, `36fa709`):** เพิ่มแผนภาพขั้นตอนการทำงานตั้งแต่ต้นจนจบ (`workflow-flowchart-en.jpg`) และภาพตัวอย่างปลั๊กอิน Memory Context Usage & Quota (`memory-context-usage.jpg`)
+
+#### แก้ไข (Fixed)
+- **ความสอดคล้องของเทมเพลตโปรไฟล์ทั้ง `4` แบบ (`.agents/templates/profiles/{coding,all-in-one,docs-data,visual-video}.json`):** ซิงค์ `coding.json` ตรงไฟล์จริงครบ `7/7` และเติมกฎ `Never Inherit a Pass Across Changes`, `Behavior > Performance > Size` (`all-in-one`), และ `Anti-Reward Hacking` ในโปรไฟล์อื่นให้สมมาตรกัน
+
+---
 
 ### [v1.9.2] — 2026-12-23 — ยกระดับความปลอดภัยและแก้บั๊กซ่อนเร้นครบ 8 รายการ (`#1`–`#8`)
 

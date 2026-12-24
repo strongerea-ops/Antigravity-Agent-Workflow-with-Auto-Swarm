@@ -34,6 +34,8 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MAX_CHECKPOINTS = 15
 BACKUP_MAX_RETENTION_DAYS = 30
+SIBLING_RECHECK_FILE_THRESHOLD = 11
+SIBLING_RECHECK_IGNORED_PREFIXES: Tuple[str, ...] = ("artifacts/", ".agents/ck/")
 PLACEHOLDER_RE = re.compile(r"\{\{[A-Z0-9_]+\}\}")
 ALLOWED_INSPECT_SCRIPT_ROOTS: Tuple[Tuple[str, ...], ...] = (
     ("artifacts", "tools"),
@@ -234,6 +236,18 @@ def _find_latest_backup(repo_root: Path) -> Path:
     return candidates[-1]
 
 
+def should_suggest_sibling_recheck(
+    changed_paths: Sequence[str],
+    threshold: int = SIBLING_RECHECK_FILE_THRESHOLD,
+) -> Tuple[bool, List[str]]:
+    meaningful = [
+        p
+        for p in changed_paths
+        if not any(p.startswith(prefix) for prefix in SIBLING_RECHECK_IGNORED_PREFIXES)
+    ]
+    return len(meaningful) >= threshold, meaningful
+
+
 def run_diff(
     backup_dir: Optional[Path] = None,
     output: Optional[Path] = None,
@@ -243,15 +257,20 @@ def run_diff(
 ) -> str:
     """Generates unified diff (-U1) against a Pre-Action Backup manifest (honoring save_diff preference)."""
     root = (repo_root or REPO_ROOT).resolve()
-    if output is not None and not force and not _is_save_diff_enabled(root):
+    skip_write = output is not None and not force and not _is_save_diff_enabled(root)
+    if skip_write:
         print("[Diff] Skipped saving .diff file (save_diff=false in .agents/ck/context.json; pass --force to override).")
-        return ""
     backup_base = (root / "backup").resolve()
-    bdir = (
-        (backup_dir if backup_dir.is_absolute() else root / backup_dir).resolve()
-        if backup_dir
-        else _find_latest_backup(root)
-    )
+    try:
+        bdir = (
+            (backup_dir if backup_dir.is_absolute() else root / backup_dir).resolve()
+            if backup_dir
+            else _find_latest_backup(root)
+        )
+    except FileNotFoundError:
+        if skip_write:
+            return ""
+        raise
     if not allow_external_backup:
         try:
             bdir.relative_to(backup_base)
@@ -260,6 +279,7 @@ def run_diff(
     manifest = json.loads((bdir / "manifest.json").read_text(encoding="utf-8"))
 
     diff_lines: List[str] = []
+    changed_paths: List[str] = []
     for raw_rel, entry in manifest.get("files", {}).items():
         rel_path = str(raw_rel).replace("\\", "/")
         rel_obj = Path(rel_path)
@@ -294,7 +314,7 @@ def run_diff(
         else:
             to_label = "/dev/null"
 
-        diff_lines.extend(
+        file_diff = list(
             difflib.unified_diff(
                 old_lines,
                 new_lines,
@@ -304,6 +324,21 @@ def run_diff(
                 lineterm="",
             )
         )
+        if file_diff:
+            changed_paths.append(rel_path)
+            if not skip_write:
+                diff_lines.extend(file_diff)
+
+    suggest_recheck, meaningful_changed = should_suggest_sibling_recheck(changed_paths)
+    if skip_write:
+        if suggest_recheck:
+            print(
+                f"[SiblingRecheck] {len(meaningful_changed)} non-artifact files changed "
+                f"(>= {SIBLING_RECHECK_FILE_THRESHOLD}): consider asking the user via ask_question "
+                "for an optional Similar Root-Cause / Sibling Re-check before closure.",
+                file=sys.stderr,
+            )
+        return ""
 
     diff_text = ("\n".join(diff_lines) + "\n") if diff_lines else ""
     if output is not None:
@@ -316,6 +351,14 @@ def run_diff(
         print(diff_text, end="")
     else:
         print(f"[Diff] No differences vs {bdir.name}")
+
+    if suggest_recheck:
+        print(
+            f"[SiblingRecheck] {len(meaningful_changed)} non-artifact files changed "
+            f"(>= {SIBLING_RECHECK_FILE_THRESHOLD}): consider asking the user via ask_question "
+            "for an optional Similar Root-Cause / Sibling Re-check before closure.",
+            file=sys.stderr,
+        )
     return diff_text
 
 

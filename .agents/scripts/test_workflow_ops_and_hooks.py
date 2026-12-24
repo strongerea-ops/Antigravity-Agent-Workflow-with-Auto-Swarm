@@ -5,6 +5,8 @@ Deterministic unit tests for workflow_hooks.py, workflow_ops.py, and verify_work
 Uses isolated temporary directories so real workspace files are never mutated.
 """
 
+import contextlib
+import io
 import json
 import os
 import re
@@ -64,6 +66,67 @@ class TestWorkflowOps(unittest.TestCase):
                     workflow_ops.run_diff(backup_dir=bdir, output=ext_out, repo_root=root)
             with self.assertRaises(ValueError):
                 workflow_ops.run_diff(backup_dir=bdir, output=Path("AGENTS.md"), repo_root=root)
+
+    def test_diff_sibling_recheck_threshold_ignores_artifacts_and_unchanged(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            code_files = [f"src/mod_{i:02d}.py" for i in range(12)]
+            ignored_files = [
+                "artifacts/notes/a.md",
+                "artifacts/reports/b.md",
+                ".agents/ck/context.json",
+            ]
+            for rel in code_files + ignored_files:
+                p = root / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text("v1\n", encoding="utf-8")
+
+            bdir = workflow_ops.run_backup(
+                topic="sibling_threshold",
+                files=code_files + ignored_files,
+                repo_root=root,
+            )
+
+            for rel in code_files[:10] + ignored_files:
+                (root / rel).write_text("v2\n", encoding="utf-8")
+
+            err_below = io.StringIO()
+            with contextlib.redirect_stderr(err_below):
+                diff_below = workflow_ops.run_diff(
+                    backup_dir=bdir,
+                    output=root / "artifacts" / "diffs" / "below.diff",
+                    repo_root=root,
+                )
+            self.assertNotIn("[SiblingRecheck]", err_below.getvalue())
+            self.assertNotIn("[SiblingRecheck]", diff_below)
+
+            (root / code_files[10]).write_text("v2\n", encoding="utf-8")
+            err_hit = io.StringIO()
+            with contextlib.redirect_stderr(err_hit):
+                diff_hit = workflow_ops.run_diff(
+                    backup_dir=bdir,
+                    output=root / "artifacts" / "diffs" / "hit.diff",
+                    repo_root=root,
+                )
+            self.assertIn("[SiblingRecheck] 11 non-artifact files changed (>= 11)", err_hit.getvalue())
+            self.assertNotIn("[SiblingRecheck]", diff_hit)
+            self.assertNotIn("[SiblingRecheck]", (root / "artifacts" / "diffs" / "hit.diff").read_text(encoding="utf-8"))
+
+            (root / ".agents" / "ck" / "context.json").write_text(
+                json.dumps({"save_diff": False}),
+                encoding="utf-8",
+            )
+            skipped_out = root / "artifacts" / "diffs" / "skipped_but_hinted.diff"
+            err_skipped = io.StringIO()
+            with contextlib.redirect_stderr(err_skipped):
+                diff_skipped = workflow_ops.run_diff(
+                    backup_dir=bdir,
+                    output=skipped_out,
+                    repo_root=root,
+                )
+            self.assertEqual(diff_skipped, "")
+            self.assertFalse(skipped_out.exists())
+            self.assertIn("[SiblingRecheck] 11 non-artifact files changed (>= 11)", err_skipped.getvalue())
 
     def test_log_turn_and_rolling_15_checkpoints(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
