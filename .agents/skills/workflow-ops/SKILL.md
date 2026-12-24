@@ -44,8 +44,8 @@ description: "O(1) session rehydration, Rolling 15 Checkpoints (/ck), new-window
 
 ## 5. Essential CLI Operations
 ```bash
-# First-time Initial Setup Wizard: language + task profile (coding|visual-video|docs-data|all-in-one) + optional .diff + Auto systems (minimal|balanced|full or --auto-* on|off)
-python .agents/scripts/workflow_ops.py setup --lang "<Language>" --profile coding --save-diff on --auto-preset balanced
+# First-time Initial Setup Wizard: language + task profile + optional .diff + Auto systems + Tier 2 Swarm pool (gemini-first|claude-first|gemini-only)
+python .agents/scripts/workflow_ops.py setup --lang "<Language>" --profile coding --save-diff on --auto-preset balanced --swarm-pool gemini-first
 
 # Legacy/standalone language update (creates backup automatically)
 python .agents/scripts/workflow_ops.py set-language --lang "<Language>"

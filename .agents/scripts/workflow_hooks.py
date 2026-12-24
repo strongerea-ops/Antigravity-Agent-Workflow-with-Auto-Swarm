@@ -449,23 +449,36 @@ def _find_active_tasks(repo_root: Path) -> List[str]:
     return active
 
 
+SWARM_POOL_DESCRIPTIONS: Dict[str, str] = {
+    "gemini-first": "gemini-first (Swarm prioritizes Gemini models -> Claude fallback)",
+    "claude-first": "claude-first (Swarm prioritizes Claude models -> Gemini fallback)",
+    "gemini-only": "gemini-only (Do NOT use Claude models; Gemini models only)",
+}
+
+
 def _format_auto_features_note(ck: Dict[str, Any]) -> str:
+    parts: List[str] = []
     af = ck.get("auto_features")
-    if not isinstance(af, dict):
-        return ""
-    keys = ("auto_swarm", "auto_boost", "auto_learn", "auto_fix", "auto_sibling_recheck")
-    enabled = [k for k in keys if af.get(k) is True]
-    disabled = [k for k in keys if af.get(k) is False]
-    if not enabled and not disabled:
-        return ""
-    if not disabled:
-        return f" Auto features (all enabled: {', '.join(enabled)})."
-    if not enabled:
-        return f" Auto features (all disabled — do not auto-trigger: {', '.join(disabled)})."
-    return (
-        f" Auto features (enabled: {', '.join(enabled)} | "
-        f"disabled — do not auto-trigger: {', '.join(disabled)})."
-    )
+    if isinstance(af, dict):
+        keys = ("auto_swarm", "auto_boost", "auto_learn", "auto_fix", "auto_sibling_recheck")
+        enabled = [k for k in keys if af.get(k) is True]
+        disabled = [k for k in keys if af.get(k) is False]
+        if enabled or disabled:
+            if not disabled:
+                parts.append(f"Auto features (all enabled: {', '.join(enabled)}).")
+            elif not enabled:
+                parts.append(f"Auto features (all disabled — do not auto-trigger: {', '.join(disabled)}).")
+            else:
+                parts.append(
+                    f"Auto features (enabled: {', '.join(enabled)} | "
+                    f"disabled — do not auto-trigger: {', '.join(disabled)})."
+                )
+    raw_pool = ck.get("swarm_pool")
+    if isinstance(raw_pool, str):
+        pool_key = raw_pool.strip().lower()
+        if pool_key in SWARM_POOL_DESCRIPTIONS:
+            parts.append(f"Tier 2 Swarm pool: {SWARM_POOL_DESCRIPTIONS[pool_key]}.")
+    return (" " + " ".join(parts)) if parts else ""
 
 
 def handle_session_start(
@@ -487,8 +500,10 @@ def handle_session_start(
             "(3) Optional: Save code-editing .diff documents under artifacts/diffs/ (Yes / No), and "
             "(4) Optional Auto Systems (avoid over-engineering): Minimal / all off (beginners, small scripts, tight quota), "
             "Balanced / auto_boost + auto_fix only (Recommended for typical solo/everyday projects), "
-            "Full / all 5 on (large >=11-file or long-term team repos), or Custom (toggle auto_swarm, auto_boost, auto_learn, auto_fix, auto_sibling_recheck individually). "
-            'Apply all choices in one command: python .agents/scripts/workflow_ops.py setup --lang "<Language>" --profile <coding|visual-video|docs-data|all-in-one> --save-diff <on|off> --auto-preset <minimal|balanced|full> [--auto-swarm on|off ...].'
+            "Full / all 5 on (large >=11-file or long-term team repos), or Custom (toggle auto_swarm, auto_boost, auto_learn, auto_fix, auto_sibling_recheck individually); "
+            "if auto_swarm is enabled, also ask the Tier 2 Swarm Model Pool choice: gemini-first (Swarm prioritizes Gemini models — default), "
+            "claude-first (Swarm prioritizes Claude models), or gemini-only (Do not use Claude models). "
+            'Apply all choices in one command: python .agents/scripts/workflow_ops.py setup --lang "<Language>" --profile <coding|visual-video|docs-data|all-in-one> --save-diff <on|off> --auto-preset <minimal|balanced|full> [--swarm-pool <gemini-first|claude-first|gemini-only>] [--auto-swarm on|off ...].'
         )
 
     stale_bugs = _find_stale_recent_bug_reports(root, today=today)

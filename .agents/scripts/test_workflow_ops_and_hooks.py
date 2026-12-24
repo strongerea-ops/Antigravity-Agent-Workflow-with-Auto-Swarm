@@ -193,8 +193,28 @@ class TestWorkflowOps(unittest.TestCase):
 
             res_full = workflow_ops.run_setup(auto_preset="full", repo_root=root)
             self.assertTrue(all(v is True for v in res_full["auto_features"].values()))
+            self.assertEqual(res_full["swarm_pool"], "gemini-first")
             full_msg = workflow_hooks.handle_session_start({}, repo_root=root)["injectSteps"][0]["systemMessage"]["systemMessage"]
             self.assertIn("all enabled: auto_swarm, auto_boost, auto_learn, auto_fix, auto_sibling_recheck", full_msg)
+            self.assertIn("Tier 2 Swarm pool: gemini-first", full_msg)
+
+            res_claude = workflow_ops.run_setup(swarm_pool="claude-first", repo_root=root)
+            self.assertEqual(res_claude["swarm_pool"], "claude-first")
+            claude_msg = workflow_hooks.handle_session_start({}, repo_root=root)["injectSteps"][0]["systemMessage"]["systemMessage"]
+            self.assertIn("Tier 2 Swarm pool: claude-first", claude_msg)
+
+            res_no_claude = workflow_ops.run_setup(swarm_pool="gemini-only", repo_root=root)
+            self.assertEqual(res_no_claude["swarm_pool"], "gemini-only")
+            workflow_ops.run_log_turn(title="Turn 2", summary="Kept swarm pool", repo_root=root)
+            ck_pool = json.loads((root / ".agents" / "ck" / "context.json").read_text(encoding="utf-8"))
+            self.assertEqual(ck_pool["swarm_pool"], "gemini-only")
+            res_keep_pool = workflow_ops.run_setup(language="English", repo_root=root)
+            self.assertEqual(res_keep_pool["swarm_pool"], "gemini-only")
+            no_claude_msg = workflow_hooks.handle_session_start({}, repo_root=root)["injectSteps"][0]["systemMessage"]["systemMessage"]
+            self.assertIn("Do NOT use Claude models", no_claude_msg)
+
+            with self.assertRaises(ValueError):
+                workflow_ops.run_setup(swarm_pool="invalid-pool", repo_root=root)
 
     def test_log_turn_and_rolling_15_checkpoints(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

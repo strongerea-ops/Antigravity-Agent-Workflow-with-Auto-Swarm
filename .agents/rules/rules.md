@@ -20,7 +20,7 @@
 - `backup/` — `backup/YYYYMMDDTHHMMSSffffffZ_<topic>/` + `manifest.json` (`SHA-256`, **max `30` days** auto-pruned)
 
 ## 2. Lean Agent Ecosystem (`5` Agents)
-*Full 2-Pool Swarm Model+Effort Matrix (`Claude Models` -> `Gemini Models` with `Gemini Neon` & `Gemini Helium`) and 10-element schema live in [agents-and-handoff.md](./agents-and-handoff.md) §4–§5.*
+*Full Tier 2 Swarm Model+Effort Matrix (configurable `swarm_pool`: `gemini-first` default, `claude-first`, or `gemini-only`) and 10-element schema live in [agents-and-handoff.md](./agents-and-handoff.md) §4–§5.*
 - **👑 @lead** ([lead.md](../agents/lead.md) • `pro`) — Setup Wizard, Dynamic Triage, `/approve`, Exclusive Dispatcher, Evidence Closure
 - **🧭 @planner** ([planner.md](../agents/planner.md) • `pro`) — Strategy, Workflow Design, Blueprints (`U-IDs`), `/grill-me` & `/plan`
 - **🏗️ @builder** ([builder.md](../agents/builder.md) • `flash`) — Pre-Action Backup, Minimal Diff, Scripts/Prompts/Python Reports, `/simplify`

@@ -10,6 +10,17 @@
 
 All notable changes to **Antigravity Agent Workflow with Auto-Swarm** are documented in this file in reverse chronological order.
 
+### [v1.12.0] — 2026-12-24 — Configurable Tier 2 Auto-Swarm Model Pool (`3` Modes: `gemini-first` / `claude-first` / `gemini-only`)
+
+#### Added
+- **Configurable Tier 2 Auto-Swarm Model Pool (`workflow_ops.py`, `workflow_hooks.py`, `agents-and-handoff.md`, `rules.md`, `plan-and-build`, `workflow-ops`, `@lead`, all `4` profiles, `install.py`, `AGENTS.md`):** Added `--swarm-pool <gemini-first|claude-first|gemini-only>` to `workflow_ops.py setup` and the Day-1 Initial Setup Wizard (persisted as `swarm_pool` in `.agents/ck/context.json` across `log-turn`/`handoff`/`setup` re-runs and surfaced deterministically on `SessionStart`):
+  - **`gemini-first` *(Default)*:** Swarm prioritizes **Gemini Models** (`Gemini Neon` + `Gemini Helium`) to `0%` first, then falls back to **Claude Models**.
+  - **`claude-first`:** Swarm prioritizes **Claude Models** to `0%` first, then falls back to **Gemini Models**.
+  - **`gemini-only`:** **Do not use Claude models** — strictly **Gemini Models only** (never spawn `claude-*` workers).
+- **Updated Manuals, README & Unit Tests (`MANUAL_EN.md`, `MANUAL_TH.md`, `README.md`, `test_workflow_ops_and_hooks.py`):** Updated Tier 2 Swarm Model Matrix tables, setup CLI guides, and unit tests covering all `3` pool modes, persistence, `SessionStart` `Do NOT use Claude models` enforcement note, and invalid pool rejection.
+
+---
+
 ### [v1.11.0] — 2026-12-24 — Configurable Auto Systems in Initial Setup Wizard, Tailored User-Type Recommendations & Node.js 24 GitHub Actions
 
 #### Added
@@ -170,6 +181,17 @@ All notable changes to **Antigravity Agent Workflow with Auto-Swarm** are docume
 ## ภาษาไทย
 
 บันทึกการเปลี่ยนแปลงสำคัญทั้งหมดของโปรเจกต์ **Antigravity Agent Workflow with Auto-Swarm** เรียงจากรุ่นล่าสุดลงไปครับ
+
+### [v1.12.0] — 2026-12-24 — ตัวเลือก Tier 2 Auto-Swarm Model Pool (`3` โหมด: `gemini-first` / `claude-first` / `gemini-only`)
+
+#### เพิ่มเติม (Added)
+- **ตัวเลือกพูลโมเดลสำหรับ Tier 2 Auto-Swarm (`workflow_ops.py`, `workflow_hooks.py`, `agents-and-handoff.md`, `rules.md`, สกิล `plan-and-build`/`workflow-ops`, `@lead`, โปรไฟล์ทั้ง `4` แบบ, `install.py`, `AGENTS.md`):** เพิ่ม `--swarm-pool <gemini-first|claude-first|gemini-only>` ใน `workflow_ops.py setup` และ Initial Setup Wizard (บันทึกถาวรใน `.agents/ck/context.json` ข้ามรอบ `log-turn`/`handoff`/`setup` และส่งสถานะเข้า `SessionStart` ทุกเซสชัน):
+  - **`gemini-first` *(ค่าเริ่มต้น)*:** ใช้ **`Gemini Models`** (`Gemini Neon` + `Gemini Helium`) จนหมด `0%` ก่อน แล้วจึงสลับไป **`Claude Models`** เป็นพูลสำรอง
+  - **`claude-first`:** ใช้ **`Claude Models`** จนหมด `0%` ก่อน แล้วจึงสลับไป **`Gemini Models`** เป็นพูลสำรอง
+  - **`gemini-only`:** **ไม่ใช้ `Claude Models` โดยเด็ดขาด** — ใช้เฉพาะ **`Gemini Models`** เท่านั้น
+- **อัปเดตคู่มือ, README และชุดทดสอบ (`MANUAL_EN.md`, `MANUAL_TH.md`, `README.md`, `test_workflow_ops_and_hooks.py`):** อัปเดตตารางโมเดล Tier 2 Swarm, คำสั่งตั้งค่า และเพิ่มเคสทดสอบครบทั้ง `3` โหมด, การคงค่า, คำกำกับ `Do NOT use Claude models` ใน `SessionStart` และการปฏิเสธค่าไม่ถูกต้อง
+
+---
 
 ### [v1.11.0] — 2026-12-24 — ตัวเลือกเปิด/ปิดระบบ "Auto" ใน Initial Setup Wizard, คำแนะนำตามกลุ่มผู้ใช้ และอัปเกรด GitHub Actions รองรับ Node.js 24
 

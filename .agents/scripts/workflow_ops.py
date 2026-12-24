@@ -4,7 +4,7 @@
 Portable Agent Workflow — Unified Operations CLI
 Pure Python 3.10+ Standard Library only.
 Commands:
-  setup               Initial setup wizard: language, workflow profile (coding|visual-video|docs-data|all-in-one), optional .diff & Auto systems (minimal|balanced|full|custom)
+  setup               Initial setup wizard: language, workflow profile (coding|visual-video|docs-data|all-in-one), optional .diff, Auto systems & Tier 2 swarm pool
   set-language        Configure {{CHAT_AND_ARTIFACTS_LANGUAGE}} for first-time setup (with backup)
   backup              Pre-Action microsecond backup with SHA-256 manifest.json (auto-prunes >30d backups)
   diff                Unified diff (-U1) against backup manifest (honors save_diff; pass --force to override)
@@ -47,9 +47,12 @@ PERSISTENT_CONTEXT_KEYS: Tuple[str, ...] = (
     "workflow_profile",
     "save_diff",
     "auto_features",
+    "swarm_pool",
     "setup_completed",
     "protected_prefixes",
 )
+VALID_SWARM_POOLS: Tuple[str, ...] = ("gemini-first", "claude-first", "gemini-only")
+DEFAULT_SWARM_POOL = "gemini-first"
 AUTO_FEATURE_KEYS: Tuple[str, ...] = (
     "auto_swarm",
     "auto_boost",
@@ -147,6 +150,23 @@ def _resolve_auto_features(
             if v is not None:
                 resolved[k] = bool(v)
     return {k: bool(resolved[k]) for k in AUTO_FEATURE_KEYS}
+
+
+def _resolve_swarm_pool(
+    existing_ck: Dict[str, Any],
+    swarm_pool: Optional[str] = None,
+) -> str:
+    if swarm_pool is not None:
+        pool_id = swarm_pool.strip().lower()
+        if pool_id not in VALID_SWARM_POOLS:
+            raise ValueError(
+                f"Invalid swarm pool '{swarm_pool}'. Expected one of: {', '.join(VALID_SWARM_POOLS)}"
+            )
+        return pool_id
+    existing_pool = existing_ck.get("swarm_pool")
+    if isinstance(existing_pool, str) and existing_pool.strip().lower() in VALID_SWARM_POOLS:
+        return existing_pool.strip().lower()
+    return DEFAULT_SWARM_POOL
 
 
 def _utc_now() -> datetime:
@@ -867,10 +887,11 @@ def run_setup(
     src_dir: Optional[str] = None,
     auto_preset: Optional[str] = None,
     auto_features: Optional[Dict[str, Optional[bool]]] = None,
+    swarm_pool: Optional[str] = None,
     repo_root: Optional[Path] = None,
     create_backup: bool = True,
 ) -> Dict[str, Any]:
-    """Runs first-time or reconfiguration setup: language, workflow profile (coding|visual-video|docs-data|all-in-one), optional .diff saving, auto-feature toggles, and protected source dir."""
+    """Runs first-time or reconfiguration setup: language, workflow profile (coding|visual-video|docs-data|all-in-one), optional .diff saving, auto-feature toggles, Tier 2 swarm pool, and protected source dir."""
     root = (repo_root or REPO_ROOT).resolve()
     existing_ck = _load_context_json(root)
     old_lang = (
@@ -994,8 +1015,10 @@ def run_setup(
         auto_preset=auto_preset,
         auto_overrides=auto_features,
     )
+    effective_swarm_pool = _resolve_swarm_pool(existing_ck, swarm_pool=swarm_pool)
     ck["save_diff"] = effective_save_diff
     ck["auto_features"] = effective_auto_features
+    ck["swarm_pool"] = effective_swarm_pool
     ck["setup_completed"] = True
     ck_path.parent.mkdir(parents=True, exist_ok=True)
     ck_path.write_text(json.dumps(ck, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -1005,7 +1028,7 @@ def run_setup(
     print(
         f"[Setup] Configured lang='{ck.get('chat_language', 'unset')}', "
         f"profile='{ck['workflow_profile']}', save_diff={ck['save_diff']}, "
-        f"auto=[{auto_summary}] ({len(touched_rel)} file(s) updated)."
+        f"auto=[{auto_summary}], swarm_pool='{ck['swarm_pool']}' ({len(touched_rel)} file(s) updated)."
     )
     print(
         "[Next Step] Once installation is complete, use /plan to begin project planning, "
@@ -1016,6 +1039,7 @@ def run_setup(
         "profile": ck["workflow_profile"],
         "save_diff": ck["save_diff"],
         "auto_features": effective_auto_features,
+        "swarm_pool": effective_swarm_pool,
         "protected_prefixes": ck.get("protected_prefixes", []),
         "setup_completed": True,
         "updated_files": touched_rel,
@@ -1529,7 +1553,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     su = subparsers.add_parser(
         "setup",
-        help="Initial setup wizard: configure language, workflow profile (coding|visual-video|docs-data|all-in-one), optional .diff saving, and optional Auto systems",
+        help="Initial setup wizard: configure language, workflow profile (coding|visual-video|docs-data|all-in-one), optional .diff, Auto systems, and Tier 2 swarm pool",
     )
     su.add_argument("--lang", default=None, help="Preferred user chat & artifacts language (e.g., English, Thai)")
     su.add_argument(
@@ -1562,6 +1586,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--auto-sibling-recheck",
         default=None,
         help="Enable or disable Optional Similar Root-Cause / Sibling Re-check prompts & diff hints (on|off)",
+    )
+    su.add_argument(
+        "--swarm-pool",
+        choices=VALID_SWARM_POOLS,
+        default=None,
+        help="Tier 2 Auto-Swarm model pool: gemini-first (default), claude-first, or gemini-only (do not use Claude models)",
     )
     su.add_argument("--no-backup", action="store_true", help="Skip automatic Pre-Action Backup before applying")
     su.add_argument("--repo-root", default=None, help="Override repository root")
@@ -1927,6 +1957,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             src_dir=args.src_dir,
             auto_preset=args.auto_preset,
             auto_features=auto_overrides if any(v is not None for v in auto_overrides.values()) else None,
+            swarm_pool=args.swarm_pool,
             repo_root=root,
             create_backup=not args.no_backup,
         )
