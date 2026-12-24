@@ -10,6 +10,18 @@
 
 All notable changes to **Antigravity Agent Workflow with Auto-Swarm** are documented in this file in reverse chronological order.
 
+### [v1.13.4] — 2026-12-25 — Safe Non-Destructive `--upgrade` Installer Mode, Security Hardening & Upgrade Documentation
+
+#### Added
+- **Safe Non-Destructive `--upgrade` Mode (`install.py`):** Added a dedicated `--upgrade` flag (mutually exclusive with `--force`) that updates core scripts, rules, hooks, templates, `version.json`, `QUICK_GUIDE_*.md`, and `MANUAL_*.md` while preserving `.agents/ck/`, `artifacts/`, customized `AGENTS.md` (syncing or inserting the `vX.Y.Z` workflow badge for legacy `v1.0.0–v1.8.x` installs and stripping UTF-8 BOM), customized `.agents/skills/project-tasks/SKILL.md`, custom user rules/agents/skills, `alert-stop-gate`, and custom `FORBIDDEN_COMMAND_PATTERNS` / `CUSTOM_PROTECTED_PREFIXES` in `workflow_hooks.py` (via safe static `ast.parse()` + warning for non-literal dynamic policies). Automatically re-applies saved language, workflow profile, and validated `protected_prefixes` from `.agents/ck/context.json` (`--no-backup` to avoid duplicate backups).
+- **Upgrade Documentation & Navigation Links (`README.md`, `QUICK_GUIDE_EN.md`, `QUICK_GUIDE_TH.md`, `MANUAL_EN.md`, `MANUAL_TH.md`):** Added dedicated **Upgrade / วิธีอัปเกรด** links directly under the **Installation** header and inside the 1-Minute Auto-Install sections, with copy-paste Antigravity chat prompts and 1-line terminal commands (`python - --upgrade` / `python3 - --upgrade`).
+- **End-to-End & Security Regression Tests (`test_workflow_ops_and_hooks.py` — `41` tests):** Added comprehensive unit tests covering `--upgrade` preservation, `workflow_ops.py rollback` SHA-256 compatibility, `workflow_hooks.py` AST policy preservation, legacy BOM `AGENTS.md` upgrades, invalid `protected_prefixes` resilience, corrupt ZIP / directory conflict / root-directory guards, symlink & junction preflight, and automatic rollback on mid-upgrade failures.
+
+#### Security & Hardening
+- **Pre-Flight Symlink / Windows NTFS Junction & Type-Conflict Protection (`install.py`):** Validates the archive before mutating disk, refuses filesystem root targets (`/` or `C:\`), detects both symlinks and Windows NTFS directory junctions (`_is_link_or_junction()`) across `backup/`, `.gitignore`, `artifacts/`, and `.agents/`, rejects nested file-vs-directory conflicts before backup, saves a `workflow_ops.py rollback`-compatible SHA-256 snapshot under `backup/<timestamp>_workflow_upgrade/`, and automatically restores the snapshot if any error occurs during file updates, `.gitignore` edits, or hook adjustments.
+
+---
+
 ### [v1.13.3] — 2026-12-25 — Beginner-Friendly 3-Minute Quick Guides & Plugin Display Name Fix (`Context Memory Usage`)
 
 #### Added
@@ -220,6 +232,18 @@ All notable changes to **Antigravity Agent Workflow with Auto-Swarm** are docume
 ## ภาษาไทย
 
 บันทึกการเปลี่ยนแปลงสำคัญทั้งหมดของโปรเจกต์ **Antigravity Agent Workflow with Auto-Swarm** เรียงจากรุ่นล่าสุดลงไปครับ
+
+### [v1.13.4] — 2026-12-25 — โหมดอัปเกรดอย่างปลอดภัย (`install.py --upgrade`), เกราะป้องกันความปลอดภัย & คู่มือวิธีอัปเกรด
+
+#### เพิ่มเติม (Added)
+- **โหมดอัปเกรดอย่างปลอดภัยไม่ทำข้อมูลเดิมหาย (`install.py --upgrade`):** เพิ่มแฟล็ก `--upgrade` (แยกชัดเจนจาก `--force`) สำหรับอัปเดตสคริปต์ กฎ ฮุค เทมเพลต `version.json`, `QUICK_GUIDE_*.md`, และ `MANUAL_*.md` โดยคง `.agents/ck/`, `artifacts/`, `AGENTS.md` เดิมของผู้ใช้ *(ซิงค์หรือแทรกแถบเวอร์ชัน `vX.Y.Z` อัตโนมัติรองรับตั้งแต่รุ่นเก่า `v1.0.0–v1.8.x` พร้อมล้าง UTF-8 BOM)*, `project-tasks/SKILL.md`, กฎ/เอเจนต์/สกิลที่เพิ่มเอง, ค่า `alert-stop-gate`, และสืบทอด `FORBIDDEN_COMMAND_PATTERNS` / `CUSTOM_PROTECTED_PREFIXES` จาก `workflow_hooks.py` เดิมด้วย `ast.parse()` แบบปลอดภัย (พร้อมแจ้งเตือนเมื่อพบกฎแบบ non-literal) และ Re-apply ภาษา โปรไฟล์ และ `protected_prefixes` ที่ผ่านการตรวจสอบจาก `.agents/ck/context.json` ให้อัตโนมัติ (ส่ง `--no-backup` เพื่อไม่สร้าง Backup ซ้ำ)
+- **คู่มือและลิงก์วิธีอัปเกรด (`README.md`, `QUICK_GUIDE_EN.md`, `QUICK_GUIDE_TH.md`, `MANUAL_EN.md`, `MANUAL_TH.md`):** เพิ่มบรรทัดลิงก์ **Upgrade / วิธีอัปเกรด** ไว้ใต้ **Installation / วิธีติดตั้ง** และลิงก์ข้ามในส่วนติดตั้งทั้ง EN/TH พร้อมข้อความสำหรับวางในแชต Antigravity และคำสั่ง Terminal บรรทัดเดียว (`python - --upgrade` / `python3 - --upgrade`)
+- **ชุดทดสอบ End-to-End และ Security Regression (`test_workflow_ops_and_hooks.py` — `41` เคส):** เพิ่มการทดสอบโหมด `--upgrade`, ความเข้ากันได้กับ `workflow_ops.py rollback` (`SHA-256`), การสืบทอดกฎใน `workflow_hooks.py`, การอัปเกรด `AGENTS.md` รุ่นเก่าที่มี BOM, การทนทานต่อ `protected_prefixes` ที่ผิดรูปแบบ, การกัน ZIP เสีย/โฟลเดอร์ชนชื่อไฟล์/รากดิสก์, การดัก symlink/junction และ Auto-Rollback เมื่อแครชกลางคัน
+
+#### ความปลอดภัยและการป้องกันความเสียหาย (Security & Hardening)
+- **Pre-Flight กัน Symlink / Windows NTFS Junction & Auto-Rollback (`install.py`):** ตรวจความถูกต้องของ ZIP ก่อนแตะดิสก์, ปฏิเสธการติดตั้งลงรากดิสก์ (`/` หรือ `C:\`), ดักทั้ง symlink และ Windows NTFS Junction (`_is_link_or_junction()`) ครอบคลุม `backup/`, `.gitignore`, `artifacts/`, และทุกชั้นใน `.agents/`, ปฏิเสธไฟล์ชนโฟลเดอร์ก่อนสร้าง Backup, สำรองแบบ `SHA-256` ลง `backup/<เวลา>_workflow_upgrade/` ที่ใช้ร่วมกับ `workflow_ops.py rollback` และ `prune` ได้ 100%, และย้อนกลับอัตโนมัติหากเกิดข้อผิดพลาดระหว่างอัปเดตไฟล์ `.gitignore` หรือ `hooks.json`
+
+---
 
 ### [v1.13.3] — 2026-12-25 — คู่มือฉบับย่อ 3 นาทีสำหรับคนทั่วไป & แก้ชื่อปลั๊กอินเป็น `Context Memory Usage`
 

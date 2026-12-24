@@ -1077,7 +1077,272 @@ class TestAutoInstaller(unittest.TestCase):
             gates = {g["name"]: g for g in report["gates"]}
             self.assertEqual(gates["verify_workflow"]["status"], "PASS")
             self.assertEqual(gates["workflow_unittest"]["status"], "PASS")
-            self.assertIn("OK (skipped=4)", gates["workflow_unittest"]["tail_output"])
+            self.assertIn("OK (skipped=6)", gates["workflow_unittest"]["tail_output"])
+
+    def test_upgrade_preserves_user_state_backs_up_and_reapplies_setup(self) -> None:
+        import io
+        import zipfile
+
+        if str(TEMPLATE_ROOT) not in sys.path:
+            sys.path.insert(0, str(TEMPLATE_ROOT))
+        import install
+
+        buf = io.BytesIO()
+        prefix = "Antigravity-Agent-Workflow-with-Auto-Swarm-main/"
+        with zipfile.ZipFile(buf, "w") as zf:
+            for item in install.WORKFLOW_ITEMS:
+                src = TEMPLATE_ROOT / item
+                if src.is_file():
+                    zf.write(src, prefix + item)
+                elif src.is_dir():
+                    for path in sorted(src.rglob("*")):
+                        if path.is_file() and "__pycache__" not in path.parts and path.suffix != ".pyc":
+                            zf.write(path, prefix + path.relative_to(TEMPLATE_ROOT).as_posix())
+        archive_bytes = buf.getvalue()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp) / "existing_proj"
+            project.mkdir()
+
+            with self.assertRaises(ValueError):
+                install.install_from_zip_bytes(archive_bytes, project, force=True, upgrade=True, skip_verify=True)
+
+            rc_init = install.install_from_zip_bytes(archive_bytes, project, force=False, skip_verify=True)
+            self.assertEqual(rc_init, 0)
+
+            workflow_ops.run_setup(
+                language="Thai",
+                profile="visual-video",
+                save_diff=False,
+                auto_preset="minimal",
+                repo_root=project,
+                create_backup=False,
+            )
+
+            agents_md = project / "AGENTS.md"
+            custom_agents_md = agents_md.read_text(encoding="utf-8").replace("{{PROJECT_NAME}}", "My Custom App")
+            custom_agents_md = custom_agents_md.replace(install.REPO_VERSION, "v1.10.0")
+            agents_md.write_text(custom_agents_md, encoding="utf-8")
+
+            ver_file = project / ".agents" / "version.json"
+            vdata = json.loads(ver_file.read_text(encoding="utf-8"))
+            vdata["workflow_version"] = "v1.10.0"
+            ver_file.write_text(json.dumps(vdata, indent=2) + "\n", encoding="utf-8")
+
+            tasks_skill = project / ".agents" / "skills" / "project-tasks" / "SKILL.md"
+            tasks_skill.write_text(
+                tasks_skill.read_text(encoding="utf-8") + "\n- Custom Task: My Special Custom Task\n",
+                encoding="utf-8",
+            )
+            custom_rule = project / ".agents" / "rules" / "custom-domain.md"
+            custom_rule.write_text("# Custom Domain Rules\n- Keep custom domain invariants.\n", encoding="utf-8")
+            user_artifact = project / "artifacts" / "user-notes.md"
+            user_artifact.write_text("# User Reference Notes\n", encoding="utf-8")
+
+            hooks_path = project / ".agents" / "hooks.json"
+            hooks_data = json.loads(hooks_path.read_text(encoding="utf-8"))
+            hooks_data["alert-stop-gate"]["enabled"] = True
+            hooks_path.write_text(json.dumps(hooks_data, indent=2) + "\n", encoding="utf-8")
+
+            hooks_py = project / ".agents" / "scripts" / "workflow_hooks.py"
+            hooks_py_src = hooks_py.read_text(encoding="utf-8")
+            hooks_py_src = hooks_py_src.replace('"{{SRC_DIR}}"', '"core/"')
+            hooks_py_src = hooks_py_src.replace('"{{FORBIDDEN_COMMAND_REGEX}}"', r'"\\bdrop\\s+database\\b"')
+            hooks_py.write_text(hooks_py_src, encoding="utf-8")
+
+            ck_path = project / ".agents" / "ck" / "context.json"
+            ck_data = json.loads(ck_path.read_text(encoding="utf-8"))
+            ck_data["active_objective"] = "Keep my checkpoint!"
+            ck_path.write_text(json.dumps(ck_data, indent=2) + "\n", encoding="utf-8")
+
+            rc_up = install.install_from_zip_bytes(archive_bytes, project, upgrade=True, skip_verify=False)
+            self.assertEqual(rc_up, 0)
+
+            upgrade_backups = sorted((project / "backup").glob("*_workflow_upgrade"))
+            self.assertEqual(len(upgrade_backups), 1)
+            self.assertEqual(len(list((project / "backup").iterdir())), 1)
+            self.assertTrue((upgrade_backups[0] / "manifest.json").is_file())
+            self.assertTrue((upgrade_backups[0] / "files" / "AGENTS.md").is_file())
+
+            rb_preview = workflow_ops.run_rollback(
+                backup_dir=upgrade_backups[0],
+                apply=False,
+                repo_root=project,
+            )
+            self.assertIn("AGENTS.md", rb_preview["restored"])
+
+            upgraded_agents_md = agents_md.read_text(encoding="utf-8")
+            self.assertIn("My Custom App", upgraded_agents_md)
+            self.assertIn(f"`{install.REPO_VERSION}`", upgraded_agents_md)
+            self.assertNotIn("`v1.10.0`", upgraded_agents_md)
+
+            upgraded_ver = json.loads(ver_file.read_text(encoding="utf-8"))
+            self.assertEqual(upgraded_ver["workflow_version"], install.REPO_VERSION)
+
+            upgraded_ck = json.loads(ck_path.read_text(encoding="utf-8"))
+            self.assertEqual(upgraded_ck["active_objective"], "Keep my checkpoint!")
+            self.assertEqual(upgraded_ck["chat_language"], "Thai")
+            self.assertEqual(upgraded_ck["workflow_profile"], "visual-video")
+            self.assertIs(upgraded_ck["save_diff"], False)
+
+            planner_text = (project / ".agents" / "agents" / "planner.md").read_text(encoding="utf-8")
+            self.assertIn("Storyboard & Script Planner", planner_text)
+            wf_skill_text = (project / ".agents" / "skills" / "workflow-ops" / "SKILL.md").read_text(encoding="utf-8")
+            self.assertIn("Thai", wf_skill_text)
+            self.assertNotIn("{{CHAT_AND_ARTIFACTS_LANGUAGE}}", wf_skill_text)
+
+            upgraded_hooks_py = hooks_py.read_text(encoding="utf-8")
+            self.assertIn("'core/'", upgraded_hooks_py)
+            self.assertIn("drop", upgraded_hooks_py)
+            self.assertNotIn("{{FORBIDDEN_COMMAND_REGEX}}", upgraded_hooks_py)
+
+            self.assertIn("My Special Custom Task", tasks_skill.read_text(encoding="utf-8"))
+            self.assertTrue(custom_rule.is_file())
+            self.assertEqual(user_artifact.read_text(encoding="utf-8"), "# User Reference Notes\n")
+            self.assertIs(install._read_alert_stop_gate_enabled(hooks_path), True)
+
+            custom_agent = project / ".agents" / "agents" / "custom-helper.md"
+            custom_agent.write_text("# Custom Helper Agent\n", encoding="utf-8")
+            rc_up2 = install.install_from_zip_bytes(archive_bytes, project, upgrade=True, skip_verify=True)
+            self.assertEqual(rc_up2, 0)
+            self.assertTrue(custom_agent.is_file())
+
+    def test_upgrade_security_preflight_and_atomic_rollback_on_failure(self) -> None:
+        import io
+        import shutil
+        import zipfile
+        from unittest import mock
+
+        if str(TEMPLATE_ROOT) not in sys.path:
+            sys.path.insert(0, str(TEMPLATE_ROOT))
+        import install
+
+        buf = io.BytesIO()
+        prefix = "Antigravity-Agent-Workflow-with-Auto-Swarm-main/"
+        with zipfile.ZipFile(buf, "w") as zf:
+            for item in install.WORKFLOW_ITEMS:
+                src = TEMPLATE_ROOT / item
+                if src.is_file():
+                    zf.write(src, prefix + item)
+                elif src.is_dir():
+                    for path in sorted(src.rglob("*")):
+                        if path.is_file() and "__pycache__" not in path.parts and path.suffix != ".pyc":
+                            zf.write(path, prefix + path.relative_to(TEMPLATE_ROOT).as_posix())
+        archive_bytes = buf.getvalue()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp) / "proj"
+            project.mkdir()
+            self.assertEqual(install.install_from_zip_bytes(archive_bytes, project, skip_verify=True), 0)
+
+            bad_zip = io.BytesIO()
+            with zipfile.ZipFile(bad_zip, "w") as zf:
+                zf.writestr("no_agents_here.txt", "invalid\n")
+            with self.assertRaises(RuntimeError):
+                install.install_from_zip_bytes(bad_zip.getvalue(), project, upgrade=True, skip_verify=True)
+            self.assertEqual(list((project / "backup").glob("*_workflow_upgrade")) if (project / "backup").exists() else [], [])
+
+            (project / "MANUAL_EN.md").unlink()
+            (project / "MANUAL_EN.md").mkdir()
+            (project / "MANUAL_EN.md" / "keep.txt").write_text("do not delete dir\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                install.install_from_zip_bytes(archive_bytes, project, upgrade=True, skip_verify=True)
+            self.assertTrue((project / "MANUAL_EN.md" / "keep.txt").is_file())
+            self.assertEqual(list((project / "backup").glob("*_workflow_upgrade")) if (project / "backup").exists() else [], [])
+
+            shutil.rmtree(project / "MANUAL_EN.md")
+            (project / "MANUAL_EN.md").write_text("# Old Manual\n", encoding="utf-8")
+            agents_md = project / "AGENTS.md"
+            agents_md.write_text(agents_md.read_text(encoding="utf-8").replace(install.REPO_VERSION, "v1.10.0"), encoding="utf-8")
+            ver_file = project / ".agents" / "version.json"
+            vdata = json.loads(ver_file.read_text(encoding="utf-8"))
+            vdata["workflow_version"] = "v1.10.0"
+            ver_file.write_text(json.dumps(vdata, indent=2) + "\n", encoding="utf-8")
+            (project / "QUICK_GUIDE_EN.md").unlink()
+
+            def _boom(_src: Path, dst: Path) -> Tuple[List[str], List[str]]:
+                (dst / "version.json").write_text('{"workflow_version": "v9.9.9"}\n', encoding="utf-8")
+                raise RuntimeError("simulated mid-upgrade crash")
+
+            with mock.patch.object(install, "_upgrade_agents_directory", side_effect=_boom):
+                with self.assertRaises(RuntimeError):
+                    install.install_from_zip_bytes(archive_bytes, project, upgrade=True, skip_verify=True)
+
+            self.assertIn("`v1.10.0`", agents_md.read_text(encoding="utf-8"))
+            self.assertEqual(json.loads(ver_file.read_text(encoding="utf-8"))["workflow_version"], "v1.10.0")
+            self.assertFalse((project / "QUICK_GUIDE_EN.md").exists())
+
+            outside = Path(tmp) / "outside_secret.txt"
+            outside.write_text("SECRET\n", encoding="utf-8")
+            sym_path = project / ".agents" / "evil_link.txt"
+            try:
+                os.symlink(outside, sym_path)
+            except (OSError, NotImplementedError):
+                sym_path = None
+            if sym_path is not None and sym_path.is_symlink():
+                before_backups = set((project / "backup").glob("*_workflow_upgrade"))
+                with self.assertRaises(ValueError):
+                    install.install_from_zip_bytes(archive_bytes, project, upgrade=True, skip_verify=True)
+                after_backups = set((project / "backup").glob("*_workflow_upgrade"))
+                self.assertEqual(before_backups, after_backups)
+                sym_path.unlink()
+
+            nested_rules = project / ".agents" / "rules" / "rules.md"
+            saved_rules_text = nested_rules.read_text(encoding="utf-8")
+            nested_rules.unlink()
+            nested_rules.mkdir()
+            (nested_rules / "keep.txt").write_text("do not delete nested dir\n", encoding="utf-8")
+            before_backups = set((project / "backup").glob("*_workflow_upgrade"))
+            with self.assertRaises(ValueError):
+                install.install_from_zip_bytes(archive_bytes, project, upgrade=True, skip_verify=True)
+            self.assertTrue((nested_rules / "keep.txt").is_file())
+            self.assertEqual(before_backups, set((project / "backup").glob("*_workflow_upgrade")))
+            shutil.rmtree(nested_rules)
+            nested_rules.write_text(saved_rules_text, encoding="utf-8")
+
+            legacy_lines = [
+                line for line in agents_md.read_text(encoding="utf-8").splitlines(keepends=True)
+                if "**Workflow:**" not in line
+            ]
+            agents_md.write_bytes(b"\xef\xbb\xbf" + "".join(legacy_lines).encode("utf-8"))
+            self.assertNotIn(install.REPO_VERSION, agents_md.read_text(encoding="utf-8"))
+            rc_legacy = install.install_from_zip_bytes(archive_bytes, project, upgrade=True, skip_verify=False)
+            self.assertEqual(rc_legacy, 0)
+            upgraded_legacy = agents_md.read_text(encoding="utf-8")
+            self.assertIn(f"`{install.REPO_VERSION}`", upgraded_legacy)
+            self.assertNotIn("\ufeff", upgraded_legacy)
+
+            workflow_ops.run_setup(language="Thai", profile="docs-data", repo_root=project, create_backup=False)
+            ck_p = project / ".agents" / "ck" / "context.json"
+            ck_bad = json.loads(ck_p.read_text(encoding="utf-8"))
+            ck_bad["protected_prefixes"] = ["../outside_escape"]
+            ck_p.write_text(json.dumps(ck_bad, indent=2) + "\n", encoding="utf-8")
+            rc_bad_pref = install.install_from_zip_bytes(archive_bytes, project, upgrade=True, skip_verify=False)
+            self.assertEqual(rc_bad_pref, 0)
+            wf_skill_after = (project / ".agents" / "skills" / "workflow-ops" / "SKILL.md").read_text(encoding="utf-8")
+            self.assertIn("Thai", wf_skill_after)
+            self.assertNotIn("{{CHAT_AND_ARTIFACTS_LANGUAGE}}", wf_skill_after)
+
+            fs_root = Path(project.resolve().anchor)
+            with self.assertRaises(ValueError):
+                install.install_from_zip_bytes(archive_bytes, fs_root, upgrade=True, skip_verify=True)
+
+            hooks_py = project / ".agents" / "scripts" / "workflow_hooks.py"
+            hooks_py.write_text(
+                hooks_py.read_text(encoding="utf-8").replace(
+                    '"{{FORBIDDEN_COMMAND_REGEX}}"',
+                    'os.environ.get("CUSTOM_DENY_RE", "deny")',
+                ),
+                encoding="utf-8",
+            )
+            _, _, skipped_dyn = install._extract_hook_customizations(hooks_py)
+            self.assertIn("FORBIDDEN_COMMAND_PATTERNS", skipped_dyn)
+
+            (project / ".gitignore").unlink()
+            (project / ".gitignore").mkdir()
+            with self.assertRaises(ValueError):
+                install.install_from_zip_bytes(archive_bytes, project, upgrade=True, skip_verify=True)
+            shutil.rmtree(project / ".gitignore")
 
 
 class TestSecurityAndHardeningRegressions(unittest.TestCase):

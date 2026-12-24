@@ -100,6 +100,8 @@ Very long chats can make any AI slow or forgetful. This workflow watches your ch
   So you always stay in control — nothing important changes behind your back.
 - **What if the AI gets stuck fixing a problem?**  
   It won't loop forever. After `3` unsuccessful tries, it stops, explains what blocked it, and offers a menu (including Antigravity's deeper `/boost` mode) so you can decide the next step together.
+- **How do I upgrade to a newer version safely?**  
+  Run the installer with `--upgrade` (e.g., `irm https://raw.githubusercontent.com/strongerea-ops/Antigravity-Agent-Workflow-with-Auto-Swarm/main/install.py | python - --upgrade` on Windows, or `curl -fsSL ... | python3 - --upgrade` on Mac/Linux). It automatically backs up your old files, updates the workflow engine & guides, and keeps your project details, saved language/profile, and `artifacts/` intact.
 
 ---
 
