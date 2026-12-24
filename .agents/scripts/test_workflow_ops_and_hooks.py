@@ -23,8 +23,20 @@ BASIC_UTC_US_CK_RE = re.compile(r"^context_\d{8}T\d{12}Z_\d{4}\.json$")
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 TEMPLATE_ROOT = Path(__file__).resolve().parents[2]
+INSTALL_SCRIPT = TEMPLATE_ROOT / "install.py"
+WORKFLOW_INSTALLER_SKIP_REASON = "Workflow install.py is only present in the template repository root"
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
+
+
+def _has_workflow_installer(install_script: Path = INSTALL_SCRIPT) -> bool:
+    if not install_script.is_file():
+        return False
+    try:
+        src = install_script.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return False
+    return "def install_from_zip_bytes(" in src and "WORKFLOW_ITEMS" in src
 
 import verify_workflow  # noqa: E402
 import workflow_hooks  # noqa: E402
@@ -538,11 +550,19 @@ class TestWorkflowOps(unittest.TestCase):
         ):
             with tempfile.TemporaryDirectory() as tmp:
                 proj = Path(tmp) / "proj"
-                shutil.copytree(
-                    TEMPLATE_ROOT,
-                    proj,
-                    ignore=shutil.ignore_patterns(".git", "backup", "__pycache__"),
-                )
+                proj.mkdir(parents=True, exist_ok=True)
+                for rel_file in ("AGENTS.md", "MANUAL_EN.md", "MANUAL_TH.md"):
+                    src_file = TEMPLATE_ROOT / rel_file
+                    if src_file.is_file():
+                        shutil.copy2(src_file, proj / rel_file)
+                for rel_dir in (".agents", "artifacts"):
+                    src_dir = TEMPLATE_ROOT / rel_dir
+                    if src_dir.is_dir():
+                        shutil.copytree(
+                            src_dir,
+                            proj / rel_dir,
+                            ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+                        )
                 res = workflow_ops.run_setup(
                     language="Thai",
                     profile=profile_id,
@@ -892,6 +912,7 @@ class TestVerifyWorkflow(unittest.TestCase):
             self.assertFalse(any("scratch" in e for e in errors))
 
 
+@unittest.skipUnless(_has_workflow_installer(), WORKFLOW_INSTALLER_SKIP_REASON)
 class TestAutoInstaller(unittest.TestCase):
     def _build_sample_zip(self) -> bytes:
         import io
@@ -1000,6 +1021,59 @@ class TestAutoInstaller(unittest.TestCase):
             with zipfile.ZipFile(io.BytesIO(big_buf.getvalue())) as zf:
                 with self.assertRaises(ValueError):
                     install._safe_extract_zip(zf, Path(tmp3), max_extracted_bytes=128)
+
+    def test_installed_target_project_inspect_quick_passes_without_install_py(self) -> None:
+        import io
+        import zipfile
+
+        if str(TEMPLATE_ROOT) not in sys.path:
+            sys.path.insert(0, str(TEMPLATE_ROOT))
+        import install
+
+        buf = io.BytesIO()
+        prefix = "Antigravity-Agent-Workflow-with-Auto-Swarm-main/"
+        with zipfile.ZipFile(buf, "w") as zf:
+            for item in install.WORKFLOW_ITEMS:
+                src = TEMPLATE_ROOT / item
+                if src.is_file():
+                    zf.write(src, prefix + item)
+                elif src.is_dir():
+                    for path in sorted(src.rglob("*")):
+                        if path.is_file() and "__pycache__" not in path.parts and path.suffix != ".pyc":
+                            zf.write(path, prefix + path.relative_to(TEMPLATE_ROOT).as_posix())
+
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp) / "target_app"
+            project.mkdir()
+            (project / "README.md").write_text("# Target App\n", encoding="utf-8")
+            (project / "node_modules").mkdir()
+            (project / "node_modules" / "dep.txt").write_text("external\n", encoding="utf-8")
+
+            rc = install.install_from_zip_bytes(buf.getvalue(), project, force=False, skip_verify=True)
+            self.assertEqual(rc, 0)
+            self.assertFalse((project / "install.py").exists())
+            self.assertFalse(_has_workflow_installer(project / "install.py"))
+
+            user_install = Path(tmp) / "user_install.py"
+            user_install.write_text("print('unrelated project installer')\n", encoding="utf-8")
+            self.assertFalse(_has_workflow_installer(user_install))
+
+            proc = subprocess.run(
+                [sys.executable, ".agents/scripts/workflow_ops.py", "inspect", "--mode", "quick", "--json"],
+                cwd=str(project),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, f"inspect failed:\nstdout={proc.stdout}\nstderr={proc.stderr}")
+            report = json.loads(proc.stdout)
+            self.assertEqual(report["overall_status"], "PASS")
+            self.assertEqual(report["exit_code"], 0)
+            self.assertEqual(report["failed_gates"], 0)
+            gates = {g["name"]: g for g in report["gates"]}
+            self.assertEqual(gates["verify_workflow"]["status"], "PASS")
+            self.assertEqual(gates["workflow_unittest"]["status"], "PASS")
+            self.assertIn("OK (skipped=4)", gates["workflow_unittest"]["tail_output"])
 
 
 class TestSecurityAndHardeningRegressions(unittest.TestCase):
@@ -1425,13 +1499,15 @@ class TestSecurityAndHardeningRegressions(unittest.TestCase):
                 )
                 self.assertEqual(res["decision"], "deny", f"Expected deny for: {dangerous}")
 
-            if str(TEMPLATE_ROOT) not in sys.path:
-                sys.path.insert(0, str(TEMPLATE_ROOT))
-            import install as wf_install
+    @unittest.skipUnless(_has_workflow_installer(), WORKFLOW_INSTALLER_SKIP_REASON)
+    def test_v192_installer_https_only_redirect_regression(self) -> None:
+        if str(TEMPLATE_ROOT) not in sys.path:
+            sys.path.insert(0, str(TEMPLATE_ROOT))
+        import install as wf_install
 
-            handler = wf_install._HttpsOnlyRedirectHandler()
-            with self.assertRaises(ValueError):
-                handler.redirect_request(None, None, 302, "Found", {}, "http://example.com/downgrade.zip")
+        handler = wf_install._HttpsOnlyRedirectHandler()
+        with self.assertRaises(ValueError):
+            handler.redirect_request(None, None, 302, "Found", {}, "http://example.com/downgrade.zip")
 
 
 if __name__ == "__main__":

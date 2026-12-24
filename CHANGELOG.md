@@ -10,6 +10,15 @@
 
 All notable changes to **Antigravity Agent Workflow with Auto-Swarm** are documented in this file in reverse chronological order.
 
+### [v1.13.2] — 2026-12-24 — Target-Project Compatibility for `workflow_unittest` in `workflow_ops.py inspect --mode quick`
+
+#### Fixed
+- **Installer-Dependent Unit Tests Failing in Installed Target Projects (`test_workflow_ops_and_hooks.py`):** Projects installed via `install.py` intentionally omit `install.py` from the target root, causing `workflow_ops.py inspect --mode quick` to fail with `ModuleNotFoundError: No module named 'install'` on `3` test points. Added `_has_workflow_installer()` (verifying both file presence and workflow-installer signatures without importing unrelated user `install.py` files), guarded `TestAutoInstaller` with `@unittest.skipUnless(_has_workflow_installer(), ...)`, and split `_HttpsOnlyRedirectHandler` out of `test_v192_security_hardening_regressions` into `test_v192_installer_https_only_redirect_regression` so all other security regression checks continue running in target projects.
+- **Scoped Workflow Copy in Profile Setup Test (`test_workflow_ops_and_hooks.py`):** Updated `test_setup_deploys_all_four_profiles_and_passes_verify_workflow` to copy only the `5` workflow items (`AGENTS.md`, `MANUAL_EN.md`, `MANUAL_TH.md`, `.agents`, `artifacts`) instead of copying the entire target repository tree (`node_modules/`, `.venv/`, etc.) during `inspect --mode quick`.
+- **End-to-End Target-Install Regression Test (`test_workflow_ops_and_hooks.py` — `39` tests):** Added `test_installed_target_project_inspect_quick_passes_without_install_py` to install real `WORKFLOW_ITEMS` into a temporary target project without `install.py` and verify `workflow_ops.py inspect --mode quick --json` exits `0` (`PASS`, `OK (skipped=4)`), while the template repository runs all `39/39` tests with `0` skipped.
+
+---
+
 ### [v1.13.1] — 2026-12-24 — Starter-Kit Doc Signature Filter for Existing-Project Detection (`workflow_hooks.py` & `workflow_ops.py`)
 
 #### Fixed
@@ -200,6 +209,15 @@ All notable changes to **Antigravity Agent Workflow with Auto-Swarm** are docume
 ## ภาษาไทย
 
 บันทึกการเปลี่ยนแปลงสำคัญทั้งหมดของโปรเจกต์ **Antigravity Agent Workflow with Auto-Swarm** เรียงจากรุ่นล่าสุดลงไปครับ
+
+### [v1.13.2] — 2026-12-24 — แก้บั๊กชุดทดสอบ `workflow_unittest` ใน `workflow_ops.py inspect --mode quick` บนโปรเจกต์ที่ติดตั้งผ่าน `install.py`
+
+#### แก้ไข (Fixed)
+- **แก้ชุดทดสอบที่อ้างอิง `install.py` ล้มเหลวในโปรเจกต์ปลายทาง (`test_workflow_ops_and_hooks.py`):** โปรเจกต์ที่ติดตั้งผ่าน `install.py` จะไม่คัดลอกไฟล์ `install.py` ไปด้วยตามการออกแบบ ทำให้คำสั่ง `workflow_ops.py inspect --mode quick` ตก `3` จุดด้วย `ModuleNotFoundError: No module named 'install'` จึงเพิ่ม `_has_workflow_installer()` (ตรวจทั้งการมีไฟล์และลายเซ็นตัวติดตั้งโดยไม่ `import` เพื่อกันชนกับ `install.py` ของโปรเจกต์ผู้ใช้เอง), ใส่ `@unittest.skipUnless(_has_workflow_installer(), ...)` ครอบ `TestAutoInstaller` และแยกการตรวจ `_HttpsOnlyRedirectHandler` ออกจาก `test_v192_security_hardening_regressions` เป็น `test_v192_installer_https_only_redirect_regression` เพื่อให้การตรวจ Security อื่นๆ ยังรันครบ 100% ในโปรเจกต์ปลายทาง
+- **จำกัดขอบเขตการคัดลอกในเทสต์ `setup` (`test_workflow_ops_and_hooks.py`):** ปรับ `test_setup_deploys_all_four_profiles_and_passes_verify_workflow` ให้คัดลอกเฉพาะ `5` รายการของเวิร์กโฟลว์ (`AGENTS.md`, `MANUAL_EN.md`, `MANUAL_TH.md`, `.agents`, `artifacts`) แทนการคัดลอกทั้งโฟลเดอร์โปรเจกต์ผู้ใช้ (ป้องกันการคัดลอก `node_modules/` หรือ `.venv/` ซ้ำ 4 รอบ)
+- **เพิ่ม Regression Test จำลองติดตั้งลงโปรเจกต์ปลายทางจริง (`test_workflow_ops_and_hooks.py` — `39` เคส):** เพิ่ม `test_installed_target_project_inspect_quick_passes_without_install_py` จำลองติดตั้ง `WORKFLOW_ITEMS` ลงโปรเจกต์ที่ไม่มี `install.py` แล้วยืนยันว่า `workflow_ops.py inspect --mode quick --json` คืนค่า `Exit 0` (`PASS`, `OK (skipped=4)`) ขณะที่ใน Template Repo รันครบ `39/39` โดย `0` skipped
+
+---
 
 ### [v1.13.1] — 2026-12-24 — กรองเอกสารของตัว Starter Kit ในระบบตรวจจับโปรเจกต์เดิม (`workflow_hooks.py` & `workflow_ops.py`)
 
