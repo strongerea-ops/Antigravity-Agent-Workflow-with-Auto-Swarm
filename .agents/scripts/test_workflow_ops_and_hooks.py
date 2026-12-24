@@ -1260,7 +1260,7 @@ class TestAutoInstaller(unittest.TestCase):
             ver_file.write_text(json.dumps(vdata, indent=2) + "\n", encoding="utf-8")
             (project / "QUICK_GUIDE_EN.md").unlink()
 
-            def _boom(_src: Path, dst: Path) -> Tuple[List[str], List[str]]:
+            def _boom(_src: Path, dst: Path) -> None:
                 (dst / "version.json").write_text('{"workflow_version": "v9.9.9"}\n', encoding="utf-8")
                 raise RuntimeError("simulated mid-upgrade crash")
 
