@@ -18,14 +18,14 @@ import zipfile
 from pathlib import Path
 from typing import Any, Iterable, List, Optional, Tuple
 
-REPO_VERSION = "v1.13.2"
+REPO_VERSION = "v1.13.3"
 REPO_ZIP_URL = (
     "https://github.com/strongerea-ops/"
     f"Antigravity-Agent-Workflow-with-Auto-Swarm/archive/refs/tags/{REPO_VERSION}.zip"
 )
-WORKFLOW_ITEMS = ("AGENTS.md", ".agents", "artifacts", "MANUAL_EN.md", "MANUAL_TH.md")
+WORKFLOW_ITEMS = ("AGENTS.md", ".agents", "artifacts", "QUICK_GUIDE_EN.md", "QUICK_GUIDE_TH.md", "MANUAL_EN.md", "MANUAL_TH.md")
 MERGE_ONLY_ITEMS = ("artifacts",)
-PROTECTED_EXISTING = ("AGENTS.md", ".agents", "MANUAL_EN.md", "MANUAL_TH.md")
+PROTECTED_EXISTING = ("AGENTS.md", ".agents", "QUICK_GUIDE_EN.md", "QUICK_GUIDE_TH.md", "MANUAL_EN.md", "MANUAL_TH.md")
 GITIGNORE_ENTRIES = ("backup/", ".agents/ck/last_alert.log", ".env")
 MAX_DOWNLOAD_BYTES = 25 * 1024 * 1024
 MAX_ZIP_FILES = 500
@@ -346,7 +346,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument(
         "--force",
         action="store_true",
-        help="Overwrite existing AGENTS.md, .agents/, MANUAL_EN.md, and MANUAL_TH.md (preserves existing files in artifacts/)",
+        help="Overwrite existing AGENTS.md, .agents/, QUICK_GUIDE_*.md, and MANUAL_*.md (preserves existing files in artifacts/)",
     )
     parser.add_argument("--skip-verify", action="store_true", help="Skip post-install verify_workflow.py check")
     args = parser.parse_args(argv)

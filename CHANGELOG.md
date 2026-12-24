@@ -10,6 +10,17 @@
 
 All notable changes to **Antigravity Agent Workflow with Auto-Swarm** are documented in this file in reverse chronological order.
 
+### [v1.13.3] — 2026-12-25 — Beginner-Friendly 3-Minute Quick Guides & Plugin Display Name Fix (`Context Memory Usage`)
+
+#### Added
+- **3-Minute Quick Guides for General Audiences ([QUICK_GUIDE_EN.md](./QUICK_GUIDE_EN.md) & [QUICK_GUIDE_TH.md](./QUICK_GUIDE_TH.md)):** Condensed the `491`-line full technical manuals (`MANUAL_EN.md` / `MANUAL_TH.md`) into `112`-line, jargon-free beginner guides covering 3-step onboarding, the 4-step safe workflow loop, the 7 daily shortcuts, the 5 AI helper roles, the 4-color chat memory traffic light, and plain-language FAQs. Linked from `README.md`, `MANUAL_EN.md`, and `MANUAL_TH.md`.
+- **Installer & Existing-Project Detection Sync (`install.py`, `workflow_ops.py`, `workflow_hooks.py`, `test_workflow_ops_and_hooks.py`):** Added `QUICK_GUIDE_EN.md` and `QUICK_GUIDE_TH.md` to `WORKFLOW_ITEMS` / `PROTECTED_EXISTING`, `WORKFLOW_OWNED_TOP_FILES`, `EXISTING_PROJECT_IGNORED_FILES`, and installer/setup unit tests so installed target projects include the Quick Guides without triggering false-positive existing-project detection.
+
+#### Fixed
+- **Corrected Plugin Name (`Context Memory Usage`):** Renamed all active plugin UI labels, manifests, hooks, CLI help/output, rules, skills, and documentation references from `"Memory Context Usage"` / `"Memory Context"` to **`"Context Memory Usage"`** / **`"Context Memory"`** (preserving the `context-meter` plugin ID and `sidecar://context-meter/context_bar/` URL for zero breaking changes).
+
+---
+
 ### [v1.13.2] — 2026-12-24 — Target-Project Compatibility for `workflow_unittest` in `workflow_ops.py inspect --mode quick`
 
 #### Fixed
@@ -209,6 +220,17 @@ All notable changes to **Antigravity Agent Workflow with Auto-Swarm** are docume
 ## ภาษาไทย
 
 บันทึกการเปลี่ยนแปลงสำคัญทั้งหมดของโปรเจกต์ **Antigravity Agent Workflow with Auto-Swarm** เรียงจากรุ่นล่าสุดลงไปครับ
+
+### [v1.13.3] — 2026-12-25 — คู่มือฉบับย่อ 3 นาทีสำหรับคนทั่วไป & แก้ชื่อปลั๊กอินเป็น `Context Memory Usage`
+
+#### เพิ่มเติม (Added)
+- **คู่มือฉบับย่อ 3 นาทีสำหรับผู้ใช้ทั่วไป ([QUICK_GUIDE_TH.md](./QUICK_GUIDE_TH.md) และ [QUICK_GUIDE_EN.md](./QUICK_GUIDE_EN.md)):** สกัดและย่อคู่มือฉบับเต็ม (`491` บรรทัด) ลงเหลือ `112` บรรทัดต่อภาษา ตัดศัพท์เทคนิคที่เข้าใจยากออก ครอบคลุมการเริ่มต้นใน 3 ขั้นตอน, วงจรทำงานปลอดภัย 4 ขั้น, 7 คำสั่งลัดที่ใช้จริง 90%, ทีมผู้ช่วย 5 บทบาท, สัญญาณไฟจราจรความจำแชต 4 สี และ FAQ ภาษาคน พร้อมลิงก์นำทางจาก `README.md`, `MANUAL_EN.md`, และ `MANUAL_TH.md`
+- **ซิงค์ตัวติดตั้งและระบบตรวจจับโปรเจกต์เดิม (`install.py`, `workflow_ops.py`, `workflow_hooks.py`, `test_workflow_ops_and_hooks.py`):** เพิ่ม `QUICK_GUIDE_EN.md` และ `QUICK_GUIDE_TH.md` ลงใน `WORKFLOW_ITEMS` / `PROTECTED_EXISTING`, `WORKFLOW_OWNED_TOP_FILES`, `EXISTING_PROJECT_IGNORED_FILES` และชุดทดสอบเพื่อให้โปรเจกต์ปลายทางได้รับคู่มือฉบับย่อทันทีโดยไม่เกิด false-positive ตอนตรวจจับโปรเจกต์เดิม
+
+#### แก้ไข (Fixed)
+- **แก้ชื่อปลั๊กอินให้ถูกต้อง (`Context Memory Usage`):** เปลี่ยนชื่อปลั๊กอิน ป้ายหน้าจอ Sidecar, manifest, สคริปต์ฮุค/CLI, กฎ, สกิล และเอกสารใช้งานจริงทั้งหมดจาก `"Memory Context Usage"` / `"Memory Context"` เป็น **`"Context Memory Usage"`** / **`"Context Memory"`** (คงรหัสปลั๊กอิน `context-meter` และ URL `sidecar://context-meter/context_bar/` เดิมเพื่อไม่ให้เกิด Breaking Change)
+
+---
 
 ### [v1.13.2] — 2026-12-24 — แก้บั๊กชุดทดสอบ `workflow_unittest` ใน `workflow_ops.py inspect --mode quick` บนโปรเจกต์ที่ติดตั้งผ่าน `install.py`
 

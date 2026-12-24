@@ -1,6 +1,6 @@
 # คู่มือระบบและการเริ่มต้นใช้งานแบบเข้าใจง่าย (ฉบับภาษาไทย)
 
-> **คู่มือฉบับภาษาอังกฤษ (English Edition):** [MANUAL_EN.md](./MANUAL_EN.md)  
+> **คู่มือฉบับย่อ (สำหรับคนทั่วไป อ่านจบใน 3 นาที):** [QUICK_GUIDE_TH.md](./QUICK_GUIDE_TH.md) | **ฉบับภาษาอังกฤษ (English Edition):** [MANUAL_EN.md](./MANUAL_EN.md)  
 > **คู่มือกฎหลัก:** [AGENTS.md](./AGENTS.md) | **สารบัญกฎแยกตามงาน:** [.agents/rules/rules.md](./.agents/rules/rules.md)
 
 ## สารบัญ
@@ -11,7 +11,7 @@
 5. [คู่มือเริ่มต้นสำหรับโปรเจกต์ใหม่: ต้องมีอะไร • ต้องเตรียมอะไร • ต้องทำอะไร](#5-คู่มือเริ่มต้นสำหรับโปรเจกต์ใหม่-ต้องมีอะไร--ต้องเตรียมอะไร--ต้องทำอะไร)
 6. [วิธีปรับแต่งเวิร์กโฟลว์: เพิ่ม Agent, กฎ, ข้อห้าม และ Skill (+ แนะนำเปิด Turbo Mode)](#6-วิธีปรับแต่งเวิร์กโฟลว์-เพิ่ม-agent-กฎ-ข้อห้าม-และ-skill--แนะนำเปิด-turbo-mode)
 7. [การทำงานและหน้าที่ของ Agents และ Agent Skills](#7-การทำงานและหน้าที่ของ-agents-และ-agent-skills)
-8. [ปลั๊กอิน: Memory Context Usage (วิธีติดตั้งและใช้งาน)](#8-ปลั๊กอิน-memory-context-usage-วิธีติดตั้งและใช้งาน)
+8. [ปลั๊กอิน: Context Memory Usage (วิธีติดตั้งและใช้งาน)](#8-ปลั๊กอิน-context-memory-usage-วิธีติดตั้งและใช้งาน)
 
 ---
 
@@ -78,7 +78,7 @@
 3. **ตอบสั้นกระชับเป็นค่าเริ่มต้น ขยายละเอียดเฉพาะตอนจำเป็น:** คำถามทั่วไปจะได้คำตอบภาษาเข้าใจง่าย `3–5` ข้อ (`no-code / no-detail`) ไม่มีโค้ดรกตา และจะขยายรายละเอียดอัตโนมัติตอนวางแผน, แก้ไขไฟล์, หรือเมื่อสั่ง `/more-detail` พร้อมสรุปฟันธง **Action Recommendation Verdict** (ควรทำหรือไม่พร้อมเหตุผล) เฉพาะงานวิเคราะห์/ทดสอบก่อนตัดสินใจ
 4. **ดูแลความจำแชตไม่ให้ล้น (`> 450K` `/handoff` พร้อม Conversation ID + Auto Checkpoint + `/compact`):**
    - **การทำงานของ Auto Checkpoint:** ทุกครั้งที่จบงานในแต่ละรอบ `workflow_ops.py log-turn` จะบันทึกจุดเซฟความคืบหน้าขนาดกะทัดรัด (`active_objective`, `status`, `touched_files`, `key_decisions`, `pending_next_steps`, และ `source_conversation_id`) ด้วยเวลา UTC ระดับไมโครวินาทีลงใน **คลังหมุนเวียน `15` ก้าวล่าสุด (Rolling 15 FIFO)** ที่ `.agents/ck/history/`, อัปเดตตัวชี้ล่าสุด `.agents/ck/context.json` ($t_0$), และสร้างตารางอ่านง่าย `.agents/ck/CONTEXT.md` เมื่อเปิดแชตใหม่ ฮุค `SessionStart` จะโหลด `$t_0` มาฟื้นความจำแบบ $O(1)$ ทันที (~250 tokens) โดยไม่เก็บรหัสผ่าน/คีย์ลับ และไม่ถือเป็น `/approve`
-   - **แถบ Memory Context Usage 4 ระดับสี & แผงข้างกราฟวงกลม Context/Quota (`450K/45%` → `60%` → `80%`):** โหลดสกิลเฉพาะตอนจำเป็น อ่านไฟล์ใหญ่ทีละช่วง ($\le 300$ บรรทัด) พร้อมฮุค `context-usage-meter` (`PreInvocation`/`PostInvocation`) อ่าน Token จริง (`input_tokens + cache_read_tokens`) จาก `transcript.jsonl` แสดงแถบ 4 สีแบบ Zero-Token ในแชต (`🟢 ปกติ <45% & <450K`, `🟡 เตือน ≥450K/45%`, `🟠 มาก ≥60%`, `🔴 วิกฤต ≥80%`) และติดตั้งปลั๊กอินแผงข้าง **Plugins: Memory Context Usage** (กราฟวงกลม Context + ดึงโควตา Gemini/Claude สดจาก `agy usage --json`) ได้ด้วย `python .agents/scripts/workflow_ops.py install-context-plugin` *(ดูขั้นตอนติดตั้งและวิธีใช้งานละเอียดใน [หัวข้อ 8](#8-ปลั๊กอิน-memory-context-usage-วิธีติดตั้งและใช้งาน))* เมื่อข้ามเข้าเกณฑ์เตือน/มาก/วิกฤต (หรือ `<CONTEXT_SUMMARY>`) ระบบจะเปิดเมนูคลิกชวนเริ่ม **`/handoff`** (สร้าง `.agents/ck/HANDOFF.md` + `artifacts/handoffs/` + ข้อความพร้อมวางที่แนบ **`Source Conversation ID`** ให้ `SessionStart` รับช่วงต่ออัตโนมัติ) หรือเลือกใช้คำสั่งระบบ `/compact` (พิมพ์ `/compact` แล้วกด `Enter`) เพื่อย่อประวัติในหน้าต่างเดิม
+   - **แถบ Context Memory Usage 4 ระดับสี & แผงข้างกราฟวงกลม Context/Quota (`450K/45%` → `60%` → `80%`):** โหลดสกิลเฉพาะตอนจำเป็น อ่านไฟล์ใหญ่ทีละช่วง ($\le 300$ บรรทัด) พร้อมฮุค `context-usage-meter` (`PreInvocation`/`PostInvocation`) อ่าน Token จริง (`input_tokens + cache_read_tokens`) จาก `transcript.jsonl` แสดงแถบ 4 สีแบบ Zero-Token ในแชต (`🟢 ปกติ <45% & <450K`, `🟡 เตือน ≥450K/45%`, `🟠 มาก ≥60%`, `🔴 วิกฤต ≥80%`) และติดตั้งปลั๊กอินแผงข้าง **Plugins: Context Memory Usage** (กราฟวงกลม Context + ดึงโควตา Gemini/Claude สดจาก `agy usage --json`) ได้ด้วย `python .agents/scripts/workflow_ops.py install-context-plugin` *(ดูขั้นตอนติดตั้งและวิธีใช้งานละเอียดใน [หัวข้อ 8](#8-ปลั๊กอิน-context-memory-usage-วิธีติดตั้งและใช้งาน))* เมื่อข้ามเข้าเกณฑ์เตือน/มาก/วิกฤต (หรือ `<CONTEXT_SUMMARY>`) ระบบจะเปิดเมนูคลิกชวนเริ่ม **`/handoff`** (สร้าง `.agents/ck/HANDOFF.md` + `artifacts/handoffs/` + ข้อความพร้อมวางที่แนบ **`Source Conversation ID`** ให้ `SessionStart` รับช่วงต่ออัตโนมัติ) หรือเลือกใช้คำสั่งระบบ `/compact` (พิมพ์ `/compact` แล้วกด `Enter`) เพื่อย่อประวัติในหน้าต่างเดิม
 5. **ปรับขนาดทีมอัตโนมัติ 3 ระดับ (`auto-boost` + `auto-learn`) + Auto-Swarm 2 พูลที่ปลอดภัย:**
    - **Tier 0 ในแชตเดียว:** งานแก้เล็กๆ 1–2 บรรทัด หรือถามตอบสั้น ($\le 3$ reads) บนโมเดลหน้าต่างแชตหลัก (แนะนำ Effort `High` เป็นค่าเริ่มต้น และสลับ `Extra High` ชั่วคราวเฉพาะงานวิเคราะห์หนัก)
    - **Tier 1 ผู้ช่วยเฉพาะทาง (`invoke_subagent` + `auto-boost`):** งานเฉพาะทาง (`@researcher`, `@planner`, `@builder`, `@verifier`) หรือแก้ **`1–10` ไฟล์** — เมื่อพบ **โจทย์ซับซ้อนหรือบั๊กแก้ไม่ตก** ระบบจะแนะนำ/เปิดใช้สกิล **`auto-boost`** (แยกสายสืบสวน 2 ทาง + ตัวหลักสังเคราะห์ + วนแก้/ตรวจสูงสุด `3` รอบ) แทน `/boost` และ **หากแก้ไม่ผ่านหลังลองครบ `3` รอบ** จะหยุดและแนะนำให้ผู้ใช้พิมพ์ **`/boost`** ตัวจริง (`Enter`)
@@ -175,7 +175,7 @@
 | `python .agents/scripts/workflow_ops.py prune --keep-days 30 [--apply]` | แสดงตัวอย่าง (`dry-run`) หรือใส่ `--apply` เพื่อลบ `backup/` ที่เก่าเกิน `30` วัน (**ไม่แตะ `artifacts/`**) |
 | `python .agents/scripts/workflow_ops.py inspect --mode quick` | รันด่านตรวจสุขภาพรวม (`quick` / `full` / `tools-only` พร้อม `--tool`, `--fail-fast`, `--json`, `--report`) |
 | `python .agents/scripts/workflow_ops.py log-turn --title "<t>" --summary "<s>"` | บันทึกประวัติประจำวันและอัปเดตจุดเซฟ 15 ก้าว |
-| `python .agents/scripts/workflow_ops.py context-usage [--conversation-id "<id>"] [--json]` | ตรวจแถบ Memory Context Usage 4 ระดับสี (`450K/45%` → `60%` → `80%`) จาก `transcript.jsonl` |
+| `python .agents/scripts/workflow_ops.py context-usage [--conversation-id "<id>"] [--json]` | ตรวจแถบ Context Memory Usage 4 ระดับสี (`450K/45%` → `60%` → `80%`) จาก `transcript.jsonl` |
 | `python .agents/scripts/workflow_ops.py install-context-plugin` | ติดตั้งปลั๊กอินแผงข้างกราฟวงกลม Context & Quota (`~/.gemini/config/plugins/context-meter/`) |
 | `python .agents/scripts/workflow_ops.py task <add\|update\|list\|done> ...` | บันทึกและติดตามงานค้าง/เปอร์เซ็นต์/ตัวติดขัดลง `.agents/ck/tasks.json` (เตือนอัตโนมัติตอน `SessionStart`) |
 | `python .agents/scripts/workflow_ops.py version [--json]` | แสดงชื่อและเวอร์ชันมาตรฐานของเวิร์กโฟลว์จาก `.agents/version.json` |
@@ -412,14 +412,14 @@
 
 ---
 
-## 8. ปลั๊กอิน: Memory Context Usage (วิธีติดตั้งและใช้งาน)
+## 8. ปลั๊กอิน: Context Memory Usage (วิธีติดตั้งและใช้งาน)
 
-ฟีเจอร์ **Plugins: Memory Context Usage** (`context-meter`) ช่วยแสดงแผงแดชบอร์ดกราฟวงกลมแบบเรียลไทม์ในแผงข้าง (Side Pane) ของแอป Antigravity เพื่อดูทั้ง **ปริมาณความจำแชต (Memory Context) ที่ใช้ไป** และ **โควตาโมเดล (Quota Usage) ที่คงเหลือ** โดย **ไม่กิน Token ของโมเดลแม้แต่ตัวเดียว (Zero-Token)**
+ฟีเจอร์ **Plugins: Context Memory Usage** (`context-meter`) ช่วยแสดงแผงแดชบอร์ดกราฟวงกลมแบบเรียลไทม์ในแผงข้าง (Side Pane) ของแอป Antigravity เพื่อดูทั้ง **ปริมาณความจำแชต (Context Memory) ที่ใช้ไป** และ **โควตาโมเดล (Quota Usage) ที่คงเหลือ** โดย **ไม่กิน Token ของโมเดลแม้แต่ตัวเดียว (Zero-Token)**
 
 ### 8.1 โครงสร้างการทำงานแบบ Hybrid 3 ส่วน (Zero-Token)
 
-1. **ปลั๊กอินแผงข้าง (`Memory Context Usage` — Sidecar UI):** รัน Sidecar ด้วย Node.js ในเครื่อง ([plugin.json](./.agents/templates/plugins/context-meter/plugin.json)) แสดงผล 2 ส่วนหลัก:
-   - **กราฟวงกลม Memory Context (`1` วง):** อ่านค่า `input_tokens + cache_read_tokens` จากไฟล์ `transcript.jsonl` ของแชตที่เปิดอยู่แบบอ่านอย่างเดียว (Bounded Tail-Read `256 KB` → สูงสุด `4 MB` เพื่อไม่ให้กินแรมหรือค้างเมื่อแชตยาว) อัปเดตทุก `1.5` วินาที (`15` วินาทีเมื่อซ่อนแท็บ) พร้อมขีดมาร์กระดับสีที่ `45%`, `60%`, และ `80%`
+1. **ปลั๊กอินแผงข้าง (`Context Memory Usage` — Sidecar UI):** รัน Sidecar ด้วย Node.js ในเครื่อง ([plugin.json](./.agents/templates/plugins/context-meter/plugin.json)) แสดงผล 2 ส่วนหลัก:
+   - **กราฟวงกลม Context Memory (`1` วง):** อ่านค่า `input_tokens + cache_read_tokens` จากไฟล์ `transcript.jsonl` ของแชตที่เปิดอยู่แบบอ่านอย่างเดียว (Bounded Tail-Read `256 KB` → สูงสุด `4 MB` เพื่อไม่ให้กินแรมหรือค้างเมื่อแชตยาว) อัปเดตทุก `1.5` วินาที (`15` วินาทีเมื่อซ่อนแท็บ) พร้อมขีดมาร์กระดับสีที่ `45%`, `60%`, และ `80%`
    - **กราฟวงกลม Quota Usage:** เรียกคำสั่งทางการ `agy usage --json` อัตโนมัติทุก `60` วินาที (หรือกดปุ่ม `↻` เพื่อดึงทันที) แสดงเปอร์เซ็นต์โควตาคงเหลือแยกตามกลุ่มโมเดล (เช่น รอบ `5h` และ `Weekly`) พร้อมเวลานับถอยหลังก่อนรีเซ็ต
 2. **ฮุคแถบสถานะในแชต (`context-usage-meter` ใน [.agents/hooks.json](./.agents/hooks.json)):** ทำงานอัตโนมัติในจังหวะ `PreInvocation` / `PostInvocation` แสดงแถบ 4 สีแบบ Zero-Token และเตือนแบบ Debounce เมื่อความจำข้ามระดับเหลือง ส้ม หรือแดง
 3. **คำสั่งตรวจผ่านเทอร์มินัล (`workflow_ops.py context-usage`):** ตรวจตัวเลข Token จริงหรือดึงข้อมูล JSON ผ่าน Terminal ได้ทุกเวลา
@@ -430,7 +430,7 @@
 |---|---|---|
 | **แอป Antigravity** | **จำเป็น** | รองรับการโหลด Global Plugins จากโฟลเดอร์ `~/.gemini/config/plugins/` |
 | **Node.js** | **จำเป็น** | ใช้รัน Sidecar UI (`node main.mjs`) ตรวจสอบได้ด้วยคำสั่ง `node --version` |
-| **`agy` CLI (ลงชื่อเข้าใช้แล้ว)** | **เสริม (สำหรับ Quota)** | จำเป็นเฉพาะส่วนแสดงผล **Quota Usage** (`agy usage --json`) หากไม่มี `agy` วงกลม Memory Context ยังทำงานได้ปกติ และส่วน Quota จะขึ้นสถานะ `Unavailable` |
+| **`agy` CLI (ลงชื่อเข้าใช้แล้ว)** | **เสริม (สำหรับ Quota)** | จำเป็นเฉพาะส่วนแสดงผล **Quota Usage** (`agy usage --json`) หากไม่มี `agy` วงกลม Context Memory ยังทำงานได้ปกติ และส่วน Quota จะขึ้นสถานะ `Unavailable` |
 
 ### 8.3 วิธีติดตั้งและเปิดแผงข้าง (ทีละขั้น)
 
@@ -439,9 +439,9 @@
    python .agents/scripts/workflow_ops.py install-context-plugin
    ```
    *(บน macOS/Linux ให้ใช้ `python3` หากไม่มี `python` คำสั่งนี้จะคัดลอก `.agents/templates/plugins/context-meter/` ไปยัง `~/.gemini/config/plugins/context-meter/` อย่างปลอดภัย พร้อมป้องกันการเขียนทับ Symlink หรือโฟลเดอร์อื่นที่ไม่ใช่ปลั๊กอินนี้)*
-2. **รีสตาร์ตแอป Antigravity `1` ครั้ง** เพื่อให้แอปโหลดปลั๊กอิน Global และเริ่มต้น Sidecar `Memory Context Usage`
+2. **รีสตาร์ตแอป Antigravity `1` ครั้ง** เพื่อให้แอปโหลดปลั๊กอิน Global และเริ่มต้น Sidecar `Context Memory Usage`
 3. **เปิดแผงปลั๊กอินในแอป:**
-   - เปิดแท็บ **`Memory Context Usage`** ใน **แผงข้าง (Side Pane / Auxiliary Pane)** ของ Antigravity
+   - เปิดแท็บ **`Context Memory Usage`** ใน **แผงข้าง (Side Pane / Auxiliary Pane)** ของ Antigravity
    - สามารถตรวจสอบ เปิด หรือปิดปลั๊กอินได้ทุกเมื่อผ่านเมนู **Plugins Manager** (หรือคำสั่ง `/plugin` ของ Antigravity)
 4. **เริ่มหรือคุยต่อในแชต:** เมื่อโมเดลตอบกลับอย่างน้อย `1` รอบในแชตปัจจุบัน กราฟวงกลมจะอัปเดตตัวเลขและสีอัตโนมัติ
 
@@ -450,7 +450,7 @@
 - **ปุ่มควบคุมมุมขวาบน:**
   - **ตัวเลือกความจุ (`Auto` / `1M` / `200K` / `2M`):** โหมด `Auto` เดาเพดานจากชื่อโมเดลอัตโนมัติ (`claude` หรือชื่อที่มี `200k` → `200K`, `2m` → `2M`, โมเดลทั่วไป/Gemini → `1M` หรือกำหนดเองผ่านตัวแปรสภาพแวดล้อม `CONTEXT_METER_CAPACITY`) และสามารถสลับดูเทียบกับเพดานอื่นได้ทันที
   - **ปุ่มรีเฟรชโควตา (`↻`):** สั่งดึงโควตาล่าสุดจาก `agy usage --json` ทันทีโดยไม่ต้องรอครบ `60` วินาที
-- **การ์ด Memory Context:**
+- **การ์ด Context Memory:**
   - แสดง **ป้ายสถานะสีมุมขวาบน** (จุดสี + ป้ายสถานะ เช่น `ปกติ`, `เตือน`, `มาก`, `วิกฤต` — ชี้เมาส์เพื่อดูคำแนะนำ), **จำนวน Token ที่ใช้ / เพดาน**, **รายละเอียด Token** (`In`, `Cache`, `Out`), **ชื่อโมเดลปัจจุบัน**, และ **กราฟวงกลม (`% used`)** ที่มีขีดบอกเกณฑ์ `45%`, `60%`, `80%`
 - **การ์ด Quota Usage:**
   - แยกกลุ่มโมเดล (เช่น Gemini / Claude) แสดงกราฟวงกลมเปอร์เซ็นต์คงเหลือของแต่ละรอบเวลา (`5h`, `Weekly`) พร้อมเวลานับถอยหลังก่อนรีเซ็ต (หรือ `Full`)
@@ -458,7 +458,7 @@
 
 ### 8.5 ตารางความหมายของ 4 ระดับสี
 
-#### Memory Context (ความจำแชตที่ใช้ไป)
+#### Context Memory (ความจำแชตที่ใช้ไป)
 
 | สี | เกณฑ์วัด | ความหมายและสิ่งที่ควรทำ |
 |---|---|---|
@@ -479,13 +479,13 @@
 ### 8.6 การอัปเดต ถอนการติดตั้ง และแก้ปัญหาเบื้องต้น
 
 - **อัปเดตปลั๊กอินหลังอัปเกรดเวิร์กโฟลว์:** รัน `python .agents/scripts/workflow_ops.py install-context-plugin` ซ้ำ แล้วรีสตาร์ตปลั๊กอินหรือ Antigravity `1` ครั้งเพื่อให้ Sidecar โหลดโค้ดล่าสุด
-- **ถอนการติดตั้ง:** ปิดการใช้งาน `Memory Context Usage` ใน **Plugins Manager** หรือลบโฟลเดอร์ `~/.gemini/config/plugins/context-meter/` แล้วรีสตาร์ต Antigravity
+- **ถอนการติดตั้ง:** ปิดการใช้งาน `Context Memory Usage` ใน **Plugins Manager** หรือลบโฟลเดอร์ `~/.gemini/config/plugins/context-meter/` แล้วรีสตาร์ต Antigravity
 - **ตรวจสอบผ่าน Terminal (CLI):**
   ```bash
   python .agents/scripts/workflow_ops.py context-usage
   python .agents/scripts/workflow_ops.py context-usage --json --conversation-id "<conversation-id>"
   ```
 - **แก้ปัญหาเบื้องต้น:**
-  - *ไม่เห็นแท็บ `Memory Context Usage` ในแผงข้าง:* ตรวจว่าติดตั้งลง `~/.gemini/config/plugins/context-meter/` (ระดับ Global ไม่ใช่แค่ในโฟลเดอร์โปรเจกต์), ตรวจว่ามี `node --version`, แล้วรีสตาร์ต Antigravity `1` ครั้ง
-  - *ส่วน Memory Context ค้างที่ `Waiting...` / `Idle`:* เปิดแชตและให้โมเดลตอบอย่างน้อย `1` รอบเพื่อให้ระบบสร้างไฟล์ `transcript.jsonl`
+  - *ไม่เห็นแท็บ `Context Memory Usage` ในแผงข้าง:* ตรวจว่าติดตั้งลง `~/.gemini/config/plugins/context-meter/` (ระดับ Global ไม่ใช่แค่ในโฟลเดอร์โปรเจกต์), ตรวจว่ามี `node --version`, แล้วรีสตาร์ต Antigravity `1` ครั้ง
+  - *ส่วน Context Memory ค้างที่ `Waiting...` / `Idle`:* เปิดแชตและให้โมเดลตอบอย่างน้อย `1` รอบเพื่อให้ระบบสร้างไฟล์ `transcript.jsonl`
   - *ส่วน Quota Usage ขึ้น `Unavailable`:* ตรวจว่าติดตั้งและ Sign in `agy` CLI แล้วโดยลองรัน `agy usage --json` ใน Terminal จากนั้นกดปุ่ม `↻` บนแผงปลั๊กอิน

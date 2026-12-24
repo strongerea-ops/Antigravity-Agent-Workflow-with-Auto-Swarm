@@ -3,6 +3,7 @@
 [![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/F6V72AZBUH)
 
 > **Language / เลือกภาษา:** [English](#english) | [ภาษาไทย](#ภาษาไทย) | [Changelog / ประวัติการเปลี่ยนแปลง](./CHANGELOG.md) | [Sponsor / สนับสนุนโปรเจกต์](#support-this-project)  
+> **Quick Guides (3-Min Start) / คู่มือฉบับย่อ (เริ่มใน 3 นาที):** [QUICK_GUIDE_EN.md](./QUICK_GUIDE_EN.md) (English) | [QUICK_GUIDE_TH.md](./QUICK_GUIDE_TH.md) (ภาษาไทย)  
 > **Complete Manuals / คู่มือฉบับสมบูรณ์:** [MANUAL_EN.md](./MANUAL_EN.md) (English) | [MANUAL_TH.md](./MANUAL_TH.md) (ภาษาไทย)  
 > **Installation / วิธีติดตั้ง:** [1-Minute Auto-Install (English)](#1-minute-auto-install-no-technical-background-needed) | [ติดตั้งอัตโนมัติใน 1 นาที (ภาษาไทย)](#ติดตั้งอัตโนมัติใน-1-นาที-ไม่ต้องมีพื้นฐานเทคนิค)
 
@@ -44,15 +45,15 @@ Even if you are **not a programmer**, you can drop these files into any project 
 | Save recurring bug fixes or rule changes permanently | `/auto-learn` | Analyzes Rule vs. Skill, checks existing files to avoid duplicates, and proposes updates for `/approve` |
 | Chat is getting long — start a fresh window | `/handoff` *(clickable menu)* | Creates a handover note + ready-to-paste prompt for a brand-new chat |
 | Chat is getting long — stay in this window | `/compact` *(type & press `Enter`)* | Compresses old messages in Antigravity so you can keep going here |
-| Monitor live 4-color Memory Context & Quota Pie Charts | `workflow_ops.py context-usage` / `install-context-plugin` | Reads real `transcript.jsonl` tokens (`🟢<45%`, `🟡≥450K/45%`, `🟠≥60%`, `🔴≥80%`) and installs the live Context & Quota Pie-Chart side pane |
+| Monitor live 4-color Context Memory & Quota Pie Charts | `workflow_ops.py context-usage` / `install-context-plugin` | Reads real `transcript.jsonl` tokens (`🟢<45%`, `🟡≥450K/45%`, `🟠≥60%`, `🔴≥80%`) and installs the live Context & Quota Pie-Chart side pane |
 | Undo recent changes or clean backups >30d | `workflow_ops.py rollback` / `prune` | Safe preview first (`dry-run`); add `--apply` to restore (`SHA-256`) or prune old backups |
 | Run all health checks in one command | `workflow_ops.py inspect --mode quick` | Runs workflow audit + self-tests (+ optional reusable `--tool` scripts) |
 
 *(Note: Clicking a workflow command like `/handoff` or `/vibe` runs it immediately. Built-in Antigravity commands like `/compact` or `/plan` must be typed directly into the chat box followed by pressing `Enter`.)*
 
 <p align="center">
-  <img src="./.github/assets/memory-context-usage.jpg" alt="Memory Context Usage & Quota Pie Charts" width="380" /><br/>
-  <sub><b>Live Memory Context Usage &amp; Quota Monitor</b> — zero-token side pane plugin (4-level alerts: Normal / Warning / High / Critical)</sub>
+  <img src="./.github/assets/memory-context-usage.jpg" alt="Context Memory Usage & Quota Pie Charts" width="380" /><br/>
+  <sub><b>Live Context Memory Usage &amp; Quota Monitor</b> — zero-token side pane plugin (4-level alerts: Normal / Warning / High / Critical)</sub>
 </p>
 
 ### 1-Minute Auto-Install (No Technical Background Needed!)
@@ -137,9 +138,9 @@ Antigravity-Agent-Workflow-with-Auto-Swarm/
 │   │   ├── auto-learn/SKILL.md            # Replaces /learn: recurring error & rule-change proposals for /approve
 │   │   └── workflow-ops/SKILL.md          # Fast startup memory, 15 checkpoints, /handoff, setup/rollback/prune/inspect
 │   ├── hooks.json                         # Automatic safety & telemetry hooks (startup wizard, pre-edit/cmd, post-edit, 4-level context meter, opt-in stop)
-│   ├── version.json                       # Canonical workflow name & release version metadata (v1.13.2)
+│   ├── version.json                       # Canonical workflow name & release version metadata (v1.13.3)
 │   ├── scripts/                           # Zero-dependency Python 3.10+ helper scripts
-│   │   ├── workflow_hooks.py              # Startup wizard, PreToolUse guards & 4-level Memory Context Usage hook
+│   │   ├── workflow_hooks.py              # Startup wizard, PreToolUse guards & 4-level Context Memory Usage hook
 │   │   ├── workflow_ops.py                # setup, set-language, backup, diff, rollback, prune, inspect, task, version, context-usage, install-context-plugin, log-turn, handoff
 │   │   ├── verify_workflow.py             # Automated health checker & zero-drift version audit
 │   │   └── test_workflow_ops_and_hooks.py # Built-in self-test suite
@@ -211,15 +212,15 @@ This project is licensed under the **GNU General Public License v3.0 (GPL-3.0)**
 | บันทึกวิธีกันบั๊กซ้ำหรือคำสั่งปรับกฎถาวร | `/auto-learn` | วิเคราะห์ Rule vs Skill, เช็กไฟล์เดิมกันซ้ำ และร่าง Proposal รอคลิก `/approve` |
 | แชตเริ่มยาว อยากย้ายไปหน้าต่างใหม่สะอาดๆ | `/handoff` *(คลิกเลือกจากเมนูได้)* | สร้างสรุปส่งมอบงาน + ข้อความพร้อมวางในหน้าต่างแชตใหม่ทันที |
 | แชตเริ่มยาว แต่อยากทำต่อในหน้าต่างเดิม | `/compact` *(พิมพ์แล้วกด `Enter`)* | สั่งให้แอป Antigravity บีบอัดประวัติเก่าในหน้าต่างนี้ |
-| ดูแถบ Memory Context 4 สีและกราฟวงกลม Quota สด | `workflow_ops.py context-usage` / `install-context-plugin` | วัด Token จริง (`🟢<45%`, `🟡≥450K/45%`, `🟠≥60%`, `🔴≥80%`) และติดตั้งปลั๊กอินแผงข้าง Context & Quota Pie Chart |
+| ดูแถบ Context Memory 4 สีและกราฟวงกลม Quota สด | `workflow_ops.py context-usage` / `install-context-plugin` | วัด Token จริง (`🟢<45%`, `🟡≥450K/45%`, `🟠≥60%`, `🔴≥80%`) และติดตั้งปลั๊กอินแผงข้าง Context & Quota Pie Chart |
 | อยากย้อนไฟล์กลับ หรือล้าง Backup เก่าเกิน 30 วัน | `workflow_ops.py rollback` / `prune` | แสดงตัวอย่างก่อน (`dry-run`) แล้วค่อยใส่ `--apply` เพื่อกู้คืน (`SHA-256`) หรือล้าง Backup เก่า |
 | ตรวจสุขภาพเวิร์กโฟลว์และชุดทดสอบในคำสั่งเดียว | `workflow_ops.py inspect --mode quick` | รันตรวจโครงสร้าง + เทสต์ตัวเอง (+ สคริปต์เสริมใน `artifacts/tools/`) |
 
 *(หมายเหตุ: คำสั่งของเวิร์กโฟลว์ เช่น `/handoff` หรือ `/vibe` คลิกจากเมนูแล้ว AI รันต่อให้ทันที ส่วนคำสั่งหลักของแอป Antigravity เช่น `/compact` หรือ `/plan` ผู้ใช้พิมพ์ลงในช่องแชตแล้วกดปุ่ม `Enter` ด้วยตนเองครับ)*
 
 <p align="center">
-  <img src="./.github/assets/memory-context-usage.jpg" alt="หน้าต่างปลั๊กอิน Memory Context Usage และกราฟวงกลม Quota" width="380" /><br/>
-  <sub><b>ปลั๊กอิน Memory Context Usage &amp; Quota Monitor</b> — แสดง Token และโควตาแบบเรียลไทม์ไม่กินโควตาโมเดล (เตือน 4 ระดับ: ปกติ / เตือน / สูง / วิกฤต)</sub>
+  <img src="./.github/assets/memory-context-usage.jpg" alt="หน้าต่างปลั๊กอิน Context Memory Usage และกราฟวงกลม Quota" width="380" /><br/>
+  <sub><b>ปลั๊กอิน Context Memory Usage &amp; Quota Monitor</b> — แสดง Token และโควตาแบบเรียลไทม์ไม่กินโควตาโมเดล (เตือน 4 ระดับ: ปกติ / เตือน / สูง / วิกฤต)</sub>
 </p>
 
 ### ติดตั้งอัตโนมัติใน 1 นาที (ไม่ต้องมีพื้นฐานเทคนิค!)

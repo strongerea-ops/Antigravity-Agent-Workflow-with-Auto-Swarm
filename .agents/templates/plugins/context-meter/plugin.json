@@ -1,11 +1,11 @@
 {
   "name": "context-meter",
-  "displayName": "Memory Context Usage",
-  "description": "Live 4-level Memory Context Usage bar (green, yellow warning at 450K/45% approaching orange, orange at 60%, red at 80%) in the Antigravity side pane.",
+  "displayName": "Context Memory Usage",
+  "description": "Live 4-level Context Memory Usage bar (green, yellow warning at 450K/45% approaching orange, orange at 60%, red at 80%) in the Antigravity side pane.",
   "version": "1.0.0",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
-    "Check my current Memory Context Usage and advise if I should run /handoff",
+    "Check my current Context Memory Usage and advise if I should run /handoff",
     "Run agent_ops.py context-usage --json to inspect token breakdown",
     "Prepare a /handoff packet before reaching the 60% orange threshold"
   ]

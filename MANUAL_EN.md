@@ -1,6 +1,6 @@
 # System Manual & Beginner-Friendly Onboarding Guide (English Edition)
 
-> **Thai Edition (คู่มือฉบับภาษาไทย):** [MANUAL_TH.md](./MANUAL_TH.md)  
+> **Quick Guide (3-Minute Beginner Version):** [QUICK_GUIDE_EN.md](./QUICK_GUIDE_EN.md) | **Thai Edition (คู่มือฉบับภาษาไทย):** [MANUAL_TH.md](./MANUAL_TH.md)  
 > **Master Rulebook:** [AGENTS.md](./AGENTS.md) | **Task-Based Rules:** [.agents/rules/rules.md](./.agents/rules/rules.md)
 
 ## Table of Contents
@@ -11,7 +11,7 @@
 5. [New Project Setup Guide: Needs to Have • Needs to Prepare • Needs to Do](#5-new-project-setup-guide-needs-to-have--needs-to-prepare--needs-to-do)
 6. [Customizing Your Workflow: Adding Agents, Rules, Restrictions & Skills (+ Turbo Mode Tip)](#6-customizing-your-workflow-adding-agents-rules-restrictions--skills--turbo-mode-tip)
 7. [Agents & Agent Skills: Functions, Operations & Domain Behavior](#7-agents--agent-skills-functions-operations--domain-behavior)
-8. [Plugins: Memory Context Usage (Installation & User Guide)](#8-plugins-memory-context-usage-installation--user-guide)
+8. [Plugins: Context Memory Usage (Installation & User Guide)](#8-plugins-context-memory-usage-installation--user-guide)
 
 ---
 
@@ -78,7 +78,7 @@ You do **not** need a programming background to use this workflow. It turns your
 3. **Short Answers by Default, Full Detail When Needed:** General questions return `3–5` plain bullets (`no-code / no-detail`) with no overwhelming code dumps. Full detail turns on automatically during planning, editing code, or when you ask for `/more-detail`. Pre-decision analyses close with a clear **Action Recommendation Verdict** (whether you should proceed and why).
 4. **Long-Chat Protection (`> 450K` `/handoff` with Conversation ID + Auto Checkpoint + Native `/compact`):**
    - **Auto Checkpoint (How It Works):** At the end of every completed turn, `workflow_ops.py log-turn` automatically saves a compact progress snapshot (`active_objective`, `status`, `touched_files`, `key_decisions`, `pending_next_steps`, and optional `source_conversation_id`) with RFC 3339 UTC microsecond timestamps into a **Rolling `15` FIFO Ring Buffer** (`.agents/ck/history/`), updates the active pointer `.agents/ck/context.json` ($t_0$), and renders the readable timeline `.agents/ck/CONTEXT.md`. When you open a new chat, the `SessionStart` hook reads `$t_0` automatically for instant $O(1)$ context recovery (~250 tokens). Checkpoints never store secrets/API keys and never count as `/approve`.
-   - **4-Level Memory Context Usage Meter & Context/Quota Pie-Chart Side Pane (`450K/45%` → `60%` → `80%`):** Skills load only when needed and large files are read in slices (`<= 300` lines). The `context-usage-meter` hook (`PreInvocation`/`PostInvocation`) reads live `input_tokens + cache_read_tokens` from `transcript.jsonl` to display a zero-token inline bar (`🟢 Normal <45% & <450K`, `🟡 Warning ≥450K/45%`, `🟠 High ≥60%`, `🔴 Critical ≥80%`), and you can install the bundled **Plugins: Memory Context Usage** side pane via `python .agents/scripts/workflow_ops.py install-context-plugin` (displays live Memory Context ring + Gemini/Claude Quota rings via `agy usage --json`; see [Section 8](#8-plugins-memory-context-usage-installation--user-guide) for step-by-step setup and usage). On crossing `Warning`, `High`, or `Critical` (or `<CONTEXT_SUMMARY>`), a clickable menu prompts you to pick **`/handoff`** (creates `.agents/ck/HANDOFF.md` + `artifacts/handoffs/` + ready-to-paste prompt carrying the exact **`Source Conversation ID`**, automatically picked up by `SessionStart`) or native **`/compact`** (type `/compact` in chat and press `Enter` to shrink the current window).
+   - **4-Level Context Memory Usage Meter & Context/Quota Pie-Chart Side Pane (`450K/45%` → `60%` → `80%`):** Skills load only when needed and large files are read in slices (`<= 300` lines). The `context-usage-meter` hook (`PreInvocation`/`PostInvocation`) reads live `input_tokens + cache_read_tokens` from `transcript.jsonl` to display a zero-token inline bar (`🟢 Normal <45% & <450K`, `🟡 Warning ≥450K/45%`, `🟠 High ≥60%`, `🔴 Critical ≥80%`), and you can install the bundled **Plugins: Context Memory Usage** side pane via `python .agents/scripts/workflow_ops.py install-context-plugin` (displays live Context Memory ring + Gemini/Claude Quota rings via `agy usage --json`; see [Section 8](#8-plugins-context-memory-usage-installation--user-guide) for step-by-step setup and usage). On crossing `Warning`, `High`, or `Critical` (or `<CONTEXT_SUMMARY>`), a clickable menu prompts you to pick **`/handoff`** (creates `.agents/ck/HANDOFF.md` + `artifacts/handoffs/` + ready-to-paste prompt carrying the exact **`Source Conversation ID`**, automatically picked up by `SessionStart`) or native **`/compact`** (type `/compact` in chat and press `Enter` to shrink the current window).
 5. **Smart 3-Level Sizing (`auto-boost` + `auto-learn`) & 2-Pool Auto-Swarm Safety:**
    - **Tier 0 In-line:** Tiny 1–2 line fixes or quick questions (`<= 3` reads) finish right in chat (main chat UI Effort: `High` default; `Extra High` temporarily for heavy analysis).
    - **Tier 1 `invoke_subagent` + `auto-boost`:** Focused tasks (`@researcher`, `@planner`, `@builder`, `@verifier`) or **`1–10` edited files**. When encountering **complex problems or persistent bugs**, the assistant suggests or activates **`auto-boost`** (2-angle parallel investigation + main-chat deep synthesis + max 3-round Build/Verify loop) instead of routine `/boost`. **If a task still cannot be resolved after `3` attempts**, it halts and recommends that you invoke native **`/boost`** (type `/boost` + `Enter`).
@@ -175,7 +175,7 @@ You do **not** need a programming background to use this workflow. It turns your
 | `python .agents/scripts/workflow_ops.py prune --keep-days 30 [--apply]` | Dry-run preview (default) or `--apply` to delete `backup/` entries older than `30` days (never touches `artifacts/`). |
 | `python .agents/scripts/workflow_ops.py inspect --mode quick` | Run unified health gates (`quick` / `full` / `tools-only`, optional `--tool`, `--fail-fast`, `--json`, `--report`). |
 | `python .agents/scripts/workflow_ops.py log-turn --title "<t>" --summary "<s>"` | Log the session summary in `artifacts/Conversations/` and update the Rolling `15` Checkpoints. |
-| `python .agents/scripts/workflow_ops.py context-usage [--conversation-id "<id>"] [--json]` | Inspect the live 4-level Memory Context Usage bar (`450K/45%` → `60%` → `80%`) from `transcript.jsonl`. |
+| `python .agents/scripts/workflow_ops.py context-usage [--conversation-id "<id>"] [--json]` | Inspect the live 4-level Context Memory Usage bar (`450K/45%` → `60%` → `80%`) from `transcript.jsonl`. |
 | `python .agents/scripts/workflow_ops.py install-context-plugin` | Install the bundled Context & Quota Pie-Chart sidecar plugin into `~/.gemini/config/plugins/context-meter/`. |
 | `python .agents/scripts/workflow_ops.py task <add\|update\|list\|done> ...` | Track persistent tasks, progress %, and blockers in `.agents/ck/tasks.json` (surfaced by `SessionStart`). |
 | `python .agents/scripts/workflow_ops.py version [--json]` | Display canonical workflow name and version from `.agents/version.json`. |
@@ -412,14 +412,14 @@ Alongside your custom `{{TECH_STACK}}` entries, each domain activates built-in d
 
 ---
 
-## 8. Plugins: Memory Context Usage (Installation & User Guide)
+## 8. Plugins: Context Memory Usage (Installation & User Guide)
 
-The **Plugins: Memory Context Usage** (`context-meter`) add-on gives you a live visual dashboard in the Antigravity side pane so you can track both **how full your current chat's Memory Context is** and **how much Model Quota remains** — with **zero model tokens consumed**.
+The **Plugins: Context Memory Usage** (`context-meter`) add-on gives you a live visual dashboard in the Antigravity side pane so you can track both **how full your current chat's Context Memory is** and **how much Model Quota remains** — with **zero model tokens consumed**.
 
 ### 8.1 How the 3-Part Hybrid Meter Works (Zero-Token)
 
-1. **Side Pane Plugin (`Memory Context Usage` — Sidecar UI):** Runs a local Node.js sidecar ([plugin.json](./.agents/templates/plugins/context-meter/plugin.json)) displaying:
-   - **Memory Context Pie Chart (`1` ring):** Reads `input_tokens + cache_read_tokens` from the active conversation's `transcript.jsonl` (read-only, bounded tail-read `256 KB` → `4 MB` max so large chats stay fast), polling every `1.5s` (`15s` when hidden) with threshold tick marks at `45%`, `60%`, and `80%`.
+1. **Side Pane Plugin (`Context Memory Usage` — Sidecar UI):** Runs a local Node.js sidecar ([plugin.json](./.agents/templates/plugins/context-meter/plugin.json)) displaying:
+   - **Context Memory Pie Chart (`1` ring):** Reads `input_tokens + cache_read_tokens` from the active conversation's `transcript.jsonl` (read-only, bounded tail-read `256 KB` → `4 MB` max so large chats stay fast), polling every `1.5s` (`15s` when hidden) with threshold tick marks at `45%`, `60%`, and `80%`.
    - **Quota Usage Pie Charts:** Calls the official `agy usage --json` CLI every `60s` (or immediately via the `↻` button) to show remaining quota rings per model group (e.g., `5h` and `Weekly` windows) plus reset countdowns.
 2. **Inline Hook (`context-usage-meter` in [.agents/hooks.json](./.agents/hooks.json)):** Runs automatically on `PreInvocation` / `PostInvocation` to render a compact 4-color status bar in chat and show debounced alerts when crossing Yellow, Orange, or Red thresholds.
 3. **CLI Inspector (`workflow_ops.py context-usage`):** Lets you check exact token counts or machine-readable JSON from the terminal at any time.
@@ -430,7 +430,7 @@ The **Plugins: Memory Context Usage** (`context-meter`) add-on gives you a live 
 |---|---|---|
 | **Antigravity App** | **Required** | Loads global plugins from `~/.gemini/config/plugins/`. |
 | **Node.js** | **Required** | Runs the sidecar web UI (`node main.mjs`). Verify with `node --version`. |
-| **`agy` CLI (Signed In)** | **Optional (for Quota)** | Required for the **Quota Usage** section (`agy usage --json`). Without `agy`, the Memory Context ring still works normally and Quota displays `Unavailable`. |
+| **`agy` CLI (Signed In)** | **Optional (for Quota)** | Required for the **Quota Usage** section (`agy usage --json`). Without `agy`, the Context Memory ring still works normally and Quota displays `Unavailable`. |
 
 ### 8.3 Installation & Opening the Side Pane (Step-by-Step)
 
@@ -439,9 +439,9 @@ The **Plugins: Memory Context Usage** (`context-meter`) add-on gives you a live 
    python .agents/scripts/workflow_ops.py install-context-plugin
    ```
    *(On macOS/Linux, use `python3` if `python` is unavailable. The installer copies `.agents/templates/plugins/context-meter/` safely into `~/.gemini/config/plugins/context-meter/` and refuses to overwrite symlinks or unrelated non-empty folders.)*
-2. **Restart Antigravity once** so the app discovers the global plugin and starts the `Memory Context Usage` sidecar.
+2. **Restart Antigravity once** so the app discovers the global plugin and starts the `Context Memory Usage` sidecar.
 3. **Open the plugin panel:**
-   - Open the **`Memory Context Usage`** tab in Antigravity's **Side Pane** (Auxiliary Pane).
+   - Open the **`Context Memory Usage`** tab in Antigravity's **Side Pane** (Auxiliary Pane).
    - You can also verify, enable, or disable it anytime via **Plugins Manager** (or Antigravity's native `/plugin` command).
 4. **Start or continue a chat:** Once the model completes at least one turn in the open conversation, the ring updates automatically.
 
@@ -450,7 +450,7 @@ The **Plugins: Memory Context Usage** (`context-meter`) add-on gives you a live 
 - **Top-Right Controls:**
   - **Capacity Selector (`Auto` / `1M` / `200K` / `2M`):** In `Auto` mode, capacity is inferred from the model name (`claude` or `200k` → `200K`, `2m` → `2M`, general/Gemini models → `1M`, or overridden via the `CONTEXT_METER_CAPACITY` environment variable). Switch manually anytime to test against a different limit.
   - **Refresh Quota (`↻`):** Forces an immediate refresh from `agy usage --json` without waiting for the `60s` timer.
-- **Memory Context Card:**
+- **Context Memory Card:**
   - Shows **Status Badge** at the top-right (colored dot + status label: `Normal`, `Warning`, `High`, `Critical`; hover for guidance), **Used / Capacity tokens**, **Token Breakdown** (`In`, `Cache`, `Out`), **Active Model**, and the **Pie Chart Ring** (`% used`) with tick marks at `45%`, `60%`, and `80%`.
 - **Quota Usage Card:**
   - Groups model pools (e.g., Gemini / Claude) with remaining `%` pie rings for each window (`5h`, `Weekly`) and the time remaining until reset (or `Full`).
@@ -458,7 +458,7 @@ The **Plugins: Memory Context Usage** (`context-meter`) add-on gives you a live 
 
 ### 8.5 Color Thresholds Reference
 
-#### Memory Context (Used % / Tokens)
+#### Context Memory (Used % / Tokens)
 
 | Color | Threshold | Meaning & Recommended Action |
 |---|---|---|
@@ -479,7 +479,7 @@ The **Plugins: Memory Context Usage** (`context-meter`) add-on gives you a live 
 ### 8.6 Updating, Uninstalling & Troubleshooting
 
 - **Update after upgrading the workflow:** Re-run `python .agents/scripts/workflow_ops.py install-context-plugin` and restart the plugin or Antigravity once so the sidecar loads the latest code.
-- **Uninstall:** Disable `Memory Context Usage` in **Plugins Manager**, or delete `~/.gemini/config/plugins/context-meter/` and restart Antigravity.
+- **Uninstall:** Disable `Context Memory Usage` in **Plugins Manager**, or delete `~/.gemini/config/plugins/context-meter/` and restart Antigravity.
 - **Inspect via Terminal (CLI):**
   ```bash
   python .agents/scripts/workflow_ops.py context-usage
@@ -487,5 +487,5 @@ The **Plugins: Memory Context Usage** (`context-meter`) add-on gives you a live 
   ```
 - **Quick Troubleshooting:**
   - *Panel does not appear in Side Pane:* Confirm the files exist under `~/.gemini/config/plugins/context-meter/` (global plugin folder, not only inside the project), confirm `node --version` works, and restart Antigravity once.
-  - *Memory Context stays `Waiting...` / `Idle`:* Open a conversation and complete at least one model reply so `transcript.jsonl` is created.
+  - *Context Memory stays `Waiting...` / `Idle`:* Open a conversation and complete at least one model reply so `transcript.jsonl` is created.
   - *Quota Usage shows `Unavailable`:* Confirm the `agy` CLI is installed and signed in by running `agy usage --json` in a terminal, then click `↻` in the panel.

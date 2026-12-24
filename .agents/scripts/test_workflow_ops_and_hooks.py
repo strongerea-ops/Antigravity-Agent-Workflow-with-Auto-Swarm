@@ -551,7 +551,7 @@ class TestWorkflowOps(unittest.TestCase):
             with tempfile.TemporaryDirectory() as tmp:
                 proj = Path(tmp) / "proj"
                 proj.mkdir(parents=True, exist_ok=True)
-                for rel_file in ("AGENTS.md", "MANUAL_EN.md", "MANUAL_TH.md"):
+                for rel_file in ("AGENTS.md", "QUICK_GUIDE_EN.md", "QUICK_GUIDE_TH.md", "MANUAL_EN.md", "MANUAL_TH.md"):
                     src_file = TEMPLATE_ROOT / rel_file
                     if src_file.is_file():
                         shutil.copy2(src_file, proj / rel_file)
@@ -922,6 +922,8 @@ class TestAutoInstaller(unittest.TestCase):
         prefix = "Antigravity-Agent-Workflow-with-Auto-Swarm-main/"
         with zipfile.ZipFile(buf, "w") as zf:
             zf.writestr(prefix + "AGENTS.md", "# Workflow\n")
+            zf.writestr(prefix + "QUICK_GUIDE_EN.md", "# Quick Guide EN\n")
+            zf.writestr(prefix + "QUICK_GUIDE_TH.md", "# Quick Guide TH\n")
             zf.writestr(prefix + "MANUAL_EN.md", "# Manual EN\n")
             zf.writestr(prefix + "MANUAL_TH.md", "# Manual TH\n")
             zf.writestr(prefix + "README.md", "# Template README (must not overwrite user)\n")
@@ -946,6 +948,8 @@ class TestAutoInstaller(unittest.TestCase):
             self.assertTrue((project / "AGENTS.md").is_file())
             self.assertTrue((project / ".agents" / "hooks.json").is_file())
             self.assertTrue((project / "artifacts" / "README.md").is_file())
+            self.assertTrue((project / "QUICK_GUIDE_EN.md").is_file())
+            self.assertTrue((project / "QUICK_GUIDE_TH.md").is_file())
             self.assertTrue((project / "MANUAL_EN.md").is_file())
             self.assertTrue((project / "MANUAL_TH.md").is_file())
             self.assertEqual((project / "README.md").read_text(encoding="utf-8"), "# My Existing Project\n")

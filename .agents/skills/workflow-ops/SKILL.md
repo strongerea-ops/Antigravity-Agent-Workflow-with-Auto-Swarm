@@ -10,7 +10,7 @@ description: "O(1) session rehydration, Rolling 15 Checkpoints (/ck), new-window
 ## 1. Tri-Tier Context Quota & New-Window Handoff (`/handoff`, `/ck`)
 *(Note: `/compact` is a native Antigravity UI slash command — NOT a skill prompt trigger. Always instruct users to type `/compact` in chat and press `Enter`, then run $O(1)$ rehydration afterward.)*
 1. **Tier 1 — Output Pruning:** Strip noisy raw logs and boilerplate; report unified diffs (`-U1`) and exact pass/fail summaries.
-2. **Tier 2 — 4-Level Memory Context Usage Meter & Proactive `/handoff` (`450K/45%` → `60%` → `80%`):**
+2. **Tier 2 — 4-Level Context Memory Usage Meter & Proactive `/handoff` (`450K/45%` → `60%` → `80%`):**
    - The `context-usage-meter` hook (`PreInvocation`/`PostInvocation`) reads live `input_tokens + cache_read_tokens` from `transcript.jsonl`, displays a zero-token inline 4-color bar (`🟢 <45% & <450K`, `🟡 ≥450K/45%` warning approaching orange, `🟠 ≥60%`, `🔴 ≥80%`), and pairs with the optional Context & Quota Pie-Chart side pane (`workflow_ops.py install-context-plugin` → `sidecar://context-meter/context_bar/`) or CLI (`workflow_ops.py context-usage`).
    - On crossing **🟡 Yellow (`≥450K` or `≥45%`)**, **🟠 Orange (`≥60%`)**, or **🔴 Red (`≥80%`)** (or `<CONTEXT_SUMMARY>`), confirm checkpoint $t_0$ is saved and present a clickable `ask_question` menu offering:
    - **`/handoff` (Recommended)** — run `workflow_ops.py handoff --objective "..." --conversation-id "<conversation-id>"` immediately on click to move cleanly to a **brand-new chat window** with zero stale context and a direct `source_conversation_id` reference,
@@ -71,7 +71,7 @@ python .agents/scripts/workflow_ops.py prune --keep-days 30 [--apply]
 # Run unified workflow health gates (+ optional reusable --tool scripts)
 python .agents/scripts/workflow_ops.py inspect --mode quick
 
-# Inspect live 4-level Memory Context Usage bar from transcript.jsonl
+# Inspect live 4-level Context Memory Usage bar from transcript.jsonl
 python .agents/scripts/workflow_ops.py context-usage [--conversation-id "<id>"] [--json]
 
 # Install the optional Context & Quota Pie-Chart sidecar plugin into ~/.gemini/config/plugins/context-meter

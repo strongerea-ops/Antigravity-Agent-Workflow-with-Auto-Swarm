@@ -455,7 +455,16 @@ SWARM_POOL_DESCRIPTIONS: Dict[str, str] = {
     "gemini-only": "gemini-only (Do NOT use Claude models; Gemini models only)",
 }
 EXISTING_PROJECT_IGNORED_DIRS = {".git", ".agents", "artifacts", "backup", "__pycache__"}
-EXISTING_PROJECT_IGNORED_FILES = {"AGENTS.md", "MANUAL_EN.md", "MANUAL_TH.md", "install.py", ".gitignore", "LICENSE"}
+EXISTING_PROJECT_IGNORED_FILES = {
+    "AGENTS.md",
+    "QUICK_GUIDE_EN.md",
+    "QUICK_GUIDE_TH.md",
+    "MANUAL_EN.md",
+    "MANUAL_TH.md",
+    "install.py",
+    ".gitignore",
+    "LICENSE",
+}
 STARTER_KIT_DOC_FILES = {"README.md", "CHANGELOG.md", "CONTRIBUTING.md"}
 STARTER_KIT_DOC_MARKER = "Antigravity Agent Workflow with Auto-Swarm"
 
@@ -957,7 +966,7 @@ def render_context_usage_markdown(usage: Dict[str, Any]) -> str:
     cap_str = format_token_count(int(usage["capacity"]))
     pct = float(usage["percent"])
     line = (
-        f'{usage["emoji"]} **Memory Context Usage:** `{usage["bar"]}` '
+        f'{usage["emoji"]} **Context Memory Usage:** `{usage["bar"]}` '
         f'**{pct:.1f}%** (`{used_str} / {cap_str}` tokens • {usage["label"]})'
     )
     if usage.get("advice"):
@@ -1044,7 +1053,7 @@ def handle_context_meter(payload: Dict[str, Any], phase: str) -> Dict[str, Any]:
         used_str = format_token_count(int(usage["used_tokens"]))
         cap_str = format_token_count(int(usage["capacity"]))
         model_notice = (
-            f'[Context Meter Alert] Memory Context Usage crossed into {curr_level.upper()} '
+            f'[Context Meter Alert] Context Memory Usage crossed into {curr_level.upper()} '
             f'({usage["percent"]:.1f}%, {used_str}/{cap_str} tokens). '
             "Proactively present the clickable /handoff vs /compact ask_question menu at the end of this turn."
         )

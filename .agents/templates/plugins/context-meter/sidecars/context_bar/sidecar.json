@@ -2,16 +2,16 @@
   "command": "node",
   "args": ["main.mjs"],
   "restart_policy": "always",
-  "display_name": "Memory Context Usage",
-  "description": "Live 4-level Memory Context Usage bar (green, yellow >=450K/45%, orange >=60%, red >=80%) reading transcript.jsonl read-only.",
+  "display_name": "Context Memory Usage",
+  "description": "Live 4-level Context Memory Usage bar (green, yellow >=450K/45%, orange >=60%, red >=80%) reading transcript.jsonl read-only.",
   "has_web_ui": true,
   "ui_config": {
-    "display_name": "Memory Context Usage",
+    "display_name": "Context Memory Usage",
     "views": [
       {
         "path": "/",
         "entrypoint": "SIDECAR_UI_ENTRYPOINT_AUX_PANE",
-        "title": "Memory Context Usage"
+        "title": "Context Memory Usage"
       }
     ]
   }

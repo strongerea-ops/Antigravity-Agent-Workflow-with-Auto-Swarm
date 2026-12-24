@@ -18,7 +18,7 @@
 python .agents/scripts/workflow_ops.py rollback --backup "<dir>" [--apply]  # Dry-run default; --apply restores (SHA-256) & removes absent
 python .agents/scripts/workflow_ops.py prune --keep-days 30 [--apply]       # Backup-only (max 30d; auto-runs on backup; never touches artifacts/)
 python .agents/scripts/workflow_ops.py inspect --mode quick                 # quick | full | tools-only (+ --tool, --fail-fast, --json, --report)
-python .agents/scripts/workflow_ops.py context-usage [--conversation-id "<id>"] [--json]  # 4-level Memory Context Usage bar from transcript.jsonl
+python .agents/scripts/workflow_ops.py context-usage [--conversation-id "<id>"] [--json]  # 4-level Context Memory Usage bar from transcript.jsonl
 python .agents/scripts/workflow_ops.py install-context-plugin               # Install Context & Quota Pie-Chart sidecar plugin globally
 ```
 

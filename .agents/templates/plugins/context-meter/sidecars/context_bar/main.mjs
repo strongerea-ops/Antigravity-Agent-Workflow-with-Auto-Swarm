@@ -45,7 +45,7 @@ app.api('/api/context', (data) => {
   const conv = String(data.conversationId || app.config.conversationId || '').trim();
   const cap = data.capacity ? Number(data.capacity) : null;
   if (!conv || !isValidConversationId(conv)) {
-    return { conversationId: null, available: false, reason: 'Open a conversation to monitor Memory Context Usage.', etag: 'empty' };
+    return { conversationId: null, available: false, reason: 'Open a conversation to monitor Context Memory Usage.', etag: 'empty' };
   }
   const snap = readConversationContext(conv, cap);
   const etag = createHash('sha256')

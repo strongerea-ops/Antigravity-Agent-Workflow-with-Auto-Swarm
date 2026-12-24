@@ -29,7 +29,7 @@
 - **Post-Approval Auto-Fix & >3 Failures Escalation (Recommend `/boost`):** After `/approve` is granted, if `@verifier` reports `FAIL` or a defect strictly within the approved scope with zero Conflict/Redundancy, `@lead` may dispatch `@builder` to fix it without re-requesting `/approve` (preserving Pre-Action Backup, 100% Callers, Never Cut List, and zero reward hacking). **If a task remains unresolved after `3` consecutive attempts (never exceed `3` failed attempts), stop immediately, summarize blockers, and offer a clickable menu recommending that the user invoke native `/boost` (type `/boost` + `Enter`) to collaborate on a solution.** Any scope expansion or conflict requires a fresh `/approve`.
 
 ## 3. Clickable Menus for `/handoff`, `/compact`, 4-Level Context Meter & Bug Reminders
-- **4-Level Memory Context Usage Meter (real tokens from `transcript.jsonl` via `context-usage-meter` hook + optional `sidecar://context-meter/context_bar/` Context & Quota Pie-Chart pane):**
+- **4-Level Context Memory Usage Meter (real tokens from `transcript.jsonl` via `context-usage-meter` hook + optional `sidecar://context-meter/context_bar/` Context & Quota Pie-Chart pane):**
   - 🟢 **Green (`< 45%` and `< 450K`)**: normal — renders a zero-token inline bar via `metadata.user_markdown`.
   - 🟡 **Yellow (`>= 45%` or `>= 450K`, `< 60%`)**: **warning approaching orange** — debounced alert prompts `@lead` to offer clickable `/handoff`.
   - 🟠 **Orange (`>= 60%`, `< 80%`)**: **orange threshold** — prompts `/handoff` or native `/compact`.

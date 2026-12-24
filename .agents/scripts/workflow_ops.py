@@ -99,6 +99,8 @@ IGNORED_SCAN_DIRS = {
 }
 WORKFLOW_OWNED_TOP_FILES = {
     "AGENTS.md",
+    "QUICK_GUIDE_EN.md",
+    "QUICK_GUIDE_TH.md",
     "MANUAL_EN.md",
     "MANUAL_TH.md",
     "install.py",
@@ -2312,7 +2314,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     cu = subparsers.add_parser(
         "context-usage",
-        help="Show 4-level Memory Context Usage bar from transcript.jsonl (green/yellow/orange/red)",
+        help="Show 4-level Context Memory Usage bar from transcript.jsonl (green/yellow/orange/red)",
     )
     cu.add_argument("--transcript", default=None, help="Explicit path to transcript.jsonl")
     cu.add_argument("--conversation-id", default=None, help="Conversation ID to inspect")
@@ -2562,7 +2564,7 @@ def run_install_context_plugin(
     target.parent.mkdir(parents=True, exist_ok=True)
     shutil.copytree(src, target, dirs_exist_ok=True)
     print(f"[Plugin Installed] {target}")
-    print("Restart Antigravity once, then open the 'Memory Context Usage' tab in the side pane.")
+    print("Restart Antigravity once, then open the 'Context Memory Usage' tab in the side pane.")
     return target
 
 
