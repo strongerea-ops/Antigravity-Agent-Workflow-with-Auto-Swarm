@@ -105,6 +105,8 @@ WORKFLOW_OWNED_TOP_FILES = {
     ".gitignore",
     "LICENSE",
 }
+STARTER_KIT_DOC_FILES = {"README.md", "CHANGELOG.md", "CONTRIBUTING.md"}
+STARTER_KIT_DOC_MARKER = "Antigravity Agent Workflow with Auto-Swarm"
 AUTO_FEATURE_KEYS: Tuple[str, ...] = (
     "auto_swarm",
     "auto_boost",
@@ -1266,12 +1268,21 @@ def _parse_pyproject_basic(pyproject_path: Path) -> Tuple[str, str, List[str]]:
     return name, desc, deps
 
 
+def _is_starter_kit_doc(path: Path) -> bool:
+    if path.name not in STARTER_KIT_DOC_FILES:
+        return False
+    try:
+        with path.open("r", encoding="utf-8", errors="replace") as fh:
+            head = fh.read(1024)
+    except OSError:
+        return False
+    return STARTER_KIT_DOC_MARKER in head
+
+
 def _extract_readme_summary(readme_path: Path) -> str:
-    if not readme_path.is_file() or readme_path.is_symlink():
+    if not readme_path.is_file() or readme_path.is_symlink() or _is_starter_kit_doc(readme_path):
         return ""
     text = readme_path.read_text(encoding="utf-8", errors="replace")
-    if "Antigravity Agent Workflow with Auto-Swarm" in text[:400]:
-        return ""
     in_code = False
     for raw_line in text.splitlines()[:80]:
         line = raw_line.strip()
@@ -1298,7 +1309,11 @@ def scan_project(repo_root: Optional[Path] = None) -> Dict[str, Any]:
             if entry.name not in IGNORED_SCAN_DIRS and not entry.name.startswith("."):
                 top_dirs.append(entry.name)
         elif entry.is_file():
-            if entry.name not in WORKFLOW_OWNED_TOP_FILES and not entry.name.startswith("."):
+            if (
+                entry.name not in WORKFLOW_OWNED_TOP_FILES
+                and not entry.name.startswith(".")
+                and not _is_starter_kit_doc(entry)
+            ):
                 top_files.append(entry.name)
 
     existing_project = bool(top_dirs or top_files)
@@ -1324,7 +1339,7 @@ def scan_project(repo_root: Optional[Path] = None) -> Dict[str, Any]:
                 if depth < 3:
                     stack_walk.append((item, depth + 1))
             elif item.is_file():
-                if depth == 0 and item.name in WORKFLOW_OWNED_TOP_FILES:
+                if depth == 0 and (item.name in WORKFLOW_OWNED_TOP_FILES or _is_starter_kit_doc(item)):
                     continue
                 scanned_files += 1
                 ext = item.suffix.lower()

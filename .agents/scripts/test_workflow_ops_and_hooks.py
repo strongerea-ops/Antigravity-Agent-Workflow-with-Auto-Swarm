@@ -318,6 +318,52 @@ class TestWorkflowOps(unittest.TestCase):
             idempotent = workflow_ops.run_scan_project(apply=True, repo_root=root)
             self.assertEqual(idempotent["updated_files"], [])
 
+    def test_starter_kit_docs_not_flagged_as_existing_project_but_user_readme_is(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".agents" / "ck").mkdir(parents=True)
+            (root / "AGENTS.md").write_text(
+                "# {{PROJECT_NAME}}\nLang: {{CHAT_AND_ARTIFACTS_LANGUAGE}}\n",
+                encoding="utf-8",
+            )
+            (root / "README.md").write_text(
+                "# Antigravity Agent Workflow with Auto-Swarm\nStarter overview.\n",
+                encoding="utf-8",
+            )
+            (root / "CHANGELOG.md").write_text(
+                "# Changelog — Antigravity Agent Workflow with Auto-Swarm\n",
+                encoding="utf-8",
+            )
+            (root / "CONTRIBUTING.md").write_text(
+                "# Contributing to Antigravity Agent Workflow with Auto-Swarm\n",
+                encoding="utf-8",
+            )
+            (root / ".agents" / "ck" / "context.json").write_text(
+                json.dumps({"active_objective": "Init", "status": "TEMPLATE_READY"}) + "\n",
+                encoding="utf-8",
+            )
+
+            self.assertFalse(workflow_hooks._has_existing_project_files(root))
+            start_msg = workflow_hooks.handle_session_start({}, repo_root=root)["injectSteps"][0]["systemMessage"]["systemMessage"]
+            self.assertNotIn("[Existing Project Detected]", start_msg)
+
+            starter_scan = workflow_ops.scan_project(repo_root=root)
+            self.assertFalse(starter_scan["existing_project"])
+            self.assertEqual(starter_scan["scanned_files"], 0)
+
+            (root / "README.md").write_text(
+                "# Customer Portal Docs\nInternal product handbook for customer portal.\n",
+                encoding="utf-8",
+            )
+            self.assertTrue(workflow_hooks._has_existing_project_files(root))
+            user_msg = workflow_hooks.handle_session_start({}, repo_root=root)["injectSteps"][0]["systemMessage"]["systemMessage"]
+            self.assertIn("[Existing Project Detected]", user_msg)
+
+            user_scan = workflow_ops.scan_project(repo_root=root)
+            self.assertTrue(user_scan["existing_project"])
+            self.assertEqual(user_scan["scanned_files"], 1)
+            self.assertIn("Internal product handbook", user_scan["project_objective"])
+
     def test_log_turn_and_rolling_15_checkpoints(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -10,6 +10,13 @@
 
 All notable changes to **Antigravity Agent Workflow with Auto-Swarm** are documented in this file in reverse chronological order.
 
+### [v1.13.1] — 2026-12-24 — Starter-Kit Doc Signature Filter for Existing-Project Detection (`workflow_hooks.py` & `workflow_ops.py`)
+
+#### Fixed
+- **Starter-Kit Self-Detection False Positive (`workflow_hooks.py`, `workflow_ops.py`, `test_workflow_ops_and_hooks.py`):** Added a bounded `1,024`-byte header signature check (`_is_starter_kit_doc()`) so the starter repository's own `README.md`, `CHANGELOG.md`, and `CONTRIBUTING.md` are no longer falsely flagged as existing project files by `SessionStart` (`[Existing Project Detected]`) or `workflow_ops.py scan-project`, while still accurately detecting real user repositories whose root contains their own `README.md`. Added regression test coverage (`37` unit tests total).
+
+---
+
 ### [v1.13.0] — 2026-12-24 — Gated Tier 2 Swarm Pool, Conditional Swarm Trigger Criteria & Existing-Project Auto-Scanner (`scan-project`)
 
 #### Added
@@ -193,6 +200,13 @@ All notable changes to **Antigravity Agent Workflow with Auto-Swarm** are docume
 ## ภาษาไทย
 
 บันทึกการเปลี่ยนแปลงสำคัญทั้งหมดของโปรเจกต์ **Antigravity Agent Workflow with Auto-Swarm** เรียงจากรุ่นล่าสุดลงไปครับ
+
+### [v1.13.1] — 2026-12-24 — กรองเอกสารของตัว Starter Kit ในระบบตรวจจับโปรเจกต์เดิม (`workflow_hooks.py` & `workflow_ops.py`)
+
+#### แก้ไข (Fixed)
+- **แก้การตรวจจับเท็จในตัว Starter Repo เอง (`workflow_hooks.py`, `workflow_ops.py`, `test_workflow_ops_and_hooks.py`):** เพิ่มตัวตรวจลายเซ็นหัวไฟล์แบบจำกัดขนาด (`_is_starter_kit_doc()`, อ่านสูงสุด `1,024` ไบต์) เพื่อไม่ให้ `SessionStart` (`[Existing Project Detected]`) และ `workflow_ops.py scan-project` นับไฟล์ `README.md`, `CHANGELOG.md`, `CONTRIBUTING.md` ของชุดคิทเองว่าเป็นโปรเจกต์เดิม ขณะที่ยังคงตรวจจับโปรเจกต์จริงที่มี `README.md` ของผู้ใช้ได้แม่นยำตามปกติ พร้อมเพิ่มเคสทดสอบยืนยัน (รวม `37` เคส)
+
+---
 
 ### [v1.13.0] — 2026-12-24 — กั้น Tier 2 Swarm Pool ใต้ `auto_swarm`, เงื่อนไขกระตุ้น Swarm แบบกำหนดเอง และเครื่องมือสแกนโปรเจกต์เดิม (`scan-project`)
 

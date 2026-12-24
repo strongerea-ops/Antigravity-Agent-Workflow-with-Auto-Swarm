@@ -456,6 +456,19 @@ SWARM_POOL_DESCRIPTIONS: Dict[str, str] = {
 }
 EXISTING_PROJECT_IGNORED_DIRS = {".git", ".agents", "artifacts", "backup", "__pycache__"}
 EXISTING_PROJECT_IGNORED_FILES = {"AGENTS.md", "MANUAL_EN.md", "MANUAL_TH.md", "install.py", ".gitignore", "LICENSE"}
+STARTER_KIT_DOC_FILES = {"README.md", "CHANGELOG.md", "CONTRIBUTING.md"}
+STARTER_KIT_DOC_MARKER = "Antigravity Agent Workflow with Auto-Swarm"
+
+
+def _is_starter_kit_doc(path: Path) -> bool:
+    if path.name not in STARTER_KIT_DOC_FILES:
+        return False
+    try:
+        with path.open("r", encoding="utf-8", errors="replace") as fh:
+            head = fh.read(1024)
+    except OSError:
+        return False
+    return STARTER_KIT_DOC_MARKER in head
 
 
 def _has_existing_project_files(repo_root: Path) -> bool:
@@ -465,7 +478,11 @@ def _has_existing_project_files(repo_root: Path) -> bool:
                 continue
             if entry.is_dir() and entry.name not in EXISTING_PROJECT_IGNORED_DIRS:
                 return True
-            if entry.is_file() and entry.name not in EXISTING_PROJECT_IGNORED_FILES:
+            if (
+                entry.is_file()
+                and entry.name not in EXISTING_PROJECT_IGNORED_FILES
+                and not _is_starter_kit_doc(entry)
+            ):
                 return True
     except OSError:
         return False
