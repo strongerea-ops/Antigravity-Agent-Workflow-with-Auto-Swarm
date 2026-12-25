@@ -17,7 +17,7 @@ Proactively suggest `auto-learn` (via a clickable `ask_question` choice at task 
 ## 2. 4-Step Auto-Learn Procedure (Cheapest Effective Guard First)
 1. **Classify the Lesson (`3` Modes + Solution Archive):**
    - **Mode 1 — Automated Test / Linter *(Preferred for deterministic rules)*:** Add a regression test in `{{TEST_DIR}}` / `.agents/scripts/test_*.py` or a check in `verify_workflow.py` / `workflow_hooks.py`.
-   - **Mode 2 — Draft / Update Rule (`Rule Draft`):** Prefer task-scoped `.agents/rules/*.md` (keep `AGENTS.md` $\le 8,000$ bytes for always-loaded essentials only).
+   - **Mode 2 — Draft / Update Rule (`Rule Draft`):** Prefer task-scoped `.agents/rules/*.md` (keep `AGENTS.md` $\le 10,000$ bytes for always-loaded essentials only).
    - **Mode 3 — Draft New Skill (`New Skill Scaffold`):** Draft `.agents/skills/<slug>/SKILL.md` (`name` matching folder, valid `description`, `<= 300` lines) plus the required agent YAML `skills:` registration (preventing `orphan_skills`) and `.agents/rules/rules.md` index link.
    - **Solution / Lesson Record (`artifacts/solutions/` or `artifacts/Lessons/`):** Store deep troubleshooting context outside always-loaded rules.
 2. **Check Existing Files & Harness First (Zero Redundancy & Zero Conflict):**
@@ -26,4 +26,4 @@ Proactively suggest `auto-learn` (via a clickable `ask_question` choice at task 
    - Never silently modify `AGENTS.md`, `.agents/rules/`, `.agents/skills/`, or `.agents/agents/`.
    - Present a concise **Auto-Learn Proposal** (selected mode, target files, exact drafted content, recurrence prevention rationale, conflict/redundancy check) and call `ask_question` in the same turn (`Approve & apply Auto-Learn update (/approve) (Recommended)` / `Adjust wording` / `Skip for now`).
 4. **Backup, Apply & Verify (Post-`/approve` Only):**
-   - Run Pre-Action Backup (`workflow_ops.py backup`), apply the minimal approved edit, verify `verify_workflow.py` (`Exit 0`) and `AGENTS.md <= 8,000` bytes, and record the update via `workflow_ops.py log-turn`.
+   - Run Pre-Action Backup (`workflow_ops.py backup`), apply the minimal approved edit, verify `verify_workflow.py` (`Exit 0`) and `AGENTS.md <= 10,000` bytes, and record the update via `workflow_ops.py log-turn`.

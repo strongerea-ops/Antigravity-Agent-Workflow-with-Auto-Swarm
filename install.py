@@ -20,7 +20,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, List, Optional, Tuple
 
-REPO_VERSION = "v1.14.1"
+REPO_VERSION = "v1.14.2"
 REPO_ZIP_URL = (
     "https://github.com/strongerea-ops/"
     f"Antigravity-Agent-Workflow-with-Auto-Swarm/archive/refs/tags/{REPO_VERSION}.zip"
@@ -80,8 +80,20 @@ def _is_link_or_junction(path: Path, expected_root: Optional[Path] = None) -> bo
     if path.is_symlink():
         return True
     isjunction = getattr(os.path, "isjunction", None)
-    if isjunction is not None and isjunction(path):
-        return True
+    if isjunction is not None:
+        try:
+            if isjunction(path):
+                return True
+        except OSError:
+            pass
+    if os.name == "nt":
+        try:
+            st = os.lstat(path)
+            reparse = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+            if bool(getattr(st, "st_file_attributes", 0) & reparse):
+                return True
+        except OSError:
+            pass
     if expected_root is not None and path.exists():
         try:
             path.resolve().relative_to(expected_root.resolve())
@@ -90,8 +102,8 @@ def _is_link_or_junction(path: Path, expected_root: Optional[Path] = None) -> bo
     return False
 
 
-def _merge_directory_missing(src_dir: Path, dst_dir: Path) -> None:
-    if _is_link_or_junction(dst_dir):
+def _merge_directory_missing(src_dir: Path, dst_dir: Path, expected_root: Optional[Path] = None) -> None:
+    if _is_link_or_junction(dst_dir, expected_root=expected_root):
         raise ValueError(f"Refusing to install into symlink/junction directory: {dst_dir}")
     dst_dir.mkdir(parents=True, exist_ok=True)
     dst_root = dst_dir.resolve()
@@ -119,7 +131,12 @@ def _merge_directory_missing(src_dir: Path, dst_dir: Path) -> None:
 
 
 def _remove_path_safe(path: Path) -> None:
-    if path.is_symlink() or not path.is_dir():
+    if _is_link_or_junction(path):
+        if path.is_dir() and not path.is_symlink():
+            path.rmdir()
+        else:
+            path.unlink()
+    elif not path.is_dir():
         path.unlink()
     else:
         shutil.rmtree(path)
@@ -877,7 +894,7 @@ def install_from_zip_bytes(
         source_root = _find_extracted_root(extract_dir)
         new_wf_name, new_version = _read_workflow_metadata(source_root)
 
-        if upgrade:
+        if upgrade or force:
             _preflight_upgrade_target(target_dir, source_root)
             if conflicts:
                 backup_dir = _create_upgrade_backup(target_dir, source_root)
@@ -890,11 +907,11 @@ def install_from_zip_bytes(
                 if not src.exists():
                     continue
                 if item in MERGE_ONLY_ITEMS and src.is_dir():
-                    if dst.is_symlink():
-                        raise ValueError(f"Refusing to install into symlinked {item}/ directory: {dst}")
+                    if _is_link_or_junction(dst, expected_root=target_dir):
+                        raise ValueError(f"Refusing to install into symlink/junction {item}/ directory: {dst}")
                     if dst.exists() and not dst.is_dir():
                         raise ValueError(f"Existing non-directory path conflicts with {item}/: {dst}")
-                    _merge_directory_missing(src, dst)
+                    _merge_directory_missing(src, dst, expected_root=target_dir)
                     copied.append(item)
                     continue
                 if upgrade and item == "AGENTS.md":
@@ -925,10 +942,11 @@ def install_from_zip_bytes(
             added_ignores = update_gitignore(target_dir)
             patched_hooks = adjust_hooks_python(target_dir)
         except Exception:
-            if upgrade and backup_dir is not None:
+            if (upgrade or force) and backup_dir is not None:
                 _restore_upgrade_backup(target_dir, backup_dir)
+                label = "Upgrade" if upgrade else "Force Install"
                 print(
-                    f"[Upgrade Rolled Back] Restored pre-upgrade snapshot from "
+                    f"[{label} Rolled Back] Restored pre-operation snapshot from "
                     f"{backup_dir.relative_to(target_dir).as_posix()} after error."
                 )
             raise
@@ -1075,7 +1093,25 @@ def main(argv: Optional[List[str]] = None) -> int:
         help="Clean overwrite of existing AGENTS.md, .agents/, QUICK_GUIDE_*.md, and MANUAL_*.md (preserves existing files in artifacts/)",
     )
     parser.add_argument("--skip-verify", action="store_true", help="Skip post-install verify_workflow.py check")
+    parser.add_argument(
+        "--allow-unverified-scripts",
+        action="store_true",
+        help="Allow executing extracted post-install/upgrade scripts when using a custom --url without --sha256",
+    )
     args = parser.parse_args(argv)
+
+    is_custom_unverified = args.url != REPO_ZIP_URL and not args.sha256 and not args.allow_unverified_scripts
+    if is_custom_unverified and args.upgrade:
+        raise ValueError(
+            "Refusing --upgrade from custom --url without --sha256 (pass --sha256 or --allow-unverified-scripts)."
+        )
+    effective_skip_verify = args.skip_verify or is_custom_unverified
+    if is_custom_unverified and not args.skip_verify:
+        print(
+            "[Security] Custom --url provided without --sha256: skipping automatic execution of extracted verify_workflow.py "
+            "(pass --sha256 or --allow-unverified-scripts to run it).",
+            file=sys.stderr,
+        )
 
     zip_bytes = download_zip(args.url, expected_sha256=args.sha256)
     return install_from_zip_bytes(
@@ -1083,7 +1119,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         target_dir=Path(args.target),
         force=args.force,
         upgrade=args.upgrade,
-        skip_verify=args.skip_verify,
+        skip_verify=effective_skip_verify,
         expected_sha256=args.sha256,
     )
 

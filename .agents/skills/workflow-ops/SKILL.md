@@ -40,7 +40,7 @@ description: "O(1) session rehydration, Rolling 15 Checkpoints (/ck), new-window
 
 ## 4. Workflow Self-Audit & Refactoring (`/refactor-agents`)
 - Audit `AGENTS.md`, `.agents/rules/*.md`, `.agents/agents/*.md`, `.agents/skills/*/SKILL.md`, `.agents/hooks.json`, and manuals for conflicts, stale model pools/thresholds, broken links, or duplicated rules without mutating application core code.
-- Keep `AGENTS.md` `<= 8,000` bytes (target `4.5–7.5 KB`), every `SKILL.md` `<= 300` lines, 10-element agent YAML schemas valid, and confirm clean verification via `python .agents/scripts/workflow_ops.py inspect --mode quick` (`Exit 0`).
+- Keep `AGENTS.md` `<= 10,000` bytes (target `4.5–9.5 KB`), every `SKILL.md` `<= 300` lines, 10-element agent YAML schemas valid, and confirm clean verification via `python .agents/scripts/workflow_ops.py inspect --mode quick` (`Exit 0`).
 
 ## 5. Essential CLI Operations
 ```bash

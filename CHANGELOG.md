@@ -10,6 +10,20 @@
 
 All notable changes to **Antigravity Agent Workflow with Auto-Swarm** are documented in this file in reverse chronological order.
 
+### [v1.14.2] — 2026-12-25 — Parallel Guardrails, 10KB `AGENTS.md` Budget & Comprehensive Security Hardening
+
+#### Added & Changed
+- **Parallel Guardrails (`rules.md` §4 & `lead.md`):** Added `3` hard red lines while letting the AI choose Parallel Tool Calls vs. Sub-agents per Triage: `(1)` max `3` parallel `invoke_subagent` calls per turn (`Concurrency Cap`), `(2)` no simultaneous edits to the same file/tightly coupled modules (`No Write Collisions`), and `(3)` force sequential execution on dependencies or stateful mutations (`Sequential Override`), preserving Role Separation.
+- **Expanded `AGENTS.md` Lean Budget (`8,000` -> `10,000` bytes):** Updated `AGENTS_MD_BYTE_BUDGET = 10000` in `verify_workflow.py` and synced across `AGENTS.md`, `.agents/rules/`, `.agents/skills/`, `MANUAL_EN.md`, and `MANUAL_TH.md` (target `4.5–9.5 KB`).
+
+#### Fixed & Hardened
+- **Python Placeholder Injection & Top-Level `await` Syntax Gate (`workflow_ops.py`):** Escaped placeholder values written into `.py` files (`_escape_placeholder_for_file`) and validated compiled Python syntax before writing (`_validate_python_syntax_if_py`, enabling `ast.PyCF_ALLOW_TOP_LEVEL_AWAIT` for `.agents/workflows/*.py`), plus filtered symlinks/junctions in `_placeholder_target_files()`.
+- **`PreToolUse` Bypass, Case-Insensitive Path & Fail-Closed Hardening (`workflow_hooks.py`):** Closed `run_command` bypasses (`git.exe`, `& "git"`, compact `-C`/`-c`/`-p`/`-P`/`--attr-source`, `-bevil`/`-cevil`, `git reset HEAD --hard`, `git checkout .`, quoted git subcommands, `cmd /c`/`$(...)` `git branch` wrappers, `Push-Location`/piped `artifacts/` deletes, and shell `hooks.json` mutations); added `.casefold()` on Windows/macOS, Windows NTFS junction detection on backup roots, fail-closed `sha256` & `FORBIDDEN_COMMAND_PATTERNS` `re.error` handling, and top-level `PreToolUse` exception catch.
+- **NTFS Junction & Prune/Force-Install Safety (`workflow_ops.py`, `install.py`, `verify_workflow.py`):** Hardened `_parse_backup_utc` (`lstat` for broken symlinks), `_remove_entry_safe`, and `run_prune` (timestamp/`manifest.json` entries only); added Python 3.10–3.11 Windows reparse-point junction checks, preflight + automatic rollback for `install.py --force`, unverified custom `--url` script-execution guard (`--allow-unverified-scripts`), and null-byte/invalid-link safety in `verify_workflow.py`.
+- **Regression Tests (`test_workflow_ops_and_hooks.py` — `46` tests):** Added security regression coverage for `.py` escaping, `project_fanout.py` top-level `await`, safe pruning, `PreToolUse` bypasses, casefold protection, fail-closed regex/null-byte/no-SHA checks, and custom-URL `--upgrade` blocking.
+
+---
+
 ### [v1.14.1] — 2026-12-25 — Updated EN/TH Hub-and-Spoke Flowcharts, Session `scratch/` Allowlist & Missing `ask_question` Guard
 
 #### Added & Changed
@@ -256,6 +270,20 @@ All notable changes to **Antigravity Agent Workflow with Auto-Swarm** are docume
 ## ภาษาไทย
 
 บันทึกการเปลี่ยนแปลงสำคัญทั้งหมดของโปรเจกต์ **Antigravity Agent Workflow with Auto-Swarm** เรียงจากรุ่นล่าสุดลงไปครับ
+
+### [v1.14.2] — 2026-12-25 — เพิ่ม Parallel Guardrails 3 ข้อ, ขยายเพดาน `AGENTS.md` 10KB & ขันน็อตความปลอดภัยครบชุด
+
+#### เพิ่มเติมและเปลี่ยนแปลง (Added & Changed)
+- **Parallel Guardrails 3 ข้อ (`rules.md` §4 & `lead.md`):** ปล่อย AI เลือกใช้ Parallel Tool Calls vs Sub-agent เองตาม Triage โดยล็อกเฉพาะเส้นแดง 3 ข้อ: `(1)` `invoke_subagent` คู่ขนานไม่เกิน `3` ตัว/เทิร์น, `(2)` ห้ามแก้ไฟล์เดียวกัน/โมดูลผูกกันพร้อมกัน, และ `(3)` บังคับทำตามลำดับเมื่อมี Dependency หรือ Stateful Mutation (คง Role Separation)
+- **ขยายเพดาน `AGENTS.md` (`8,000` -> `10,000` bytes):** ปรับ `AGENTS_MD_BYTE_BUDGET = 10000` ใน `verify_workflow.py` และซิงค์ครบทุกจุดใน `AGENTS.md`, `.agents/rules/`, `.agents/skills/`, `MANUAL_EN.md`, และ `MANUAL_TH.md` (ช่วงเป้าหมาย `4.5–9.5 KB`)
+
+#### แก้ไขและขันน็อตความปลอดภัย (Fixed & Hardened)
+- **ปิด Placeholder Injection ในไฟล์ `.py` & รองรับ Top-Level `await` (`workflow_ops.py`):** Escape ค่าก่อนแทนลงไฟล์ `.py` (`_escape_placeholder_for_file`) และตรวจ Syntax ด้วย `compile()` ก่อนเขียน (`_validate_python_syntax_if_py` พร้อม `ast.PyCF_ALLOW_TOP_LEVEL_AWAIT` สำหรับ `.agents/workflows/*.py`) รวมถึงกรอง Symlink/Junction ใน `_placeholder_target_files()`
+- **อุดช่องโหว่ `PreToolUse`, Case-Insensitive Path & Fail-Closed (`workflow_hooks.py`):** ปิดช่องโหว่ `run_command` (`git.exe`, `& "git"`, `-C`/`-c`/`-p`/`-P`/`--attr-source`, `-bevil`/`-cevil`, `git reset HEAD --hard`, `git checkout .`, quoted git subcommands, `cmd /c`/`$(...)` `git branch` wrappers, `Push-Location`/piped `artifacts/` delete และ shell แก้/ลบ `hooks.json`); เพิ่ม `.casefold()` บน Windows/macOS, ตรวจ Windows NTFS Junction บนโฟลเดอร์ Backup, บังคับ `sha256` และคืน `deny` แบบ Fail-Closed เมื่อ `FORBIDDEN_COMMAND_PATTERNS` มี `re.error` หรือเกิด Exception
+- **ความปลอดภัย NTFS Junction, Prune & `install.py --force` (`workflow_ops.py`, `install.py`, `verify_workflow.py`):** ใช้ `lstat()` กันแครชจาก Broken Symlink, จำกัด `run_prune` เฉพาะโฟลเดอร์ Backup ที่มี Timestamp/`manifest.json`, เพิ่มการตรวจ Windows Reparse Point (Python 3.10–3.11), เพิ่ม Preflight + Automatic Rollback ให้ `install.py --force`, ป้องกันการรันสคริปต์อัตโนมัติจาก custom `--url` ที่ไม่มี `--sha256` (`--allow-unverified-scripts`), และกันแครชจาก null byte/invalid link ใน `verify_workflow.py`
+- **ชุดทดสอบ Regression (`test_workflow_ops_and_hooks.py` — `46` เคส):** เพิ่มชุดทดสอบครอบคลุม `.py` escaping, `project_fanout.py` top-level `await`, safe prune, `PreToolUse` bypasses, casefold protection, fail-closed regex/null-byte/no-SHA และการบล็อก custom-URL `--upgrade`
+
+---
 
 ### [v1.14.1] — 2026-12-25 — อัปเดตแผนภาพ Flowchart EN/TH แบบ Hub-and-Spoke, อนุญาต Session `scratch/` & ตัวตรวจลืม `ask_question`
 

@@ -329,7 +329,7 @@
 ### 6.3 วิธีเพิ่มกฎใหม่ (Rules)
 
 ยึดหลัก **Progressive Disclosure** (เขียนกฎครั้งเดียวให้ถูกที่ ห้ามก๊อปปี้ข้อความซ้ำหลายไฟล์):
-- **กฎสากลที่ต้องใช้ทุกเทิร์น:** เพิ่ม `1` ข้อย่อยสั้นๆ ใน [AGENTS.md](./AGENTS.md) (§2 หรือ §3) โดยคุมขนาด `AGENTS.md` ให้ `<= 8,000` bytes (หรือแยกกฎละเอียดไว้ใน `.agents/rules/*.md` รวมถึง [ai-safety-guardrails.md](./.agents/rules/ai-safety-guardrails.md))
+- **กฎสากลที่ต้องใช้ทุกเทิร์น:** เพิ่ม `1` ข้อย่อยสั้นๆ ใน [AGENTS.md](./AGENTS.md) (§2 หรือ §3) โดยคุมขนาด `AGENTS.md` ให้ `<= 10,000` bytes (หรือแยกกฎละเอียดไว้ใน `.agents/rules/*.md` รวมถึง [ai-safety-guardrails.md](./.agents/rules/ai-safety-guardrails.md))
 - **กฎรายละเอียดเฉพาะงาน:** เพิ่มในไฟล์ที่ตรงหมวดใต้ `.agents/rules/`:
   - [coding-and-safety.md](./.agents/rules/coding-and-safety.md) — สุขอนามัยโค้ด, ขอบเขตความเสียหาย, Backup/Rollback
   - [commands-and-tools.md](./.agents/rules/commands-and-tools.md) — คำสั่ง CLI, ฮุค, การดูแล `artifacts/` และ `backup/`

@@ -2046,6 +2046,116 @@ class TestSecurityAndHardeningRegressions(unittest.TestCase):
             ok = workflow_hooks.handle_context_meter(payload, phase="post-invocation")
             self.assertEqual(ok, {})
 
+    def test_security_regressions_u5_u8_py_escape_prune_bypasses_and_installer(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "repo"
+            (root / ".agents" / "scripts").mkdir(parents=True)
+            (root / ".agents" / "workflows").mkdir(parents=True)
+            (root / ".agents" / "ck").mkdir(parents=True)
+            (root / "backup" / "repo").mkdir(parents=True)
+            (root / "backup" / "repo" / "keep.txt").write_text("keep\n", encoding="utf-8")
+            (root / ".agents" / "ck" / "context.json").write_text(
+                json.dumps({"protected_prefixes": ["src/"]}),
+                encoding="utf-8",
+            )
+            (root / ".agents" / "scripts" / "workflow_hooks.py").write_text(
+                (TEMPLATE_ROOT / ".agents" / "scripts" / "workflow_hooks.py").read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
+            (root / ".agents" / "workflows" / "project_fanout.py").write_text(
+                (TEMPLATE_ROOT / ".agents" / "workflows" / "project_fanout.py").read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
+
+            workflow_ops.run_set_placeholders(
+                pairs=[("FORBIDDEN_COMMAND_REGEX", r'\brm\s+-rf\b|"evil"')],
+                repo_root=root,
+                create_backup=False,
+            )
+            hooks_src = (root / ".agents" / "scripts" / "workflow_hooks.py").read_text(encoding="utf-8")
+            compile(hooks_src, "workflow_hooks.py", "exec")
+            self.assertIn(r'\\brm\\s+-rf\\b|\"evil\"', hooks_src)
+
+            prune_res = workflow_ops.run_prune(keep_days=0, apply=True, repo_root=root, quiet_if_empty=True)
+            self.assertEqual(prune_res["deleted_backups"], [])
+            self.assertTrue((root / "backup" / "repo" / "keep.txt").is_file())
+
+            for bypass_cmd in (
+                "git.exe reset --hard",
+                '& "git" reset HEAD --hard',
+                "git -C. reset --hard",
+                "git checkout -qb evil",
+                "git checkout .",
+                "Push-Location artifacts; rm *.md",
+                "Remove-Item -Recurse artifacts*",
+                "Set-Content .agents/hooks.json '{}'",
+            ):
+                res = workflow_hooks.handle_pre_tool(
+                    {"toolCall": {"name": "run_command", "args": {"CommandLine": bypass_cmd}}},
+                    repo_root=root,
+                )
+                self.assertEqual(res["decision"], "deny", f"Expected deny for: {bypass_cmd}")
+
+            if os.name == "nt" or sys.platform == "darwin":
+                self.assertTrue(workflow_hooks._is_protected_path("Src/app.py", custom_prefixes=("src/",)))
+                self.assertTrue(workflow_hooks._is_protected_path(".agents/HOOKS.JSON"))
+                self.assertTrue(workflow_hooks._is_workflow_path(".agents/HOOKS.JSON"))
+
+            if _has_workflow_installer():
+                if str(TEMPLATE_ROOT) not in sys.path:
+                    sys.path.insert(0, str(TEMPLATE_ROOT))
+                import install as wf_install
+
+                with self.assertRaises(ValueError):
+                    wf_install.main(["--url", "https://example.com/custom.zip", "--upgrade", "--target", str(root)])
+
+            null_res = workflow_hooks.handle_pre_tool(
+                {"toolCall": {"name": "write_file", "args": {"Path": "AGENTS.md\x00.txt"}}},
+                repo_root=root,
+            )
+            self.assertEqual(null_res["decision"], "deny")
+
+            bad_re = workflow_hooks.handle_pre_tool(
+                {"toolCall": {"name": "run_command", "args": {"CommandLine": "echo ok"}}},
+                repo_root=root,
+                forbidden_patterns=[("[unclosed", "bad")],
+            )
+            self.assertEqual(bad_re["decision"], "deny")
+
+            bdir_nosha = root / "backup" / "20261225T000000000001Z_nosha"
+            (bdir_nosha / "files").mkdir(parents=True)
+            (root / "AGENTS.md").write_text("# Root\n", encoding="utf-8")
+            (bdir_nosha / "files" / "AGENTS.md").write_text("# Root\n", encoding="utf-8")
+            (bdir_nosha / "manifest.json").write_text(
+                json.dumps({"files": {"AGENTS.md": {"status": "backed_up", "backup_file": "files/AGENTS.md"}}}),
+                encoding="utf-8",
+            )
+            self.assertFalse(workflow_hooks._has_today_backup("AGENTS.md", root, today_str="20261225"))
+
+            workflow_ops.run_set_placeholders(
+                pairs=[("WORKFLOW_TARGET_GLOB", "src/**/*.py")],
+                repo_root=root,
+                create_backup=False,
+            )
+            fanout_src = (root / ".agents" / "workflows" / "project_fanout.py").read_text(encoding="utf-8")
+            self.assertIn("src/**/*.py", fanout_src)
+
+            for adv_cmd in (
+                "Get-ChildItem artifacts -Recurse | Remove-Item -Force",
+                "Copy-Item evil.json .agents/hooks.json",
+                "Get-Item .agents/hooks.json | Move-Item -Destination evil.json",
+                'git "reset" "--hard"',
+                "git checkout -bevil",
+                "git -P rm -rf artifacts",
+                'cmd /c "git branch evil"',
+                "$(git branch evil)",
+            ):
+                res = workflow_hooks.handle_pre_tool(
+                    {"toolCall": {"name": "run_command", "args": {"CommandLine": adv_cmd}}},
+                    repo_root=root,
+                )
+                self.assertEqual(res["decision"], "deny", f"Expected deny for: {adv_cmd}")
+
 
 if __name__ == "__main__":
     unittest.main()

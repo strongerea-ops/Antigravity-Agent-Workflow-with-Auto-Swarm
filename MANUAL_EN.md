@@ -48,7 +48,7 @@ You do **not** need a programming background to use this workflow. It turns your
 
 | Mechanism | Enforcement Level | Actual Runtime Behavior |
 |---|---|---|
-| `AGENTS.md` `8,000`-byte lean budget & folder discovery | **Workflow Auditor + Antigravity App** | Enforced `<= 8,000` bytes by `verify_workflow.py` (55%+ smaller to save tokens every session; Antigravity itself truncates at 24 KB). |
+| `AGENTS.md` `10,000`-byte lean budget & folder discovery | **Workflow Auditor + Antigravity App** | Enforced `<= 10,000` bytes by `verify_workflow.py` (lean budget to save tokens every session; Antigravity itself truncates at 24 KB). |
 | `SessionStart` language check, memory & bug check (`hooks.json`) | **Hook Script (Automatic)** | Runs `scripts/workflow_hooks.py session-start` (with working folder `.agents/`) to spot unfilled `{{CHAT_AND_ARTIFACTS_LANGUAGE}}`, load the latest checkpoint/handoff pointer, and remind you about unresolved `3–7` day bug reports. |
 | `PreToolUse` backup, Git & `artifacts/` guard | **Hook Script (Automatic)** | Blocks `edit_file`/`write_file` if today's backup is missing, blocks unauthorized Git branch creation (`checkout -b`, `switch -c`, `branch <name>`), blocks destructive Git (`reset --hard`, `clean -f`, `checkout -- .`), blocks commands that delete `artifacts/`, and evaluates custom forbidden patterns. |
 | `PostToolUse` workflow health check (`last_alert.log`) | **Hook Script (Automatic)** | Runs `verify_workflow.audit_workspace()` after editing workflow files; writes or clears `.agents/ck/last_alert.log`. |
@@ -329,7 +329,7 @@ Gather the details below before filling in the blanks. Each item matches one of 
 ### 6.3 How to Add a New Rule
 
 Follow **Progressive Disclosure** (write each rule once in the right place — never duplicate paragraphs across files):
-- **Universal rule needed on every turn:** Add `1` concise bullet to [AGENTS.md](./AGENTS.md) (§2 or §3) while keeping `AGENTS.md` `<= 8,000` bytes (or put detailed rules in `.agents/rules/*.md`, including [ai-safety-guardrails.md](./.agents/rules/ai-safety-guardrails.md)).
+- **Universal rule needed on every turn:** Add `1` concise bullet to [AGENTS.md](./AGENTS.md) (§2 or §3) while keeping `AGENTS.md` `<= 10,000` bytes (or put detailed rules in `.agents/rules/*.md`, including [ai-safety-guardrails.md](./.agents/rules/ai-safety-guardrails.md)).
 - **Task-specific detailed rule:** Add it to the matching file under `.agents/rules/`:
   - [coding-and-safety.md](./.agents/rules/coding-and-safety.md) — code hygiene, blast radius, backup/rollback.
   - [commands-and-tools.md](./.agents/rules/commands-and-tools.md) — CLI tools, hooks, `artifacts/` & `backup/` hygiene.

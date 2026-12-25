@@ -1,7 +1,7 @@
 # Operational Rules — Task-Based & System Index
 
 > **Project:** `{{PROJECT_NAME}}`  
-> **Single Source of Truth:** Always-loaded core mandates live in [AGENTS.md](../../AGENTS.md) ($\le 8,000$ bytes).  
+> **Single Source of Truth:** Always-loaded core mandates live in [AGENTS.md](../../AGENTS.md) ($\le 10,000$ bytes).  
 > **How to Read:** Consult only the rule file(s) matching your current task instead of reading everything.
 
 | Task Nature | Rule File | When to Read |
@@ -14,7 +14,7 @@
 ---
 
 ## 1. Directory Map
-- `AGENTS.md` (Lean Root Index $\le 8,000$ bytes) | `MANUAL_EN.md` | `MANUAL_TH.md` | `{{SRC_DIR}}` (Source) | `{{TEST_DIR}}` (Tests)
+- `AGENTS.md` (Lean Root Index $\le 10,000$ bytes) | `MANUAL_EN.md` | `MANUAL_TH.md` | `{{SRC_DIR}}` (Source) | `{{TEST_DIR}}` (Tests)
 - `.agents/` — `agents/` (`5` Agents), `skills/` (`6` Skills), `rules/` (`5` files), `hooks.json`, `scripts/` (`workflow_ops.py`, `workflow_hooks.py`, `verify_workflow.py`, `test_workflow_ops_and_hooks.py`), `workflows/` (`project_fanout.py`), `templates/` (MCP + `profiles/{coding,visual-video,docs-data,all-in-one}.json`), `ck/` (`context.json`, `CONTEXT.md`, `HANDOFF.md`, `tasks.json`, `history/`)
 - `artifacts/` — User-managed reference records (**never auto-deleted**): `Conversations/`, `user-requirements/`, `blueprints/`, `project-memory/`, `diffs/`, `reviews/`, `handoffs/`, `comments/`, `bug-reports/`, `solutions/`, `Lessons/`, `agent-confession/`, `tools/` *(one-off scripts use Antigravity's session `scratch/`, never workspace `artifacts/scratch/`)*
 - `backup/` — `backup/YYYYMMDDTHHMMSSffffffZ_<topic>/` + `manifest.json` (`SHA-256`, **max `30` days** auto-pruned)
@@ -33,6 +33,7 @@
 
 ## 4. Triage (`Tier 0–2`), Swarm Safety & Core Directives
 - **3-Tier Auto Triage:** **Tier 0** (1–2 lines / `<= 3` reads); **Tier 1** (`1–10` files via `invoke_subagent` — trigger/suggest [auto-boost](../skills/auto-boost/SKILL.md) when enabled); **Tier 2** (only when `auto_features.auto_swarm=true` and `.agents/ck/context.json` `swarm_criteria` thresholds are met — default `>= 11` files or `>= 2` disjoint workstreams via `swarm`; multi-file read fan-outs via `run_workflow`).
+- **Parallel Guardrails (3 Hard Red Lines — let the AI choose Parallel Tool Calls vs. Sub-agents per Triage, but never violate):** (1) **Concurrency Cap:** spawn at most `3` parallel `invoke_subagent` calls per turn, (2) **No Write Collisions:** never allow `2` parallel sub-agents to edit the same file or tightly coupled modules simultaneously, (3) **Sequential Override:** force sequential execution when Step B depends on Step A's output/side effects or during stateful mutations (`backup` -> `edit` -> `test`, migrations) *(preserving Role Separation in `@builder`/`@verifier` and `auto-boost`)*.
 - **Swarm Workspace Isolation on Dirty Working Trees:** On uncommitted local changes, **never** use `workspace:"share"` (git worktree checks out `HEAD` and omits uncommitted edits). Use `workspace:"inherit"` with disjoint file ownership plus a consolidated Pre-Action Backup.
 - **4-Pillar Sync & Blueprints:** Architectural/workflow changes require a `U-ID` blueprint in `artifacts/blueprints/` and same-turn updates to `user-requirements/`, `project-memory/` (ADR), `Conversations/`, and `backup/`.
 

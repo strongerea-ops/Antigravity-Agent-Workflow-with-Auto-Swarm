@@ -37,8 +37,10 @@ SHA256_HEX_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]+")
 CMD_CHAIN_SPLIT_RE = re.compile(r"\s*(?:&&|\|\||[;&|\r\n])\s*")
 GIT_GLOBAL_PREFIX_RE = re.compile(
-    r"\bgit(?:\s+(?:-[Cc]\s+(?:\"[^\"]*\"|'[^']*'|\S+)"
-    r"|--(?:git-dir|work-tree|namespace|super-prefix|exec-path|config-env)(?:=(?:\"[^\"]*\"|'[^']*'|\S+)|\s+(?:\"[^\"]*\"|'[^']*'|\S+))"
+    r"(?:^|(?<=\s))(?:&\s*)?['\"]?(?:[A-Za-z0-9_.:/\\-]*[\\/])?git(?:\.exe)?['\"]?"
+    r"(?:\s+(?:-[Cc](?:\s+(?:\"[^\"]*\"|'[^']*'|\S+)|(?:\"[^\"]*\"|'[^']*'|\S+))"
+    r"|-[pP]\b"
+    r"|--(?:git-dir|work-tree|namespace|super-prefix|exec-path|config-env|attr-source)(?:=(?:\"[^\"]*\"|'[^']*'|\S+)|\s+(?:\"[^\"]*\"|'[^']*'|\S+))"
     r"|--(?:no-pager|paginate|bare|no-replace-objects|literal-pathspecs|glob-pathspecs|noglob-pathspecs|icase-pathspecs|no-optional-locks|no-advice)))*\s+",
     re.IGNORECASE,
 )
@@ -49,11 +51,11 @@ GIT_BRANCH_READONLY_FLAGS = {
     "--quiet", "-i", "--ignore-case", "--abbrev", "--no-abbrev",
 }
 CD_ARTIFACTS_RE = re.compile(
-    r"^(?:cd|set-location|sl|pushd)\s+(?:(?:-path|-literalpath|-p|-l)\s+)*['\"]?(?:\.[\\/])?artifacts(?:[\\/][^'\"]*)?['\"]?$",
+    r"^(?:cd|set-location|sl|pushd|push-location)\s+(?:(?:/d|-path|-literalpath|-p|-l)\s+)*(?:\"[^\"]*[\\/]?artifacts(?:[\\/][^\"]*)?\"|'[^']*[\\/]?artifacts(?:[\\/][^']*)?'|(?:(?:[A-Za-z]:)?[^\s'\"]*[\\/]|\.[\\/])?artifacts(?:[\\/][^\s'\"]*)?)$",
     re.IGNORECASE,
 )
 GENERIC_DELETE_CMD_RE = re.compile(
-    r"(?:\b(?:remove-item|rm|del|erase|rd|rmdir|ri)\b|(?:shutil\.rmtree|os\.remove|os\.unlink|\.unlink\s*\())",
+    r"(?:\b(?:remove-item|rm|del|erase|rd|rmdir|ri)\b|(?:shutil\.rmtree|os\.remove|os\.unlink|\.unlink\s*\()|\bxargs\b[^\n;|&]*\brm\b)",
     re.IGNORECASE,
 )
 
@@ -76,22 +78,22 @@ CONTEXT_MAX_SCAN_BYTES = 4 * 1024 * 1024
 CONTEXT_STATE_FILENAME = ".context_meter_state.json"
 
 BUILTIN_GIT_BRANCH_RE = re.compile(
-    r"\bgit\s+(?:checkout\s+(?:-[bB]|--orphan)\b|switch\s+(?:-[cC]|--create|--force-create)\b)",
+    r"\bgit\s+(?:checkout\s+(?:[^\n;|&]*\s)?(?:-[a-zA-Z]*[bB]\S*|--orphan\b)|switch\s+(?:[^\n;|&]*\s)?(?:-[a-zA-Z]*[cC]\S*|--create\b|--force-create\b))",
     re.IGNORECASE,
 )
 BUILTIN_DESTRUCTIVE_GIT_PATTERNS: Tuple[Tuple[re.Pattern[str], str], ...] = (
     (
-        re.compile(r"\bgit\s+(?:reset\s+--hard\b|clean\s+(?:[^\n;|&]*\s)?(?:-[a-zA-Z]*f|--force\b))", re.IGNORECASE),
+        re.compile(r"\bgit\s+(?:reset\s+(?:[^\n;|&]*\s)?--hard\b|clean\s+(?:[^\n;|&]*\s)?(?:-[a-zA-Z]*f|--force\b))", re.IGNORECASE),
         "Blocked: Destructive git reset --hard / git clean -f|--force is prohibited to protect existing user work.",
     ),
     (
-        re.compile(r"\bgit\s+(?:checkout(?:\s+\S+)?\s+--\s+\S+|restore\b)", re.IGNORECASE),
-        "Blocked: Destructive git checkout -- / git restore is prohibited to protect uncommitted work.",
+        re.compile(r"\bgit\s+(?:checkout(?:\s+[^\n;|&]*)?\s+--\s+\S+|checkout(?:\s+[^\n;|&]*)?\s+\.(?:\s|$)|restore\b)", re.IGNORECASE),
+        "Blocked: Destructive git checkout -- / git checkout . / git restore is prohibited to protect uncommitted work.",
     ),
 )
 BUILTIN_ARTIFACTS_DELETE_PATTERNS: Tuple[re.Pattern[str], ...] = (
     re.compile(
-        r"\b(?:remove-item|rm|del|erase|rd|rmdir|ri)\b[^\n;|&]*\bartifacts(?:[\\/]|$|\s|['\"])",
+        r"\b(?:remove-item|rm|del|erase|rd|rmdir|ri)\b[^\n;|&]*\bartifacts(?:[\\/*?]|$|\s|['\"])",
         re.IGNORECASE,
     ),
     re.compile(
@@ -99,13 +101,17 @@ BUILTIN_ARTIFACTS_DELETE_PATTERNS: Tuple[re.Pattern[str], ...] = (
         re.IGNORECASE,
     ),
     re.compile(
-        r"\bgit\s+rm\b[^\n;|&]*\bartifacts(?:[\\/]|$|\s|['\"])",
+        r"\bgit\s+rm\b[^\n;|&]*\bartifacts(?:[\\/*?]|$|\s|['\"])",
         re.IGNORECASE,
     ),
     re.compile(
         r"(?:shutil\.rmtree|os\.remove|os\.unlink|\.unlink\s*\()[^\n]*artifacts",
         re.IGNORECASE,
     ),
+)
+HOOKS_JSON_MUTATION_RE = re.compile(
+    r"(?:(?:\b(?:set-content|add-content|out-file|remove-item|clear-content|move-item|rename-item|copy-item|new-item|rm|del|erase|ri|mv|cp|tee)\b|>{1,2}\s*)[^\n]*hooks\.json\b|hooks\.json\b[^\n]*(?:\b(?:write_text|write_bytes|unlink|remove-item|move-item|rename-item|clear-content|rm|del|ri|set-content|out-file)\b|['\"][wa+]))",
+    re.IGNORECASE,
 )
 ASK_QUESTION_PROMPT_RE = re.compile(
     r"(?:กรุณาคลิกเลือก|คลิกเลือก(?:แนวทาง|ขอบเขต|ตัวเลือก|ด้านล่าง)|เลือกเพื่อดำเนินการต่อ|เลือกด้านล่าง|"
@@ -174,25 +180,28 @@ def _split_command_tokens(seg: str) -> List[str]:
 def _is_blocked_git_branch_cmd(norm_seg: str) -> bool:
     if BUILTIN_GIT_BRANCH_RE.search(norm_seg):
         return True
-    tokens = _split_command_tokens(norm_seg)
-    if len(tokens) < 3 or tokens[0].lower() != "git" or tokens[1].lower() != "branch":
-        return False
-    args = tokens[2:]
-    for tok in args:
-        low = tok.lower()
-        if low in ("-f", "--force", "-c", "--copy", "-m", "--move"):
+    for m in re.finditer(r"(?:^|[^A-Za-z0-9_])git\s+branch(?:\s+(.*))?$", norm_seg, re.IGNORECASE):
+        tail = (m.group(1) or "").strip().rstrip(")\"'`")
+        if not tail:
+            continue
+        args = _split_command_tokens(tail)
+        if not args:
+            continue
+        for tok in args:
+            low = tok.lower()
+            if low in ("-f", "--force", "-c", "--copy", "-m", "--move"):
+                return True
+            if tok in ("-C", "-M"):
+                return True
+            if low.startswith(("--sort=", "--format=", "--points-at=", "--contains=", "--no-contains=", "--merged=", "--no-merged=")):
+                continue
+            if low in GIT_BRANCH_READONLY_FLAGS or low in ("-d", "--delete", "-D"):
+                continue
+            if tok.startswith("-"):
+                continue
+            if any(f in ("-d", "--delete", "-D") for f in args):
+                break
             return True
-        if tok in ("-C", "-M"):
-            return True
-        if low.startswith(("--sort=", "--format=", "--points-at=", "--contains=", "--no-contains=", "--merged=", "--no-merged=")):
-            continue
-        if low in GIT_BRANCH_READONLY_FLAGS or low in ("-d", "--delete", "-D"):
-            continue
-        if tok.startswith("-"):
-            continue
-        if any(f in ("-d", "--delete", "-D") for f in args):
-            return False
-        return True
     return False
 
 
@@ -235,12 +244,15 @@ def _is_session_scratch_path(resolved: Path, payload: Dict[str, Any]) -> bool:
 
 def _resolve_target_path(args: Dict[str, Any], repo_root: Path) -> Tuple[Optional[Path], Optional[str]]:
     raw_path = args.get("Path") or args.get("path") or args.get("TargetFile") or ""
-    if not isinstance(raw_path, str) or not raw_path.strip():
+    if not isinstance(raw_path, str) or not raw_path.strip() or "\x00" in raw_path:
         return None, None
-    candidate = Path(raw_path.strip())
-    if not candidate.is_absolute():
-        candidate = repo_root / candidate
-    resolved = candidate.resolve()
+    try:
+        candidate = Path(raw_path.strip())
+        if not candidate.is_absolute():
+            candidate = repo_root / candidate
+        resolved = candidate.resolve()
+    except (OSError, ValueError, RuntimeError):
+        return None, None
     try:
         rel_path = resolved.relative_to(repo_root.resolve()).as_posix()
     except ValueError:
@@ -260,27 +272,55 @@ def _active_protected_prefixes(custom_prefixes: Sequence[str] = CUSTOM_PROTECTED
     return BASE_PROTECTED_PREFIXES + tuple(extra)
 
 
+def _norm_case(path_str: str) -> str:
+    if os.name == "nt" or sys.platform == "darwin":
+        return path_str.casefold()
+    return path_str
+
+
 def _is_protected_path(rel_path: str, custom_prefixes: Sequence[str] = CUSTOM_PROTECTED_PREFIXES) -> bool:
-    if any(rel_path.startswith(prefix) for prefix in ALLOW_PREFIXES):
+    rel_cmp = _norm_case(rel_path)
+    if any(rel_cmp.startswith(_norm_case(prefix)) for prefix in ALLOW_PREFIXES):
         return False
-    if rel_path in PROTECTED_EXACT:
+    if rel_cmp in {_norm_case(p) for p in PROTECTED_EXACT}:
         return True
-    return any(rel_path.startswith(prefix) for prefix in _active_protected_prefixes(custom_prefixes))
+    return any(rel_cmp.startswith(_norm_case(prefix)) for prefix in _active_protected_prefixes(custom_prefixes))
 
 
 def _is_workflow_path(rel_path: str) -> bool:
-    if rel_path in PROTECTED_EXACT:
+    rel_cmp = _norm_case(rel_path)
+    if rel_cmp in {_norm_case(p) for p in PROTECTED_EXACT}:
         return True
-    return any(rel_path.startswith(prefix) for prefix in BASE_PROTECTED_PREFIXES)
+    return any(rel_cmp.startswith(_norm_case(prefix)) for prefix in BASE_PROTECTED_PREFIXES)
+
+
+def _is_junction_or_symlink(path: Path) -> bool:
+    if path.is_symlink():
+        return True
+    is_junc = getattr(os.path, "isjunction", None)
+    if callable(is_junc):
+        try:
+            if is_junc(path):
+                return True
+        except OSError:
+            pass
+    if os.name == "nt":
+        try:
+            st = os.lstat(path)
+            if bool(getattr(st, "st_file_attributes", 0) & 0x400):
+                return True
+        except OSError:
+            pass
+    return False
 
 
 def _candidate_backup_roots(repo_root: Path) -> List[Path]:
     backup_base = repo_root / "backup"
     roots: List[Path] = []
-    if backup_base.is_dir():
+    if backup_base.is_dir() and not _is_junction_or_symlink(backup_base):
         roots.append(backup_base)
         project_scoped = backup_base / repo_root.name
-        if project_scoped.is_dir():
+        if project_scoped.is_dir() and not _is_junction_or_symlink(project_scoped):
             roots.append(project_scoped)
     return roots
 
@@ -294,18 +334,23 @@ def _has_today_backup(rel_path: str, repo_root: Path, today_str: Optional[str] =
             reverse=True,
         )
         for folder in candidates:
+            if folder.is_symlink():
+                continue
             manifest_path = folder / "manifest.json"
-            if not manifest_path.is_file():
+            if manifest_path.is_symlink() or not manifest_path.is_file():
                 continue
             try:
                 manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError):
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+                continue
+            if not isinstance(manifest, dict):
                 continue
             files_map = manifest.get("files")
             if not isinstance(files_map, dict):
                 continue
+            rel_cmp = _norm_case(rel_path)
             for raw_key, entry in files_map.items():
-                if str(raw_key).replace("\\", "/") != rel_path or not isinstance(entry, dict):
+                if _norm_case(str(raw_key).replace("\\", "/")) != rel_cmp or not isinstance(entry, dict):
                     continue
                 status = entry.get("status")
                 if status == "absent":
@@ -319,24 +364,22 @@ def _has_today_backup(rel_path: str, repo_root: Path, today_str: Optional[str] =
                     raw_backup = folder / Path(backup_file)
                     if raw_backup.is_symlink():
                         return False
-                    backup_path = raw_backup.resolve()
                     try:
+                        backup_path = raw_backup.resolve()
                         backup_path.relative_to(folder.resolve())
-                    except ValueError:
+                    except (OSError, ValueError, RuntimeError):
                         return False
                     if not backup_path.is_file():
+                        return False
+                    expected_sha = str(entry.get("sha256") or "").strip()
+                    if not SHA256_HEX_RE.match(expected_sha):
                         return False
                     try:
                         live_sha = hashlib.sha256(live_path.read_bytes()).hexdigest()
                         backup_sha = hashlib.sha256(backup_path.read_bytes()).hexdigest()
                     except OSError:
                         return False
-                    expected_sha = str(entry.get("sha256") or "").strip()
-                    if expected_sha:
-                        if not SHA256_HEX_RE.match(expected_sha):
-                            return False
-                        return live_sha.lower() == backup_sha.lower() == expected_sha.lower()
-                    return live_sha.lower() == backup_sha.lower()
+                    return live_sha.lower() == backup_sha.lower() == expected_sha.lower()
                 return False
     return False
 
@@ -786,13 +829,34 @@ def handle_pre_tool(
                 "decision": "deny",
                 "reason": "Fail-closed PreToolUse: missing command string for run_command.",
             }
+        if HOOKS_JSON_MUTATION_RE.search(cmd):
+            return {
+                "decision": "deny",
+                "reason": (
+                    "Blocked: Direct shell mutation/deletion of hooks.json is prohibited. "
+                    "Use Pre-Action Backup and approved edit tools instead."
+                ),
+            }
+        if re.search(r"\bartifacts\b", cmd, re.IGNORECASE) and (
+            GENERIC_DELETE_CMD_RE.search(cmd)
+            or re.search(r"\bfind\b[^\n]*-delete\b", cmd, re.IGNORECASE)
+        ):
+            return {
+                "decision": "deny",
+                "reason": (
+                    "Blocked: Automatic deletion under artifacts/ is prohibited. "
+                    "Documents in artifacts/ are user-managed reference materials; "
+                    "report conflicts and recommend options to the user instead."
+                ),
+            }
         segments = [s.strip() for s in CMD_CHAIN_SPLIT_RE.split(cmd) if s.strip()]
         cwd_in_artifacts = False
         for seg in segments:
             if CD_ARTIFACTS_RE.match(seg):
                 cwd_in_artifacts = True
                 continue
-            norm_seg = GIT_GLOBAL_PREFIX_RE.sub("git ", seg)
+            unquoted_seg = re.sub(r"['\"](reset|clean|checkout|restore|branch|switch|rm|--hard|--force|-f|-b|-B|-c|-C|\.)['\"]", r"\1", seg, flags=re.IGNORECASE)
+            norm_seg = GIT_GLOBAL_PREFIX_RE.sub("git ", unquoted_seg)
             if _is_blocked_git_branch_cmd(norm_seg):
                 return {
                     "decision": "deny",
@@ -802,7 +866,7 @@ def handle_pre_tool(
                 if git_pat.search(norm_seg):
                     return {"decision": "deny", "reason": git_reason}
             for art_pat in BUILTIN_ARTIFACTS_DELETE_PATTERNS:
-                if art_pat.search(seg):
+                if art_pat.search(seg) or art_pat.search(norm_seg):
                     return {
                         "decision": "deny",
                         "reason": (
@@ -811,6 +875,14 @@ def handle_pre_tool(
                             "report conflicts and recommend options to the user instead."
                         ),
                     }
+            if HOOKS_JSON_MUTATION_RE.search(seg):
+                return {
+                    "decision": "deny",
+                    "reason": (
+                        "Blocked: Direct shell mutation/deletion of hooks.json is prohibited. "
+                        "Use Pre-Action Backup and approved edit tools instead."
+                    ),
+                }
             if cwd_in_artifacts and (
                 GENERIC_DELETE_CMD_RE.search(seg)
                 or re.search(r"\bfind\b[^\n;|&]*\s-delete\b", seg, re.IGNORECASE)
@@ -829,7 +901,10 @@ def handle_pre_tool(
                 if re.search(pattern, cmd, re.IGNORECASE):
                     return {"decision": "deny", "reason": message}
             except re.error as exc:
-                print(f"[workflow_hooks] Invalid regex '{pattern}': {exc}", file=sys.stderr)
+                return {
+                    "decision": "deny",
+                    "reason": f"Fail-closed PreToolUse: invalid regex in FORBIDDEN_COMMAND_PATTERNS ({exc}).",
+                }
         return {"decision": "allow"}
 
     return {"decision": "allow"}
@@ -1259,6 +1334,8 @@ def handle_context_meter(payload: Dict[str, Any], phase: str) -> Dict[str, Any]:
 def main(argv: Optional[List[str]] = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    if hasattr(sys.stdin, "reconfigure"):
+        sys.stdin.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description="Portable Agent Workflow — Hook Handler")
     parser.add_argument(
         "phase",
@@ -1272,7 +1349,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         if parse_err is not None:
             result = {"decision": "deny", "reason": f"Fail-closed PreToolUse: {parse_err}."}
         else:
-            result = handle_pre_tool(payload)
+            try:
+                result = handle_pre_tool(payload)
+            except Exception as exc:
+                result = {"decision": "deny", "reason": f"Fail-closed PreToolUse exception: {exc}"}
     elif args.phase == "post-tool":
         result = handle_post_tool(payload)
     elif args.phase in ("pre-invocation", "post-invocation"):

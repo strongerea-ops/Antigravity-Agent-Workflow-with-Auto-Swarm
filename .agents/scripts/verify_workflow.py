@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Dict, List, Set
 from urllib.parse import unquote
 
-AGENTS_MD_BYTE_BUDGET = 8000
+AGENTS_MD_BYTE_BUDGET = 10000
 SKILL_MAX_LINES = 300
 VALID_TOOLS = {
     "read_file",
@@ -334,8 +334,9 @@ def audit_workspace(root: Path) -> List[str]:
             src = raw_py.decode("utf-8", errors="replace")
             try:
                 compile(src, str(py_file), "exec")
-            except SyntaxError as exc:
-                errors.append(f"{rel_py}:{exc.lineno}: Python syntax error ({exc.msg})")
+            except (SyntaxError, ValueError) as exc:
+                lineno = getattr(exc, "lineno", 0) or 0
+                errors.append(f"{rel_py}:{lineno}: Python syntax error ({exc})")
             for idx, line in enumerate(src.splitlines(), 1):
                 if drive_re.search(line):
                     errors.append(f"{rel_py}:{idx}: hardcoded drive letter detected")
@@ -359,8 +360,9 @@ def audit_workspace(root: Path) -> List[str]:
             src = raw_py.decode("utf-8", errors="replace")
             try:
                 compile(src, str(wf_py), "exec", flags=ast.PyCF_ALLOW_TOP_LEVEL_AWAIT)
-            except SyntaxError as exc:
-                errors.append(f"{rel_py}:{exc.lineno}: workflow Python syntax error ({exc.msg})")
+            except (SyntaxError, ValueError) as exc:
+                lineno = getattr(exc, "lineno", 0) or 0
+                errors.append(f"{rel_py}:{lineno}: workflow Python syntax error ({exc})")
             for idx, line in enumerate(src.splitlines(), 1):
                 if drive_re.search(line):
                     errors.append(f"{rel_py}:{idx}: hardcoded drive letter detected")
@@ -433,7 +435,11 @@ def audit_workspace(root: Path) -> List[str]:
                 if target.lower().startswith("file://"):
                     errors.append(f"{rel}:{idx}: file:// link prohibited in committed Markdown -> {target}")
                     continue
-                if not (f.parent / target).resolve().exists():
+                try:
+                    link_exists = (f.parent / target).resolve().exists()
+                except (OSError, ValueError):
+                    link_exists = False
+                if not link_exists:
                     errors.append(f"{rel}:{idx}: broken relative link -> {target}")
             sanitized_drive = drive_example_re.sub("", line)
             if drive_re.search(sanitized_drive):

@@ -18,6 +18,7 @@ Commands:
 """
 
 import argparse
+import ast
 import difflib
 import hashlib
 import json
@@ -1089,10 +1090,11 @@ CHAT_LANG_PLACEHOLDER = "{{CHAT_AND_ARTIFACTS_LANGUAGE}}"
 
 
 def _placeholder_target_files(root: Path) -> List[Path]:
-    targets: List[Path] = []
+    root_resolved = root.resolve()
+    candidates: List[Path] = []
     agents_md = root / "AGENTS.md"
     if agents_md.is_file():
-        targets.append(agents_md)
+        candidates.append(agents_md)
     for folder, pattern in (
         (root / ".agents" / "rules", "*.md"),
         (root / ".agents" / "agents", "*.md"),
@@ -1100,17 +1102,26 @@ def _placeholder_target_files(root: Path) -> List[Path]:
         (root / ".agents" / "workflows", "*"),
         (root / ".agents" / "templates", "*.json"),
     ):
-        if folder.is_dir():
-            targets.extend(sorted(p for p in folder.glob(pattern) if p.is_file()))
+        if folder.is_dir() and not _is_junction_or_symlink(folder):
+            candidates.extend(sorted(p for p in folder.glob(pattern) if p.is_file()))
     hooks_py = root / ".agents" / "scripts" / "workflow_hooks.py"
     if hooks_py.is_file():
-        targets.append(hooks_py)
+        candidates.append(hooks_py)
     for extra_file in (
         root / ".agents" / "ck" / "context.json",
         root / "artifacts" / "README.md",
     ):
         if extra_file.is_file():
-            targets.append(extra_file)
+            candidates.append(extra_file)
+    targets: List[Path] = []
+    for p in candidates:
+        if _is_junction_or_symlink(p):
+            continue
+        try:
+            p.resolve().relative_to(root_resolved)
+        except (OSError, ValueError):
+            continue
+        targets.append(p)
     return targets
 
 
@@ -1777,6 +1788,22 @@ def scan_project(repo_root: Optional[Path] = None) -> Dict[str, Any]:
     }
 
 
+def _escape_placeholder_for_file(path: Path, value: str) -> str:
+    if path.suffix.lower() in (".json", ".py"):
+        return json.dumps(value, ensure_ascii=False)[1:-1]
+    return value
+
+
+def _validate_python_syntax_if_py(path: Path, content: str) -> None:
+    if path.suffix.lower() != ".py":
+        return
+    flags = ast.PyCF_ALLOW_TOP_LEVEL_AWAIT if path.parent.name == "workflows" else 0
+    try:
+        compile(content, str(path), "exec", flags=flags)
+    except (SyntaxError, ValueError) as exc:
+        raise ValueError(f"Refusing to write invalid Python syntax to {path.name}: {exc}") from exc
+
+
 def run_scan_project(
     apply: bool = False,
     json_output: bool = False,
@@ -1796,12 +1823,12 @@ def run_scan_project(
                 continue
             raw = p.read_text(encoding="utf-8", errors="replace")
             updated = raw
-            is_json = p.suffix.lower() == ".json"
             for token, value in report["placeholders"].items():
                 if token in updated:
-                    replacement = json.dumps(value, ensure_ascii=False)[1:-1] if is_json else value
+                    replacement = _escape_placeholder_for_file(p, value)
                     updated = updated.replace(token, replacement)
             if updated != raw:
+                _validate_python_syntax_if_py(p, updated)
                 candidates.append((p, updated))
 
         touched_rel = [p.relative_to(root).as_posix() for p, _ in candidates]
@@ -2026,15 +2053,15 @@ def run_set_placeholders(
             is_hooks = path.name == "workflow_hooks.py"
             raw = path.read_text(encoding="utf-8", errors="replace")
             updated = raw
-            is_json = path.suffix.lower() == ".json"
             for token, value in normalized.items():
                 if is_hooks and token != "{{FORBIDDEN_COMMAND_REGEX}}":
                     continue
                 if token not in updated:
                     continue
-                replacement = json.dumps(value, ensure_ascii=False)[1:-1] if is_json else value
+                replacement = _escape_placeholder_for_file(path, value)
                 updated = updated.replace(token, replacement)
             if updated != raw:
+                _validate_python_syntax_if_py(path, updated)
                 candidates.append((path, updated))
 
     ck_path = root / ".agents" / "ck" / "context.json"
@@ -2117,8 +2144,42 @@ def run_set_placeholders(
     return result
 
 
+def _is_junction_or_symlink(path: Path) -> bool:
+    if path.is_symlink():
+        return True
+    is_junc = getattr(os.path, "isjunction", None)
+    if callable(is_junc):
+        try:
+            if is_junc(path):
+                return True
+        except OSError:
+            pass
+    if os.name == "nt":
+        try:
+            st = os.lstat(path)
+            reparse = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+            if bool(getattr(st, "st_file_attributes", 0) & reparse):
+                return True
+        except OSError:
+            pass
+    return False
+
+
+def _is_prunable_backup_entry(item: Path) -> bool:
+    if _is_junction_or_symlink(item):
+        return False
+    if re.match(r"^\d{8}T\d{6}\d{6}Z", item.name) or re.match(r"^\d{8}(?:[-_]|$)", item.name):
+        return True
+    if item.is_dir() and (item / "manifest.json").is_file():
+        return True
+    return False
+
+
 def _parse_backup_utc(item: Path) -> datetime:
-    fallback = datetime.fromtimestamp(item.stat().st_mtime, tz=timezone.utc)
+    try:
+        fallback = datetime.fromtimestamp(item.lstat().st_mtime, tz=timezone.utc)
+    except OSError:
+        fallback = _utc_now()
     match = re.match(r"^(\d{8})T(\d{6})(\d{6})Z", item.name)
     if match:
         try:
@@ -2133,7 +2194,7 @@ def _parse_backup_utc(item: Path) -> datetime:
             return datetime.strptime(match_day.group(1), "%Y%m%d").replace(tzinfo=timezone.utc)
         except ValueError:
             pass
-    if item.is_dir():
+    if not _is_junction_or_symlink(item) and item.is_dir():
         manifest_file = item / "manifest.json"
         if manifest_file.is_file():
             try:
@@ -2176,7 +2237,12 @@ def _remove_entry_safe(path: Path, retries: int = 3, delay_sec: float = 0.15) ->
     last_err: Optional[str] = None
     for attempt in range(retries):
         try:
-            if path.is_dir() and not path.is_symlink():
+            if _is_junction_or_symlink(path):
+                if path.is_dir() and not path.is_symlink():
+                    path.rmdir()
+                else:
+                    path.unlink(missing_ok=True)
+            elif path.is_dir():
                 if sys.version_info >= (3, 12):
                     shutil.rmtree(path, onexc=_handle_readonly)
                 else:
@@ -2311,8 +2377,8 @@ def run_prune(
 
     backup_candidates: List[Path] = []
     backup_base = root / "backup"
-    if backup_base.is_dir():
-        entries = list(backup_base.iterdir())
+    if backup_base.is_dir() and not _is_junction_or_symlink(backup_base):
+        entries = [e for e in backup_base.iterdir() if _is_prunable_backup_entry(e)]
         entries.sort(key=lambda d: (_parse_backup_utc(d), d.name), reverse=True)
         for item in entries:
             item_dt = _parse_backup_utc(item)
