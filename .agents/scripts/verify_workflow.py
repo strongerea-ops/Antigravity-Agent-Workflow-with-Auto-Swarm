@@ -14,7 +14,7 @@ import json
 import re
 import sys
 from pathlib import Path
-from typing import Dict, List, Set
+from typing import Dict, List, Optional, Set
 from urllib.parse import unquote
 
 AGENTS_MD_BYTE_BUDGET = 10000
@@ -32,9 +32,28 @@ VALID_TOOLS = {
     "manage_subagents",
     "ask_question",
     "schedule",
+    "update_steps",
+    "update_focus",
+    "run_workflow",
+    "call_mcp_tool",
+    "list_resources",
+    "read_resource",
 }
 VALID_MODELS = {"inherit", "flash_lite", "flash", "pro"}
 VALID_POLICIES = {"off", "auto", "eager", "sandbox"}
+
+
+def _strip_unquoted_yaml_comment(raw: str) -> str:
+    in_quote: Optional[str] = None
+    for idx, ch in enumerate(raw):
+        if ch in ('"', "'"):
+            if in_quote is None:
+                in_quote = ch
+            elif in_quote == ch:
+                in_quote = None
+        elif ch == "#" and in_quote is None and (idx == 0 or raw[idx - 1].isspace()):
+            return raw[:idx].rstrip()
+    return raw.strip()
 
 
 def _parse_frontmatter(text: str) -> Dict[str, object]:
@@ -62,14 +81,14 @@ def _parse_frontmatter(text: str) -> Dict[str, object]:
                 continue
             _flush_multiline()
         if re.match(r"^\s*-\s+", line) and current_list_key:
-            item = re.sub(r"^\s*-\s+", "", line).strip().strip("\"'")
+            item = _strip_unquoted_yaml_comment(re.sub(r"^\s*-\s+", "", line)).strip("\"'")
             lst = result.setdefault(current_list_key, [])
             if isinstance(lst, list):
                 lst.append(item)
             continue
         kv = re.match(r"^([A-Za-z0-9_]+):\s*(.*)$", line)
         if kv:
-            key, val = kv.group(1), kv.group(2).strip()
+            key, val = kv.group(1), _strip_unquoted_yaml_comment(kv.group(2))
             if val in (">", ">-", "|", "|-"):
                 current_list_key = ""
                 multiline_key = key
@@ -265,8 +284,43 @@ def audit_workspace(root: Path) -> List[str]:
             hooks_data = json.loads(h_raw.decode("utf-8"))
             if isinstance(hooks_data, dict):
                 guard_spec = hooks_data.get("backup-and-command-guard")
-                if not isinstance(guard_spec, dict) or guard_spec.get("enabled") is False:
+                guard_enabled = guard_spec.get("enabled", True) if isinstance(guard_spec, dict) else False
+                if not isinstance(guard_spec, dict) or guard_enabled is not True:
                     errors.append(".agents/hooks.json: missing or disabled 'backup-and-command-guard'")
+                else:
+                    pre_entries = guard_spec.get("PreToolUse")
+                    if not isinstance(pre_entries, list) or not pre_entries:
+                        errors.append(".agents/hooks.json: 'backup-and-command-guard' missing non-empty PreToolUse list")
+                    else:
+                        pre_tool_cmd_re = re.compile(r"scripts[/\\]workflow_hooks\.py\s+pre-tool(?:\s|$)")
+                        covered_tools: Set[str] = set()
+                        for grp in pre_entries:
+                            if not isinstance(grp, dict) or grp.get("enabled", True) is not True:
+                                continue
+                            grp_hooks = grp.get("hooks")
+                            if not isinstance(grp_hooks, list):
+                                continue
+                            has_active_pre_tool = any(
+                                isinstance(h, dict)
+                                and h.get("enabled", True) is True
+                                and pre_tool_cmd_re.search(str(h.get("command", "")))
+                                for h in grp_hooks
+                            )
+                            if not has_active_pre_tool:
+                                continue
+                            matcher_tokens = {
+                                t.strip()
+                                for t in re.split(r"[|,\s]+", str(grp.get("matcher", "")))
+                                if t.strip()
+                            }
+                            for req_tool in ("edit_file", "write_file", "run_command"):
+                                if req_tool in matcher_tokens:
+                                    covered_tools.add(req_tool)
+                        if not {"edit_file", "write_file", "run_command"}.issubset(covered_tools):
+                            errors.append(
+                                ".agents/hooks.json: 'backup-and-command-guard' PreToolUse must actively cover "
+                                "edit_file, write_file, and run_command via scripts/workflow_hooks.py pre-tool"
+                            )
                 for hook_name, spec in hooks_data.items():
                     if not isinstance(spec, dict):
                         continue
@@ -274,14 +328,28 @@ def audit_workspace(root: Path) -> List[str]:
                         if not isinstance(ev_items, list):
                             continue
                         for group in ev_items:
-                            handlers = group.get("hooks", []) if isinstance(group, dict) and "hooks" in group else [group]
+                            if isinstance(group, dict) and "hooks" in group:
+                                handlers = group.get("hooks")
+                                if not isinstance(handlers, list):
+                                    errors.append(f".agents/hooks.json ({hook_name}): 'hooks' must be a list")
+                                    continue
+                            else:
+                                handlers = [group]
                             for handler in handlers:
                                 if not isinstance(handler, dict):
                                     continue
                                 cmd = str(handler.get("command", ""))
                                 for sm in re.finditer(r"(\S+\.py)\b", cmd):
                                     rel_script = sm.group(1).replace("\\", "/")
-                                    if not (hooks_json.parent / rel_script).resolve().is_file():
+                                    script_resolved = (hooks_json.parent / rel_script).resolve()
+                                    try:
+                                        script_resolved.relative_to(root.resolve())
+                                    except ValueError:
+                                        errors.append(
+                                            f".agents/hooks.json ({hook_name}): script outside workspace '{rel_script}'"
+                                        )
+                                        continue
+                                    if not script_resolved.is_file():
                                         errors.append(f".agents/hooks.json ({hook_name}): missing script '{rel_script}'")
             else:
                 errors.append(".agents/hooks.json: root JSON value must be an object")
@@ -421,26 +489,35 @@ def audit_workspace(root: Path) -> List[str]:
     inline_code_re = re.compile(r"`[^`]*`")
     trunc_example_re = re.compile(r"`[^`]*(//|#)\s*\.\.\.\s*(existing code|rest of)[^`]*`", re.IGNORECASE)
 
+    root_resolved = root.resolve()
     for f in md_files:
         raw = f.read_bytes()
         rel = f.relative_to(root).as_posix()
         if raw.startswith(b"\xef\xbb\xbf"):
             errors.append(f"{rel}: contains UTF-8 BOM")
         text = raw.decode("utf-8", errors="replace")
+        in_fence = False
         for idx, line in enumerate(text.splitlines(), 1):
-            for m in link_re.finditer(line):
-                target = unquote(m.group(1).split("#")[0].strip())
-                if not target or target.startswith(("http://", "https://", "mailto:", "customization://", "conversation://", "sidecar://")):
-                    continue
-                if target.lower().startswith("file://"):
-                    errors.append(f"{rel}:{idx}: file:// link prohibited in committed Markdown -> {target}")
-                    continue
-                try:
-                    link_exists = (f.parent / target).resolve().exists()
-                except (OSError, ValueError):
-                    link_exists = False
-                if not link_exists:
-                    errors.append(f"{rel}:{idx}: broken relative link -> {target}")
+            stripped_line = line.strip()
+            if stripped_line.startswith(("```", "~~~")):
+                in_fence = not in_fence
+                continue
+            if not in_fence:
+                for m in link_re.finditer(line):
+                    target = unquote(m.group(1).split("#")[0].strip())
+                    if not target or target.startswith(("http://", "https://", "mailto:", "customization://", "conversation://", "sidecar://")):
+                        continue
+                    if target.lower().startswith("file://"):
+                        errors.append(f"{rel}:{idx}: file:// link prohibited in committed Markdown -> {target}")
+                        continue
+                    try:
+                        resolved_target = (f.parent / target).resolve()
+                        resolved_target.relative_to(root_resolved)
+                        link_exists = resolved_target.exists()
+                    except (OSError, ValueError):
+                        link_exists = False
+                    if not link_exists:
+                        errors.append(f"{rel}:{idx}: broken relative link (or outside root) -> {target}")
             sanitized_drive = drive_example_re.sub("", line)
             if drive_re.search(sanitized_drive):
                 errors.append(f"{rel}:{idx}: hardcoded drive letter detected")

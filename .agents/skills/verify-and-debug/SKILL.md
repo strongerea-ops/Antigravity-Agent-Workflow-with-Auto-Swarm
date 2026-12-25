@@ -34,5 +34,5 @@ When tests fail or bugs occur, do **not** guess-patch:
 ## 5. Post-Task Auto-Learn Handover (`auto-learn`)
 When `auto_features.auto_learn` is enabled in `.agents/ck/context.json` (or on explicit `/auto-learn`), after closing a recurring error fix or whenever the user provides additional instructions to modify workflow rules, hand off to **[auto-learn](../auto-learn/SKILL.md)** to select the cheapest durable guard (`Test/Lint -> Rule -> Skill -> Solution Doc`), check existing files first to avoid duplication, and present a Proposal for `/approve` before editing.
 
-## Default Coding Verification Stack (`AGENTS.md` §10)
+## Default Coding Verification Stack (`rules.md` §5)
 - Always run type-check, linter (`ruff`/`eslint`), and unit tests (`pytest`/`vitest`) via `code_verification`, plus `browser_preview`/`playwright` console checks for frontend apps before marking complete.

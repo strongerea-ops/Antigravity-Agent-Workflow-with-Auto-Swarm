@@ -1713,8 +1713,22 @@ class TestSecurityAndHardeningRegressions(unittest.TestCase):
             (root / "artifacts" / "README.md").write_text("# Artifacts\n", encoding="utf-8")
             (root / "install.py").write_text('REPO_VERSION = "v1.0.0"\n', encoding="utf-8")
             (root / ".agents" / "ck" / "context.json").write_text("{}\n", encoding="utf-8")
+            (root / ".agents" / "scripts").mkdir(parents=True, exist_ok=True)
+            (root / ".agents" / "scripts" / "workflow_hooks.py").write_text("# stub\n", encoding="utf-8")
             (root / ".agents" / "hooks.json").write_text(
-                json.dumps({"backup-and-command-guard": {"PreToolUse": []}}),
+                json.dumps(
+                    {
+                        "backup-and-command-guard": {
+                            "enabled": True,
+                            "PreToolUse": [
+                                {
+                                    "matcher": "edit_file|write_file|run_command",
+                                    "hooks": [{"type": "command", "command": "python scripts/workflow_hooks.py pre-tool"}],
+                                }
+                            ],
+                        }
+                    }
+                ),
                 encoding="utf-8",
             )
             (root / ".agents" / "version.json").write_text(
@@ -1899,8 +1913,22 @@ class TestSecurityAndHardeningRegressions(unittest.TestCase):
                 "# Demo\n> **Workflow:** `Demo` `v1.9.2`\n[Meter](sidecar://context-meter/context_bar/)\n",
                 encoding="utf-8",
             )
+            (root / ".agents" / "scripts").mkdir(parents=True, exist_ok=True)
+            (root / ".agents" / "scripts" / "workflow_hooks.py").write_text("# stub\n", encoding="utf-8")
             (root / ".agents" / "hooks.json").write_text(
-                json.dumps({"backup-and-command-guard": {"PreToolUse": []}}),
+                json.dumps(
+                    {
+                        "backup-and-command-guard": {
+                            "enabled": True,
+                            "PreToolUse": [
+                                {
+                                    "matcher": "edit_file|write_file|run_command",
+                                    "hooks": [{"type": "command", "command": "python scripts/workflow_hooks.py pre-tool"}],
+                                }
+                            ],
+                        }
+                    }
+                ),
                 encoding="utf-8",
             )
             (root / ".agents" / "version.json").write_text(
@@ -2155,6 +2183,168 @@ class TestSecurityAndHardeningRegressions(unittest.TestCase):
                     repo_root=root,
                 )
                 self.assertEqual(res["decision"], "deny", f"Expected deny for: {adv_cmd}")
+
+    def test_issues_12_and_13_full_regressions(self) -> None:
+        import hashlib as _hl
+        import typing
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "repo"
+            (root / ".agents" / "scripts").mkdir(parents=True)
+            (root / ".agents" / "ck").mkdir(parents=True)
+            (root / "artifacts" / "bug-reports").mkdir(parents=True)
+
+            # CRIT-02: backticks, -EncodedCommand, chdir, Move-Item artifacts
+            for cmd in (
+                "g`it reset --hard",
+                "powershell -EncodedCommand ZWNobyBoZWxsbw==",
+                "powershell -e ZWNobyBoZWxsbw==",
+                "chdir artifacts && del keep.md",
+                "Move-Item artifacts /tmp/moved",
+                "mv artifacts/README.md /tmp/x",
+            ):
+                res = workflow_hooks.handle_pre_tool(
+                    {"toolCall": {"name": "run_command", "args": {"CommandLine": cmd}}},
+                    repo_root=root,
+                )
+                self.assertEqual(res["decision"], "deny", f"Expected deny for: {cmd}")
+
+            # HIGH-01: case-insensitive output containment on Windows/macOS
+            if os.name == "nt" or sys.platform == "darwin":
+                with self.assertRaises(ValueError):
+                    workflow_ops._resolve_safe_output_path(Path("agents.md"), root)
+                with self.assertRaises(ValueError):
+                    workflow_ops._resolve_safe_output_path(Path(".AGENTS/rules/x.md"), root)
+
+            # HIGH-03: install.py Sequence type hints resolve cleanly
+            if _has_workflow_installer():
+                if str(TEMPLATE_ROOT) not in sys.path:
+                    sys.path.insert(0, str(TEMPLATE_ROOT))
+                import install as wf_install
+
+                hints = typing.get_type_hints(wf_install._record_post_upgrade_placeholder_state)
+                self.assertIn("remaining_tokens", hints)
+
+            # HIGH-04: VALID_TOOLS includes documented Harness tools
+            for tool_name in ("update_steps", "update_focus", "run_workflow", "call_mcp_tool", "list_resources", "read_resource"):
+                self.assertIn(tool_name, verify_workflow.VALID_TOOLS)
+
+            # HIGH-05: _has_today_backup continues past stale newer manifest to valid earlier manifest today
+            good_bytes = b"# Good\n"
+            (root / "AGENTS.md").write_bytes(good_bytes)
+            older = root / "backup" / "20261225T010000000000Z_ok"
+            newer = root / "backup" / "20261225T020000000000Z_stale"
+            (older / "files").mkdir(parents=True)
+            (newer / "files").mkdir(parents=True)
+            (older / "files" / "AGENTS.md").write_bytes(good_bytes)
+            (newer / "files" / "AGENTS.md").write_bytes(b"# Stale\n")
+
+            (older / "manifest.json").write_text(
+                json.dumps(
+                    {
+                        "files": {
+                            "AGENTS.md": {
+                                "status": "backed_up",
+                                "backup_file": "files/AGENTS.md",
+                                "sha256": _hl.sha256(good_bytes).hexdigest(),
+                            }
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (newer / "manifest.json").write_text(
+                json.dumps(
+                    {
+                        "files": {
+                            "AGENTS.md": {
+                                "status": "backed_up",
+                                "backup_file": "files/AGENTS.md",
+                                "sha256": _hl.sha256(b"# Stale\n").hexdigest(),
+                            }
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            self.assertTrue(workflow_hooks._has_today_backup("AGENTS.md", root, today_str="20261225"))
+
+            # MED-02: _replace_configured_language preserves meta-documentation
+            meta = "where `{{CHAT_AND_ARTIFACTS_LANGUAGE}}` is still unfilled; write in `{{CHAT_AND_ARTIFACTS_LANGUAGE}}`."
+            replaced_meta = workflow_ops._replace_configured_language(meta, None, "Thai")
+            self.assertIn("where `{{CHAT_AND_ARTIFACTS_LANGUAGE}}` is still unfilled", replaced_meta)
+            self.assertIn("write in `Thai`.", replaced_meta)
+
+            # MED-03: _needs_first_time_language_setup checks setup_completed=False
+            (root / ".agents" / "ck" / "context.json").write_text(
+                json.dumps({"setup_completed": False}), encoding="utf-8"
+            )
+            self.assertTrue(workflow_hooks._needs_first_time_language_setup(root))
+
+            # MED-06: 'unfixed' does not match 'fixed'
+            (root / "artifacts" / "bug-reports" / "README.md").write_text(
+                "- 2026-12-20 — 🔴 Unfixed race condition\n", encoding="utf-8"
+            )
+            stale = workflow_hooks._find_stale_recent_bug_reports(root, today=date(2026, 12, 25))
+            self.assertEqual(len(stale), 1)
+            self.assertIn("Unfixed race condition", stale[0])
+
+            # MED-07: _parse_frontmatter strips unquoted trailing YAML comments
+            fm = verify_workflow._parse_frontmatter("---\nname: demo # comment\nmodel: flash # tier\n---\n")
+            self.assertEqual(fm.get("name"), "demo")
+            self.assertEqual(fm.get("model"), "flash")
+
+            # MED-09: _find_latest_backup sorts by timestamp not lexicographically
+            z_manual = root / "backup" / "z_manual"
+            z_manual.mkdir(parents=True)
+            (z_manual / "manifest.json").write_text(
+                json.dumps({"timestamp": "2025-01-01T00:00:00Z", "files": {}}), encoding="utf-8"
+            )
+            self.assertEqual(workflow_ops._find_latest_backup(root).name, "20261225T020000000000Z_stale")
+
+            # LOW-03: Markdown link labels escape brackets & newlines
+            workflow_ops.run_log_turn(title="Fix [A]\nLine2", summary="Done", repo_root=root)
+            conv_readme = (root / "artifacts" / "Conversations" / "README.md").read_text(encoding="utf-8")
+            self.assertIn(r"[Fix \[A\] Line2]", conv_readme)
+
+            # LOW-04: run_set_language creates missing context.json
+            (root / ".agents" / "ck" / "context.json").unlink()
+            workflow_ops.run_set_language("English", repo_root=root, create_backup=False)
+            self.assertTrue((root / ".agents" / "ck" / "context.json").is_file())
+
+            # Sibling Risks S1-S2: no false positives on grep -ri / mv;ls / pwsh -c pip -e; block -en/-enco; meta-doc scan symmetry
+            for safe_cmd in (
+                "grep -ri foo artifacts/",
+                "mv a.txt b.txt ; ls artifacts/",
+                'pwsh -c "pip install -e ."',
+            ):
+                res = workflow_hooks.handle_pre_tool(
+                    {"toolCall": {"name": "run_command", "args": {"CommandLine": safe_cmd}}},
+                    repo_root=root,
+                )
+                self.assertEqual(res["decision"], "allow", f"Expected allow for: {safe_cmd}")
+
+            for enc_cmd in (
+                "powershell -en ZWNobyBoZWxsbw==",
+                "powershell -enco ZWNobyBoZWxsbw==",
+            ):
+                res = workflow_hooks.handle_pre_tool(
+                    {"toolCall": {"name": "run_command", "args": {"CommandLine": enc_cmd}}},
+                    repo_root=root,
+                )
+                self.assertEqual(res["decision"], "deny", f"Expected deny for: {enc_cmd}")
+
+            (root / ".agents" / "rules").mkdir(parents=True, exist_ok=True)
+            (root / ".agents" / "rules" / "meta.md").write_text(
+                "where `{{CHAT_AND_ARTIFACTS_LANGUAGE}}` is still unfilled\n", encoding="utf-8"
+            )
+            self.assertNotIn("{{CHAT_AND_ARTIFACTS_LANGUAGE}}", workflow_ops.scan_placeholders(root))
+            workflow_ops.run_set_placeholders(
+                pairs=[("CHAT_AND_ARTIFACTS_LANGUAGE", "Thai")],
+                repo_root=root,
+                create_backup=False,
+            )
+            self.assertIn("{{CHAT_AND_ARTIFACTS_LANGUAGE}}", (root / ".agents" / "rules" / "meta.md").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

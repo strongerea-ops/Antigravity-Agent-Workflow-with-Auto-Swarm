@@ -173,11 +173,17 @@ export function fetchAgyQuota() {
 
 export function resolveAppDataDirs() {
   const dirs = [];
+  const normWin = (p) => (process.platform === 'win32' ? p.toLowerCase() : p);
+  const seen = new Set();
   const pushUnique = (raw) => {
     if (!raw || typeof raw !== 'string') return;
     if (raw.trim() !== raw || /[\0,;]/.test(raw) || !isAbsolute(raw)) return;
     const resolved = resolvePath(raw);
-    if (!dirs.includes(resolved) && existsSync(join(resolved, 'brain'))) dirs.push(resolved);
+    const key = normWin(resolved);
+    if (!seen.has(key) && existsSync(join(resolved, 'brain'))) {
+      seen.add(key);
+      dirs.push(resolved);
+    }
   };
   if (process.env.ANTIGRAVITY_SIDECAR_APP_DATA_DIR) {
     pushUnique(process.env.ANTIGRAVITY_SIDECAR_APP_DATA_DIR);
@@ -205,7 +211,9 @@ export function findTranscriptFile(conversationId, appDataDirs = resolveAppDataD
     const candidate = resolvePath(brainRoot, conversationId, '.system_generated', 'logs', 'transcript.jsonl');
     try {
       const realFile = realpathSync(candidate);
-      if (!realFile.startsWith(prefix)) continue;
+      const cmpFile = process.platform === 'win32' ? realFile.toLowerCase() : realFile;
+      const cmpPrefix = process.platform === 'win32' ? prefix.toLowerCase() : prefix;
+      if (!cmpFile.startsWith(cmpPrefix)) continue;
       const st = statSync(realFile);
       if (st.isFile()) return { path: realFile, mtimeMs: st.mtimeMs, size: st.size };
     } catch { continue; }
@@ -273,7 +281,7 @@ export function readTailTextBounded(filePath, fileSize, maxBytes = TRANSCRIPT_MA
     const raw = buf.subarray(0, total).toString('utf-8');
     if (startOffset > 0) {
       const firstNl = raw.indexOf('\n');
-      return { text: firstNl >= 0 ? raw.slice(firstNl + 1) : raw, truncatedHead: true };
+      return { text: firstNl >= 0 ? raw.slice(firstNl + 1) : '', truncatedHead: true };
     }
     return { text: raw, truncatedHead: false };
   } finally {

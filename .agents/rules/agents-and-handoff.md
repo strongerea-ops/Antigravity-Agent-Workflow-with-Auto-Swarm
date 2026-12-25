@@ -25,7 +25,7 @@
   4. `Skip & dismiss this post-upgrade reminder` *(`python .agents/scripts/workflow_ops.py set-placeholders --dismiss-upgrade-notice`)*
 
 ## 2. Interactive `/approve`, Proactive Proposals & Post-Approval Auto-Fix
-- **Command Intake Review & Supreme Approval Gate (`AGENTS.md` §6.8 & §9.2):** On receiving any user command, suggest better methods or approaches if applicable, and immediately alert the user if the command would cause redundancy, conflicts, or a **reduction in operational efficiency**. Before writing, adding, or editing source code or workflow architecture:
+- **Command Intake Review & Supreme Approval Gate (`AGENTS.md` §2):** On receiving any user command, suggest better methods or approaches if applicable, and immediately alert the user if the command would cause redundancy, conflicts, or a **reduction in operational efficiency**. Before writing, adding, or editing source code or workflow architecture:
   1. Summarize atomic steps (`U1, U2...`), target files, and clear **Acceptance Criteria** (mandatory for open-ended/multi-interpretation tasks).
   2. Audit **Conflict & Redundancy** across configs, data flow, parameters, schemas, and cross-references *(halt and report immediately if found)*.
   3. Compare Pros/Cons **only** on genuinely divergent paths (bundle compatible improvements) and **proactively propose** any better approach with merit & feasibility evaluation.
@@ -48,7 +48,7 @@
   - *Harness Division of Labor:* Use Antigravity's native `update_steps` / `update_focus` for live in-chat progress, and `python .agents/scripts/workflow_ops.py task <add|update|list|done>` for persistent cross-turn/cross-session task logs without duplicating UI state.
 
 ## 4. Agent Authoring Schema (`10` Elements), Tool Mapping & Runtime Honesty
-- `swarm` accepts explicit Model+Effort IDs from `AGENTS.md` §7 (**never put `swarm` in YAML `tools:`**).
+- `swarm` accepts explicit Model+Effort IDs from `agents-and-handoff.md` §5 (**never put `swarm` in YAML `tools:`**).
 - Custom Subagents (`.agents/agents/*.md` YAML `model:`) accept `inherit`, `flash_lite`, `flash`, or `pro`; runtime `invoke_subagent` escalations on complex Tier 1 tasks may also pass explicit `Gemini Helium (High/XHigh)` or `Gemini Neon (High/XHigh)` when supported by the runtime.
 - Every `.agents/agents/*.md` file MUST include `name`, `description`, `tools` (non-empty valid registry tools), `subagent: true`, `mainAgent`, `model`, `commandExecutionPolicy` (`auto`/`sandbox`/`off`), `skills`, `# System Prompt`, and `# Review Guidelines`.
 - **Runtime Honesty:** Distinguish deterministic Python hook/CLI enforcement from prompt-governed policies. Never claim a model can switch its own main-chat UI model or thinking budget programmatically.

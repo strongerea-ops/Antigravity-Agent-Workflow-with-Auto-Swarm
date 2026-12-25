@@ -83,6 +83,6 @@ python .agents/scripts/workflow_ops.py install-context-plugin
 # Generate a new-window handoff packet (.agents/ck/HANDOFF.md + artifacts/handoffs/) with source conversation ID
 python .agents/scripts/workflow_ops.py handoff --objective "<next objective>" --conversation-id "<id>" --next "<step 1>"
 
-# Audit AGENTS.md, 5 Agents, 4 Skills, hooks.json, scripts, profiles, workflows & artifacts
+# Audit AGENTS.md, 5 Agents, 6 Skills, hooks.json, scripts, profiles, workflows & artifacts
 python .agents/scripts/verify_workflow.py
 ```

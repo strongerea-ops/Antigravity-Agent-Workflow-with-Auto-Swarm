@@ -24,7 +24,7 @@ Dispatch `2` parallel `invoke_subagent` calls using registered Read-Only subagen
 
 ### Stage 2 — Deep Synthesis & Approval Gate (Main Chat Model + `@planner`)
 - The main orchestrator (`@lead`, using main-chat `High`/`Extra High` model) synthesizes both investigation outputs (never raw file dumps) with `@planner` into an explicit checklist (`U1, U2...`, Allowed Files, Input/Output, Acceptance Criteria).
-- Complete the mandatory `4`-step `/approve` gate (`AGENTS.md` §6.8) and Pre-Action Backup (`workflow_ops.py backup`) before editing protected files.
+- Complete the mandatory `4`-step `/approve` gate (`AGENTS.md` §2) and Pre-Action Backup (`workflow_ops.py backup`) before editing protected files.
 
 ### Stage 3 — Bounded Build & Verify Loop (Max `3` Attempts)
 1. **Build:** Dispatch `@builder` (or `TypeName: "self"` acting strictly as Builder on high-effort fixes) to apply only the approved checklist with Minimal Diff `-U1`, Reuse-First, Zero-Mock, and Zero In-Code Comments.

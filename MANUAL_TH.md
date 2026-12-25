@@ -61,7 +61,7 @@
 
 ## 2. ความสามารถทั้งหมด (พร้อมเมนูคลิกช่วยเลือก)
 
-1. **เมนูตั้งค่าเริ่มต้นครบจบในครั้งเดียว (ภาษา, สายงาน 4 แบบ, ตัวเลือก `.diff` & เปิด/ปิดระบบ Auto):** เปิดแชตครั้งแรกขณะที่ `{{CHAT_AND_ARTIFACTS_LANGUAGE}}` ยังว่าง ระบบจะเด้ง **เมนูคลิก 1 ชุด (`ask_question`)** ให้เลือก: (ก) ภาษาที่อยากใช้คุยและบันทึกเอกสาร, (ข) **สายงานเวิร์กโฟลว์ตามลักษณะงาน** (`1. Coding` | `2. Visual & Video` | `3. Docs & Data Analysis` | `4. All-in-one` — ปรับ `5` เอเจนต์ สิทธิ์เครื่องมือ สกิล และ **ชุด Tech Stack & Foundational Skills มาตรฐาน** จาก `AGENTS.md` §10 ให้ตรงสายงาน โดยยังคงให้ผู้ใช้กรอกข้อมูลตั้งต้นโปรเจกต์ตามเดิม), (ค) **ตัวเลือกบันทึกเอกสาร `.diff`** (`ใช่` / `ไม่` — บันทึกเป็น `save_diff` ใน `.agents/ck/context.json` และให้ `workflow_ops.py diff` เคารพจริงในโค้ด), และ (ง) **ตัวเลือกเปิด/ปิดระบบ Auto** (`minimal` | `balanced` | `full` | `custom` ครอบคลุม `auto_swarm`, `auto_boost`, `auto_learn`, `auto_fix`, `auto_sibling_recheck` — บันทึกลง `.agents/ck/context.json` และส่งเข้า `SessionStart` อัตโนมัติ เพื่อกันการ Over-engineering ในงานทั่วไป) แล้วสั่ง `workflow_ops.py setup --lang "<Language>" --profile <coding|visual-video|docs-data|all-in-one> --save-diff <on|off> --auto-preset <minimal|balanced|full> [--auto-swarm on|off ...]` ในคำสั่งเดียว *(หมายเหตุ: ตัวเลือกพูล `--swarm-pool` และเงื่อนไขกระตุ้น `--swarm-trigger` จะถูกถามและใช้งาน **เฉพาะเมื่อเปิด `auto_swarm`** เท่านั้น)* และหากตรวจพบว่าเป็นโปรเจกต์เดิมอยู่แล้ว `SessionStart` จะเสนอให้รัน **`python .agents/scripts/workflow_ops.py scan-project [--apply]`** เพื่อสแกนวิเคราะห์ชื่อโปรเจกต์ เป้าหมาย Tech Stack โครงสร้างโฟลเดอร์ และคำสั่งรันจริงมาเติมให้อัตโนมัติ ทั้งนี้เกราะความปลอดภัยแกนหลัก (Pre-Action Backup, บล็อกลบ `artifacts/`/Git อันตราย, Auto Checkpoint และแถบ Context แบบ Zero-Token) ยังคงเปิดตลอด และระบบ Auto ที่ปิดไว้ยังคงสั่งใช้งานด้วยมือได้ทุกเมื่อ (เช่น `/auto-boost`, `/auto-learn`) โดยไม่ว่าคุณจะพิมพ์ภาษาใดระหว่างสนทนา คำตอบและเอกสาร `artifacts/` ทั้งหมดจะคงภาษาที่เลือกไว้ตอนแรกเสมอ หากขอเปลี่ยนภาษา AI จะถามก่อนว่าต้องการเปลี่ยนถาวรหรือไม่และอัปเดต `AGENTS.md` ผ่าน `workflow_ops.py set-language` เมื่อติดตั้งเสร็จให้ใช้ **`/plan`** เพื่อเริ่มวางแผนโปรเจกต์ หรือ **`/grill-me`** เพื่อซักถามเก็บความต้องการทีละขั้น
+1. **เมนูตั้งค่าเริ่มต้นครบจบในครั้งเดียว (ภาษา, สายงาน 4 แบบ, ตัวเลือก `.diff` & เปิด/ปิดระบบ Auto):** เปิดแชตครั้งแรกขณะที่ `{{CHAT_AND_ARTIFACTS_LANGUAGE}}` ยังว่าง ระบบจะเด้ง **เมนูคลิก 1 ชุด (`ask_question`)** ให้เลือก: (ก) ภาษาที่อยากใช้คุยและบันทึกเอกสาร, (ข) **สายงานเวิร์กโฟลว์ตามลักษณะงาน** (`1. Coding` | `2. Visual & Video` | `3. Docs & Data Analysis` | `4. All-in-one` — ปรับ `5` เอเจนต์ สิทธิ์เครื่องมือ สกิล และ **ชุด Tech Stack & Foundational Skills มาตรฐาน** จาก `.agents/rules/rules.md` §5 ให้ตรงสายงาน โดยยังคงให้ผู้ใช้กรอกข้อมูลตั้งต้นโปรเจกต์ตามเดิม), (ค) **ตัวเลือกบันทึกเอกสาร `.diff`** (`ใช่` / `ไม่` — บันทึกเป็น `save_diff` ใน `.agents/ck/context.json` และให้ `workflow_ops.py diff` เคารพจริงในโค้ด), และ (ง) **ตัวเลือกเปิด/ปิดระบบ Auto** (`minimal` | `balanced` | `full` | `custom` ครอบคลุม `auto_swarm`, `auto_boost`, `auto_learn`, `auto_fix`, `auto_sibling_recheck` — บันทึกลง `.agents/ck/context.json` และส่งเข้า `SessionStart` อัตโนมัติ เพื่อกันการ Over-engineering ในงานทั่วไป) แล้วสั่ง `workflow_ops.py setup --lang "<Language>" --profile <coding|visual-video|docs-data|all-in-one> --save-diff <on|off> --auto-preset <minimal|balanced|full> [--auto-swarm on|off ...]` ในคำสั่งเดียว *(หมายเหตุ: ตัวเลือกพูล `--swarm-pool` และเงื่อนไขกระตุ้น `--swarm-trigger` จะถูกถามและใช้งาน **เฉพาะเมื่อเปิด `auto_swarm`** เท่านั้น)* และหากตรวจพบว่าเป็นโปรเจกต์เดิมอยู่แล้ว `SessionStart` จะเสนอให้รัน **`python .agents/scripts/workflow_ops.py scan-project [--apply]`** เพื่อสแกนวิเคราะห์ชื่อโปรเจกต์ เป้าหมาย Tech Stack โครงสร้างโฟลเดอร์ และคำสั่งรันจริงมาเติมให้อัตโนมัติ ทั้งนี้เกราะความปลอดภัยแกนหลัก (Pre-Action Backup, บล็อกลบ `artifacts/`/Git อันตราย, Auto Checkpoint และแถบ Context แบบ Zero-Token) ยังคงเปิดตลอด และระบบ Auto ที่ปิดไว้ยังคงสั่งใช้งานด้วยมือได้ทุกเมื่อ (เช่น `/auto-boost`, `/auto-learn`) โดยไม่ว่าคุณจะพิมพ์ภาษาใดระหว่างสนทนา คำตอบและเอกสาร `artifacts/` ทั้งหมดจะคงภาษาที่เลือกไว้ตอนแรกเสมอ หากขอเปลี่ยนภาษา AI จะถามก่อนว่าต้องการเปลี่ยนถาวรหรือไม่และอัปเดต `AGENTS.md` ผ่าน `workflow_ops.py set-language` เมื่อติดตั้งเสร็จให้ใช้ **`/plan`** เพื่อเริ่มวางแผนโปรเจกต์ หรือ **`/grill-me`** เพื่อซักถามเก็บความต้องการทีละขั้น
 
    | กลุ่มผู้ใช้ / ลักษณะงาน | ชุดค่าแนะนำ (`Preset`) | ระบบ Auto ที่เปิด | เหตุผลที่เหมาะกับกลุ่มนี้ |
    | :--- | :---: | :--- | :--- |
@@ -323,7 +323,7 @@
   1. สร้างไฟล์ `.agents/agents/<name>.md` (`UTF-8` ปลอด BOM, ใช้ Relative Path เท่านั้น) ให้ครบ **`10` องค์ประกอบ**:
      - ส่วนหัว YAML: `name`, `description`, `tools` *(ห้ามว่าง เฉพาะเครื่องมือที่มีจริง และ **ห้าม** ใส่ `swarm` ใน `tools:`)*, `subagent: true`, `mainAgent: true`, `model` *(ใช้ได้เฉพาะ `inherit`, `flash_lite`, `flash`, หรือ `pro`)*, `commandExecutionPolicy` *(`auto`, `sandbox`, หรือ `off`)*, และ `skills` *(ระบุเฉพาะชื่อโฟลเดอร์สกิลที่มีอยู่จริง)*
      - ส่วนเนื้อหา Markdown: `# System Prompt` และ `# Review Guidelines`
-  2. เพิ่มบทบาทใหม่ลงในดัชนีเอเจนต์ใน [AGENTS.md](./AGENTS.md) §7 (อัปเดตตัวเลขจำนวนเอเจนต์ เช่น `5` → `6` Agents) และตารางทีม Swarm 2 พูลใน [.agents/rules/agents-and-handoff.md](./.agents/rules/agents-and-handoff.md) §5
+  2. เพิ่มบทบาทใหม่ลงในดัชนีเอเจนต์ใน [.agents/rules/rules.md](./.agents/rules/rules.md) §2 (อัปเดตตัวเลขจำนวนเอเจนต์ เช่น `5` → `6` Agents) และตารางทีม Swarm ใน [.agents/rules/agents-and-handoff.md](./.agents/rules/agents-and-handoff.md) §5
   3. รัน `python .agents/scripts/workflow_ops.py inspect --mode quick` ยืนยัน `Exit 0`
 
 ### 6.3 วิธีเพิ่มกฎใหม่ (Rules)
@@ -341,7 +341,7 @@
 
 เลือกระดับการบังคับใช้ตามความเสี่ยง:
 1. **ข้อห้ามระดับ Prompt (กติกาพฤติกรรม):**
-   - เพิ่มข้อห้ามเฉพาะโดเมนหรือรายการห้ามตัดทอนลงใน [AGENTS.md](./AGENTS.md) §6 (`Hard Constraints`), [.agents/rules/coding-and-safety.md](./.agents/rules/coding-and-safety.md), และ [.agents/skills/project-tasks/SKILL.md](./.agents/skills/project-tasks/SKILL.md) §3 (`Domain Constraints` / `Never Cut List`)
+   - เพิ่มข้อห้ามเฉพาะโดเมนหรือรายการห้ามตัดทอนลงใน [AGENTS.md](./AGENTS.md) §2 (`Hard Constraints`), [.agents/rules/coding-and-safety.md](./.agents/rules/coding-and-safety.md), และ [.agents/skills/project-tasks/SKILL.md](./.agents/skills/project-tasks/SKILL.md) §3 (`Domain Constraints` / `Never Cut List`)
 2. **ข้อห้ามระดับฮุคอัตโนมัติ (`PreToolUse` — เกราะเสริมเชิงรับสำหรับ `edit_file`/`write_file` และ `run_command`):**
    - **บล็อกคำสั่งเทอร์มินัลอันตรายอัตโนมัติ:** เพิ่มรูปแบบ Regex ลงใน `FORBIDDEN_COMMAND_REGEX` (หรือรายการบล็อก) ใน [.agents/scripts/workflow_hooks.py](./.agents/scripts/workflow_hooks.py)
    - **บังคับ Pre-Action Backup เพิ่มเติมกับไฟล์/โฟลเดอร์สำคัญ:** เพิ่มพาธสัมพัทธ์ลงใน `PROTECTED_PATHS` ใน [.agents/scripts/workflow_hooks.py](./.agents/scripts/workflow_hooks.py)
@@ -359,7 +359,7 @@
    ```
 3. **เชื่อมตัวอ้างอิงให้ครบ 100% (`verify_workflow.py` บังคับตรวจ):**
    - เพิ่ม `<skill-name>` ลงใน `skills:` ของไฟล์ `.agents/agents/*.md` อย่างน้อย 1 ไฟล์ (เพื่อไม่ให้เกิดข้อผิดพลาด Orphan Skill)
-   - เพิ่มลิงก์ไปยัง `.agents/skills/<skill-name>/SKILL.md` ใน [AGENTS.md](./AGENTS.md) §8 และอัปเดตตัวเลขจำนวนสกิล (เช่น `4` → `5` Skills)
+   - เพิ่มลิงก์ไปยัง `.agents/skills/<skill-name>/SKILL.md` ใน [.agents/rules/rules.md](./.agents/rules/rules.md) §3 และอัปเดตตัวเลขจำนวนสกิล (เช่น `6` → `7` Skills)
 4. **ตรวจความสมบูรณ์:** รัน `python .agents/scripts/workflow_ops.py inspect --mode quick` ยืนยัน `Exit 0`
 
 ---
@@ -405,7 +405,7 @@
 | **Task Following & เกราะ AI Safety (`9` ด้าน)** | `workflow_ops.py task` / [ai-safety-guardrails.md](./.agents/rules/ai-safety-guardrails.md) | `@lead` / Hooks | บันทึก/ติดตามงานค้างข้ามเซสชันลง `.agents/ck/tasks.json` (`SessionStart` แจ้งอัตโนมัติ, ใช้คู่กับ `update_steps` ของ Harness) พร้อมเกราะป้องกัน `9` ความเสี่ยงด้าน AI Safety |
 | **[workflow-ops](./.agents/skills/workflow-ops/SKILL.md)** | `/ck`, `/handoff`, `/refactor-agents`, บันทึกและสำรองไฟล์ | ทั้ง `5` Agents | คุมคำสั่ง `workflow_ops.py`: จุดเซฟหมุนเวียน `15` ก้าว, แพ็กเกจ `/handoff` เมื่อเกิน `450K`, เก็บ Backup สูงสุด `30` วัน, สารบัญ `artifacts/` และตรวจสุขภาพ `verify_workflow.py` |
 
-### 7.3 ความสามารถพื้นฐานตาม 3 สายงาน (`AGENTS.md` §10)
+### 7.3 ความสามารถพื้นฐานตาม 3 สายงาน (`rules.md` §5)
 
 นอกจาก `{{TECH_STACK}}` ที่ผู้ใช้กรอกเอง แต่ละสายงานมีชุดความสามารถและเกณฑ์ตรวจมาตรฐานติดมาให้ทันที:
 - **Coding:** `terminal_execution`, `file_system_ops`, `code_verification` (`ruff`/`eslint`, `pytest`/`vitest`, type-check) และ `browser_preview` / `playwright` (ตรวจหน้าเว็บและ Console Error)

@@ -24,7 +24,7 @@ You are the independent quality gate for **`{{PROJECT_NAME}}`**. Operate strictl
 ### 1. Dynamic Verification (`/test`)
 - Perform environment preflight (never trigger destructive production actions or forbidden commands).
 - Run real project test commands (`{{TEST_COMMAND}}`), build/lint checks (`{{LINT_COMMAND}}`), and workflow checks (`python .agents/scripts/verify_workflow.py`).
-- **Foundational Verification (`AGENTS.md` §10):** Enforce `code_verification` (type-check, `ruff`/`eslint` linter, `pytest`/`vitest` unit tests) and `browser_preview`/`playwright` console/UI inspection for frontend changes.
+- **Foundational Verification (`rules.md` §5):** Enforce `code_verification` (type-check, `ruff`/`eslint` linter, `pytest`/`vitest` unit tests) and `browser_preview`/`playwright` console/UI inspection for frontend changes.
 - Report exact commands, pass/fail counts, exit codes, verdict (`PASS / FAIL / PARTIAL / NOT RUN`), and explicit `Untested Scope`.
 - On `FAIL`, run Causal-Chain RCA (`verify-and-debug`), identify root cause vs. pre-existing failures, and track consecutive failures on the same root cause (`Attack the Premise` at $N=2$; `HALT_CIRCUIT_BREAKER` at $N \ge 3$).
 

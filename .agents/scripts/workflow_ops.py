@@ -15,10 +15,16 @@ Commands:
   log-turn            Append daily conversation log, update README, rotate Rolling 15 Checkpoints
   handoff             Generate new-window handoff packet (.agents/ck/HANDOFF.md + artifacts/handoffs/)
   check-placeholders  Scan workflow templates for remaining {{PLACEHOLDER}} tokens
+  set-placeholders    Safely fill one or more {{PLACEHOLDER}} tokens across workflow files
+  task                Add, update, list, or complete cross-session tasks (.agents/ck/tasks.json)
+  context-usage       Report 4-level context memory usage from transcript.jsonl
+  install-context-plugin  Install bundled sidecar context-meter UI plugin
+  version             Display current workflow name and version metadata
 """
 
 import argparse
 import ast
+from collections import deque
 import difflib
 import hashlib
 import json
@@ -517,6 +523,12 @@ def _validate_conversation_id(conversation_id: Optional[str]) -> str:
     return conv_id
 
 
+def _norm_case_path(path_str: str) -> str:
+    if os.name == "nt" or sys.platform == "darwin":
+        return path_str.casefold()
+    return path_str
+
+
 def _resolve_safe_output_path(raw_path: Path, repo_root: Path) -> Path:
     root = repo_root.resolve()
     candidate = raw_path if raw_path.is_absolute() else root / raw_path
@@ -527,7 +539,10 @@ def _resolve_safe_output_path(raw_path: Path, repo_root: Path) -> Path:
         rel = resolved.relative_to(root).as_posix()
     except ValueError as exc:
         raise ValueError(f"Refusing output path outside repo root: {raw_path}") from exc
-    if rel in PROTECTED_OUTPUT_EXACT or any(rel.startswith(p) for p in PROTECTED_OUTPUT_PREFIXES):
+    rel_cmp = _norm_case_path(rel)
+    if rel_cmp in {_norm_case_path(p) for p in PROTECTED_OUTPUT_EXACT} or any(
+        rel_cmp.startswith(_norm_case_path(p)) for p in PROTECTED_OUTPUT_PREFIXES
+    ):
         raise ValueError(f"Refusing to overwrite protected path: {rel}")
     return resolved
 
@@ -628,13 +643,16 @@ def run_backup(
 
 def _find_latest_backup(repo_root: Path) -> Path:
     backup_base = repo_root / "backup"
-    if not backup_base.is_dir():
+    if not backup_base.is_dir() or _is_junction_or_symlink(backup_base):
         raise FileNotFoundError(f"No backup directory found under {repo_root}")
     candidates = [
-        d for d in sorted(backup_base.iterdir()) if d.is_dir() and (d / "manifest.json").is_file()
+        d
+        for d in backup_base.iterdir()
+        if d.is_dir() and not _is_junction_or_symlink(d) and (d / "manifest.json").is_file()
     ]
     if not candidates:
         raise FileNotFoundError(f"No backup manifest.json found under {backup_base}")
+    candidates.sort(key=lambda d: (_parse_backup_utc(d), d.name))
     return candidates[-1]
 
 
@@ -945,7 +963,9 @@ def run_log_turn(
     conv_file.write_text(updated, encoding="utf-8")
 
     readme_path = root / "artifacts" / "Conversations" / "README.md"
-    bullet = f"- {date_str} — {role}: [{title}](./{date_str}/{ymd}_conversations.md) — {summary}"
+    safe_title = re.sub(r"[\r\n]+", " ", str(title)).strip().replace("[", r"\[").replace("]", r"\]")
+    safe_summary = re.sub(r"[\r\n]+", " ", str(summary)).strip()
+    bullet = f"- {date_str} — {role}: [{safe_title}](./{date_str}/{ymd}_conversations.md) — {safe_summary}"
     _insert_readme_bullet(readme_path, bullet)
 
     history_file = save_checkpoint(
@@ -1057,7 +1077,8 @@ def run_handoff(
 
     handoffs_readme = root / "artifacts" / "handoffs" / "README.md"
     rel_from_cat = handoff_file.relative_to(root / "artifacts" / "handoffs").as_posix()
-    bullet = f"- {date_str} (`{ts_iso}`) — [{objective}](./{rel_from_cat})"
+    safe_obj_label = re.sub(r"[\r\n]+", " ", str(objective)).strip().replace("[", r"\[").replace("]", r"\]")
+    bullet = f"- {date_str} (`{ts_iso}`) — [{safe_obj_label}](./{rel_from_cat})"
     _insert_readme_bullet(handoffs_readme, bullet, default_heading="# Session Handoffs Vault")
 
     root_art_readme = root / "artifacts" / "README.md"
@@ -1125,8 +1146,24 @@ def _placeholder_target_files(root: Path) -> List[Path]:
     return targets
 
 
+_META_LANG_DOC_RE = re.compile(
+    r"(?:(?:where|when|if|spot\s+unfilled|unfilled|missing|check(?:s|ing)?|placeholder|token|replace|replacing)\s+[(`'\"]?\{\{CHAT_AND_ARTIFACTS_LANGUAGE\}\}[`'\"]?"
+    r"|[(`'\"]?\{\{CHAT_AND_ARTIFACTS_LANGUAGE\}\}[`'\"]?\s+(?:is\s+(?:still\s+)?unfilled|unfilled|placeholder|token))",
+    re.IGNORECASE,
+)
+
+
 def _replace_configured_language(text: str, old_lang: Optional[str], new_lang: str) -> str:
-    updated = text.replace(CHAT_LANG_PLACEHOLDER, new_lang)
+    protected: List[str] = []
+
+    def _stash(m: re.Match[str]) -> str:
+        protected.append(m.group(0))
+        return f"\x00META_LANG_DOC_{len(protected) - 1}\x00"
+
+    masked = _META_LANG_DOC_RE.sub(_stash, text)
+    updated = masked.replace(CHAT_LANG_PLACEHOLDER, new_lang)
+    for idx, original in enumerate(protected):
+        updated = updated.replace(f"\x00META_LANG_DOC_{idx}\x00", original)
     if old_lang and old_lang != new_lang:
         pattern = re.compile(
             r"(everyday \*\*`|accessible `|in `|Lang:\s*)"
@@ -1178,14 +1215,17 @@ def run_set_language(
         path.write_text(new_text, encoding="utf-8")
 
     ck_path = root / ".agents" / "ck" / "context.json"
+    ck: Dict[str, Any] = {}
     if ck_path.is_file():
         try:
-            ck = json.loads(ck_path.read_text(encoding="utf-8"))
-            if isinstance(ck, dict):
-                ck["chat_language"] = lang
-                ck_path.write_text(json.dumps(ck, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+            loaded_ck = json.loads(ck_path.read_text(encoding="utf-8"))
+            if isinstance(loaded_ck, dict):
+                ck = loaded_ck
         except (OSError, json.JSONDecodeError):
-            pass
+            ck = {}
+    ck["chat_language"] = lang
+    ck_path.parent.mkdir(parents=True, exist_ok=True)
+    ck_path.write_text(json.dumps(ck, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
     print(f"[Language] Set chat/artifacts language to '{lang}' across {len(updated_rel)} file(s).")
     return {
@@ -1499,9 +1539,9 @@ def scan_project(repo_root: Optional[Path] = None) -> Dict[str, Any]:
     ext_counts: Dict[str, int] = {}
     scanned_files = 0
     max_files = 400
-    stack_walk: List[Tuple[Path, int]] = [(root, 0)]
-    while stack_walk and scanned_files < max_files:
-        cur_dir, depth = stack_walk.pop()
+    queue_walk: deque[Tuple[Path, int]] = deque([(root, 0)])
+    while queue_walk and scanned_files < max_files:
+        cur_dir, depth = queue_walk.popleft()
         if depth > 3:
             continue
         try:
@@ -1515,7 +1555,7 @@ def scan_project(repo_root: Optional[Path] = None) -> Dict[str, Any]:
                 if item.name in IGNORED_SCAN_DIRS or item.name.startswith("."):
                     continue
                 if depth < 3:
-                    stack_walk.append((item, depth + 1))
+                    queue_walk.append((item, depth + 1))
             elif item.is_file():
                 if depth == 0 and (item.name in WORKFLOW_OWNED_TOP_FILES or _is_starter_kit_doc(item)):
                     continue
@@ -1817,13 +1857,19 @@ def run_scan_project(
     backup_dir: Optional[Path] = None
 
     if apply and report["placeholders"]:
+        validated_placeholders: Dict[str, str] = {}
+        for token, value in report["placeholders"].items():
+            try:
+                validated_placeholders[token] = _validate_placeholder_value(token, str(value))
+            except ValueError as exc:
+                print(f"[Scan Warning] Skipping unsafe placeholder {token}: {exc}", file=sys.stderr)
         candidates: List[Tuple[Path, str]] = []
         for p in _placeholder_target_files(root):
             if p.name == "workflow_hooks.py":
                 continue
             raw = p.read_text(encoding="utf-8", errors="replace")
             updated = raw
-            for token, value in report["placeholders"].items():
+            for token, value in validated_placeholders.items():
                 if token in updated:
                     replacement = _escape_placeholder_for_file(p, value)
                     updated = updated.replace(token, replacement)
@@ -1837,7 +1883,7 @@ def run_scan_project(
         update_ck = bool(src_dir)
         has_persistable_placeholders = any(
             token not in OPTIONAL_PLACEHOLDERS and isinstance(value, str) and value.strip()
-            for token, value in report["placeholders"].items()
+            for token, value in validated_placeholders.items()
         )
         if (update_ck or has_persistable_placeholders) and ck_path.is_file():
             rel_ck = ck_path.relative_to(root).as_posix()
@@ -1863,7 +1909,7 @@ def run_scan_project(
             saved_values = {}
         else:
             saved_values = dict(saved_values)
-        for token, value in report["placeholders"].items():
+        for token, value in validated_placeholders.items():
             if token not in OPTIONAL_PLACEHOLDERS and isinstance(value, str) and value.strip():
                 bare_key = token[2:-2] if token.startswith("{{") and token.endswith("}}") else token
                 if saved_values.get(bare_key) != value:
@@ -1974,7 +2020,8 @@ def scan_placeholders(
         rel = path.relative_to(root).as_posix()
         text = path.read_text(encoding="utf-8", errors="replace")
         for idx, line in enumerate(text.splitlines(), 1):
-            for match in PLACEHOLDER_RE.finditer(line):
+            masked_line = _META_LANG_DOC_RE.sub("", line)
+            for match in PLACEHOLDER_RE.finditer(masked_line):
                 token = match.group(0)
                 if token in ("{{PLACEHOLDERS}}", "{{PLACEHOLDER}}"):
                     continue
@@ -2058,8 +2105,11 @@ def run_set_placeholders(
                     continue
                 if token not in updated:
                     continue
-                replacement = _escape_placeholder_for_file(path, value)
-                updated = updated.replace(token, replacement)
+                if token == CHAT_LANG_PLACEHOLDER:
+                    updated = _replace_configured_language(updated, None, value)
+                else:
+                    replacement = _escape_placeholder_for_file(path, value)
+                    updated = updated.replace(token, replacement)
             if updated != raw:
                 _validate_python_syntax_if_py(path, updated)
                 candidates.append((path, updated))
@@ -2968,6 +3018,9 @@ def run_context_usage(
     json_output: bool = False,
     repo_root: Optional[Path] = None,
 ) -> Dict[str, Any]:
+    script_dir = str(Path(__file__).resolve().parent)
+    if script_dir not in sys.path:
+        sys.path.insert(0, script_dir)
     import workflow_hooks
 
     resolved = _resolve_transcript_for_cli(
@@ -2998,8 +3051,8 @@ def run_install_context_plugin(
     if not (src / "plugin.json").is_file():
         raise FileNotFoundError(f"Bundled context-meter plugin template not found at {src}")
     raw_target = dest if dest is not None else (Path.home() / ".gemini" / "config" / "plugins" / "context-meter")
-    if raw_target.is_symlink():
-        raise ValueError(f"Refusing symlink destination: {raw_target}")
+    if _is_junction_or_symlink(raw_target):
+        raise ValueError(f"Refusing symlink/junction destination: {raw_target}")
     target = raw_target.resolve()
     forbidden = {target.parent, Path.home().resolve(), root}
     if target in forbidden:
@@ -3010,7 +3063,7 @@ def run_install_context_plugin(
         if any(target.iterdir()):
             manifest_file = target / "plugin.json"
             is_same_plugin = False
-            if manifest_file.is_file() and not manifest_file.is_symlink():
+            if manifest_file.is_file() and not _is_junction_or_symlink(manifest_file):
                 try:
                     existing_meta = json.loads(manifest_file.read_text(encoding="utf-8"))
                     is_same_plugin = isinstance(existing_meta, dict) and existing_meta.get("name") == "context-meter"
@@ -3022,8 +3075,11 @@ def run_install_context_plugin(
                 )
         try:
             shutil.rmtree(target)
-        except PermissionError:
-            pass
+        except PermissionError as exc:
+            raise PermissionError(
+                f"Cannot overwrite locked plugin directory '{target}'. "
+                "Please close Antigravity completely and retry."
+            ) from exc
     target.parent.mkdir(parents=True, exist_ok=True)
     shutil.copytree(src, target, dirs_exist_ok=True)
     print(f"[Plugin Installed] {target}")

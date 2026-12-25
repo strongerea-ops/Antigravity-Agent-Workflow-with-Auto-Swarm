@@ -2,8 +2,8 @@
 # -*- coding: utf-8 -*-
 """
 Portable Agent Workflow — Antigravity Lifecycle Hook Handler
-Supports SessionStart, PreToolUse, PostToolUse, and Stop (opt-in) using
-camelCase JSON stdin/stdout and Pure Python 3.10+ Standard Library.
+Supports SessionStart, PreToolUse, PostToolUse, PreInvocation, PostInvocation,
+and Stop (opt-in) using camelCase JSON stdin/stdout and Pure Python 3.10+ Stdlib.
 """
 
 import argparse
@@ -51,13 +51,22 @@ GIT_BRANCH_READONLY_FLAGS = {
     "--quiet", "-i", "--ignore-case", "--abbrev", "--no-abbrev",
 }
 CD_ARTIFACTS_RE = re.compile(
-    r"^(?:cd|set-location|sl|pushd|push-location)\s+(?:(?:/d|-path|-literalpath|-p|-l)\s+)*(?:\"[^\"]*[\\/]?artifacts(?:[\\/][^\"]*)?\"|'[^']*[\\/]?artifacts(?:[\\/][^']*)?'|(?:(?:[A-Za-z]:)?[^\s'\"]*[\\/]|\.[\\/])?artifacts(?:[\\/][^\s'\"]*)?)$",
+    r"^(?:cd|chdir|set-location|sl|pushd|push-location)\s+(?:(?:/d|-path|-literalpath|-p|-l)\s+)*(?:\"[^\"]*[\\/]?artifacts(?:[\\/][^\"]*)?\"|'[^']*[\\/]?artifacts(?:[\\/][^']*)?'|(?:(?:[A-Za-z]:)?[^\s'\"]*[\\/]|\.[\\/])?artifacts(?:[\\/][^\s'\"]*)?)$",
     re.IGNORECASE,
 )
 GENERIC_DELETE_CMD_RE = re.compile(
-    r"(?:\b(?:remove-item|rm|del|erase|rd|rmdir|ri)\b|(?:shutil\.rmtree|os\.remove|os\.unlink|\.unlink\s*\()|\bxargs\b[^\n;|&]*\brm\b)",
+    r"(?:(?:^|(?<=[\s;|&(]))(?:remove-item|rm|del|erase|rd|rmdir|ri)\b|(?:shutil\.rmtree|os\.remove|os\.unlink|\.unlink\s*\()|\bxargs\b[^\n;|&]*\brm\b)",
     re.IGNORECASE,
 )
+ARTIFACTS_RELOCATE_RE = re.compile(
+    r"(?:(?:^|(?<=[\s;|&(]))(?:move-item|rename-item|mv|ren|mi)\b[^\n;|&]*\bartifacts(?:[\\/*?]|$|\s|['\"])|\bartifacts(?:[\\/*?]|$|\s|['\"])[^\n;&]*\|\s*(?:move-item|rename-item|mv|ren|mi)\b)",
+    re.IGNORECASE,
+)
+ENCODED_COMMAND_RE = re.compile(
+    r"(?:(?:powershell|pwsh)(?:\.exe)?\b(?:(?!(?:\s+-c(?:ommand)?\b))[^\n;|&])*\s['\"]?-(?:e(?:n(?:c(?:o(?:d(?:e(?:d(?:c(?:o(?:m(?:m(?:a(?:n(?:d)?)?)?)?)?)?)?)?)?)?)?)?)?|ec)['\"]?(?:\s|$)|(?<!\w)['\"]?-(?:enc(?:o(?:d(?:e(?:d(?:c(?:o(?:m(?:m(?:a(?:n(?:d)?)?)?)?)?)?)?)?)?)?)?|ec)['\"]?(?:\s|$))",
+    re.IGNORECASE,
+)
+PIPELINE_CHAIN_SPLIT_RE = re.compile(r"\s*(?:&&|\|\||[;\r\n])\s*")
 
 FORBIDDEN_COMMAND_PATTERNS: List[Tuple[str, str]] = [
     (
@@ -93,7 +102,7 @@ BUILTIN_DESTRUCTIVE_GIT_PATTERNS: Tuple[Tuple[re.Pattern[str], str], ...] = (
 )
 BUILTIN_ARTIFACTS_DELETE_PATTERNS: Tuple[re.Pattern[str], ...] = (
     re.compile(
-        r"\b(?:remove-item|rm|del|erase|rd|rmdir|ri)\b[^\n;|&]*\bartifacts(?:[\\/*?]|$|\s|['\"])",
+        r"(?:^|(?<=[\s;|&(]))(?:remove-item|rm|del|erase|rd|rmdir|ri)\b[^\n;|&]*\bartifacts(?:[\\/*?]|$|\s|['\"])",
         re.IGNORECASE,
     ),
     re.compile(
@@ -334,10 +343,10 @@ def _has_today_backup(rel_path: str, repo_root: Path, today_str: Optional[str] =
             reverse=True,
         )
         for folder in candidates:
-            if folder.is_symlink():
+            if _is_junction_or_symlink(folder):
                 continue
             manifest_path = folder / "manifest.json"
-            if manifest_path.is_symlink() or not manifest_path.is_file():
+            if _is_junction_or_symlink(manifest_path) or not manifest_path.is_file():
                 continue
             try:
                 manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -354,33 +363,37 @@ def _has_today_backup(rel_path: str, repo_root: Path, today_str: Optional[str] =
                     continue
                 status = entry.get("status")
                 if status == "absent":
-                    return not live_path.exists() and not live_path.is_symlink()
+                    if not live_path.exists() and not live_path.is_symlink():
+                        return True
+                    continue
                 if status == "backed_up":
                     if not live_path.is_file():
-                        return False
+                        continue
                     backup_file = str(entry.get("backup_file") or "")
                     if not backup_file or Path(backup_file).is_absolute():
-                        return False
+                        continue
                     raw_backup = folder / Path(backup_file)
-                    if raw_backup.is_symlink():
-                        return False
+                    if _is_junction_or_symlink(raw_backup):
+                        continue
                     try:
                         backup_path = raw_backup.resolve()
                         backup_path.relative_to(folder.resolve())
                     except (OSError, ValueError, RuntimeError):
-                        return False
+                        continue
                     if not backup_path.is_file():
-                        return False
+                        continue
                     expected_sha = str(entry.get("sha256") or "").strip()
                     if not SHA256_HEX_RE.match(expected_sha):
-                        return False
+                        continue
                     try:
                         live_sha = hashlib.sha256(live_path.read_bytes()).hexdigest()
                         backup_sha = hashlib.sha256(backup_path.read_bytes()).hexdigest()
                     except OSError:
-                        return False
-                    return live_sha.lower() == backup_sha.lower() == expected_sha.lower()
-                return False
+                        continue
+                    if live_sha.lower() == backup_sha.lower() == expected_sha.lower():
+                        return True
+                    continue
+                continue
     return False
 
 
@@ -417,6 +430,14 @@ UNRESOLVED_BUG_MARKERS = (
 
 
 def _needs_first_time_language_setup(repo_root: Path) -> bool:
+    ck_path = repo_root / ".agents" / "ck" / "context.json"
+    if ck_path.is_file():
+        try:
+            loaded = json.loads(ck_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict) and loaded.get("setup_completed") is False:
+                return True
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            pass
     agents_md = repo_root / "AGENTS.md"
     if not agents_md.is_file():
         return False
@@ -514,9 +535,19 @@ def _find_stale_recent_bug_reports(
             continue
 
         lowered = line.lower()
-        if any(marker in lowered for marker in RESOLVED_BUG_MARKERS):
+
+        def _has_marker(markers: Sequence[str]) -> bool:
+            for marker in markers:
+                if marker.isascii() and marker.isalpha():
+                    if re.search(rf"\b{re.escape(marker)}\b", lowered):
+                        return True
+                elif marker in lowered:
+                    return True
+            return False
+
+        if _has_marker(RESOLVED_BUG_MARKERS):
             continue
-        if not any(marker in lowered for marker in UNRESOLVED_BUG_MARKERS):
+        if not _has_marker(UNRESOLVED_BUG_MARKERS):
             continue
 
         label = ""
@@ -829,7 +860,13 @@ def handle_pre_tool(
                 "decision": "deny",
                 "reason": "Fail-closed PreToolUse: missing command string for run_command.",
             }
-        if HOOKS_JSON_MUTATION_RE.search(cmd):
+        inspect_cmd = re.sub(r"`([A-Za-z0-9._-])", r"\1", cmd)
+        if ENCODED_COMMAND_RE.search(inspect_cmd):
+            return {
+                "decision": "deny",
+                "reason": "Blocked: Encoded PowerShell commands (-EncodedCommand/-enc/-e) are prohibited by PreToolUse security policy.",
+            }
+        if HOOKS_JSON_MUTATION_RE.search(inspect_cmd):
             return {
                 "decision": "deny",
                 "reason": (
@@ -837,19 +874,23 @@ def handle_pre_tool(
                     "Use Pre-Action Backup and approved edit tools instead."
                 ),
             }
-        if re.search(r"\bartifacts\b", cmd, re.IGNORECASE) and (
-            GENERIC_DELETE_CMD_RE.search(cmd)
-            or re.search(r"\bfind\b[^\n]*-delete\b", cmd, re.IGNORECASE)
-        ):
-            return {
-                "decision": "deny",
-                "reason": (
-                    "Blocked: Automatic deletion under artifacts/ is prohibited. "
-                    "Documents in artifacts/ are user-managed reference materials; "
-                    "report conflicts and recommend options to the user instead."
-                ),
-            }
-        segments = [s.strip() for s in CMD_CHAIN_SPLIT_RE.split(cmd) if s.strip()]
+        for pipe_unit in (u.strip() for u in PIPELINE_CHAIN_SPLIT_RE.split(inspect_cmd) if u.strip()):
+            if ARTIFACTS_RELOCATE_RE.search(pipe_unit) or (
+                re.search(r"\bartifacts\b", pipe_unit, re.IGNORECASE)
+                and (
+                    GENERIC_DELETE_CMD_RE.search(pipe_unit)
+                    or re.search(r"\bfind\b[^\n]*-delete\b", pipe_unit, re.IGNORECASE)
+                )
+            ):
+                return {
+                    "decision": "deny",
+                    "reason": (
+                        "Blocked: Automatic deletion or relocation under artifacts/ is prohibited. "
+                        "Documents in artifacts/ are user-managed reference materials; "
+                        "report conflicts and recommend options to the user instead."
+                    ),
+                }
+        segments = [s.strip() for s in CMD_CHAIN_SPLIT_RE.split(inspect_cmd) if s.strip()]
         cwd_in_artifacts = False
         for seg in segments:
             if CD_ARTIFACTS_RE.match(seg):
@@ -860,7 +901,7 @@ def handle_pre_tool(
             if _is_blocked_git_branch_cmd(norm_seg):
                 return {
                     "decision": "deny",
-                    "reason": "Blocked: Never create a new Git branch unless explicitly instructed (AGENTS.md Rule 6.2).",
+                    "reason": "Blocked: Never create a new Git branch unless explicitly instructed (AGENTS.md §2).",
                 }
             for git_pat, git_reason in BUILTIN_DESTRUCTIVE_GIT_PATTERNS:
                 if git_pat.search(norm_seg):
@@ -1064,7 +1105,7 @@ def _extract_latest_planner_usage(transcript_path: Path) -> Optional[Dict[str, A
                 continue
             if not isinstance(rec, dict):
                 continue
-            if rec.get("type") != "PLANNER_RESPONSE" and "input_tokens" not in rec:
+            if rec.get("type") not in (None, "PLANNER_RESPONSE") or "input_tokens" not in rec:
                 continue
             inp = rec.get("input_tokens")
             cache = rec.get("cache_read_tokens", 0)
@@ -1089,19 +1130,20 @@ def _extract_latest_planner_usage(transcript_path: Path) -> Optional[Dict[str, A
         with transcript_path.open("rb") as fh:
             scan_start = max(0, file_size - CONTEXT_MAX_SCAN_BYTES)
             offset = file_size
-            carry = ""
+            carry = b""
             while offset > scan_start:
                 read_from = max(scan_start, offset - CONTEXT_TAIL_BYTES)
                 fh.seek(read_from)
-                chunk = fh.read(offset - read_from).decode("utf-8", errors="replace")
-                combined = chunk + carry
-                lines = combined.splitlines()
-                if read_from > 0 and lines:
-                    carry = lines[0]
-                    lines = lines[1:]
+                raw_chunk = fh.read(offset - read_from)
+                combined = raw_chunk + carry
+                raw_lines = combined.split(b"\n")
+                if read_from > 0 and raw_lines:
+                    carry = raw_lines[0]
+                    raw_lines = raw_lines[1:]
                 else:
-                    carry = ""
-                found = _scan_lines(lines)
+                    carry = b""
+                decoded_lines = [b.decode("utf-8", errors="replace") for b in raw_lines]
+                found = _scan_lines(decoded_lines)
                 if found is not None:
                     return found
                 offset = read_from

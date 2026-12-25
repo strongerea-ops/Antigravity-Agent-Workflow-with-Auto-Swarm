@@ -18,9 +18,9 @@ import urllib.request
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterable, List, Optional, Tuple
+from typing import Any, Iterable, List, Optional, Sequence, Tuple
 
-REPO_VERSION = "v1.14.2"
+REPO_VERSION = "v1.14.3"
 REPO_ZIP_URL = (
     "https://github.com/strongerea-ops/"
     f"Antigravity-Agent-Workflow-with-Auto-Swarm/archive/refs/tags/{REPO_VERSION}.zip"
@@ -228,11 +228,31 @@ def adjust_hooks_python(target_dir: Path, force_python3: Optional[bool] = None) 
     elif force_python3 is False:
         return False
     elif os.name != "nt":
-        if not _python_meets_min_version("python") and _python_meets_min_version("python3"):
-            replacement_cmd = "python3"
+        if not _python_meets_min_version("python"):
+            if _python_meets_min_version("python3"):
+                replacement_cmd = "python3"
+            else:
+                exe_name = Path(sys.executable).name
+                if exe_name and _python_meets_min_version(exe_name):
+                    replacement_cmd = exe_name
+                else:
+                    print(
+                        "[Install Warning] No Python >= 3.10 launcher found on PATH for .agents/hooks.json.",
+                        file=sys.stderr,
+                    )
     else:
-        if not _python_meets_min_version("python") and _command_meets_min_version(["py", "-3"]):
-            replacement_cmd = "py -3"
+        if not _python_meets_min_version("python"):
+            if _command_meets_min_version(["py", "-3"]):
+                replacement_cmd = "py -3"
+            else:
+                exe_name = Path(sys.executable).name
+                if exe_name and _python_meets_min_version(exe_name):
+                    replacement_cmd = exe_name
+                else:
+                    print(
+                        "[Install Warning] No Python >= 3.10 launcher found on PATH for .agents/hooks.json.",
+                        file=sys.stderr,
+                    )
     if not replacement_cmd:
         return False
     data = json.loads(hooks_file.read_text(encoding="utf-8"))
@@ -346,6 +366,8 @@ def _collect_upgrade_tracked_rel_paths(target_dir: Path, source_root: Path) -> L
             for src_item in src.rglob("*"):
                 if src_item.is_file() and "__pycache__" not in src_item.parts and src_item.suffix != ".pyc":
                     rels.add(src_item.relative_to(source_root).as_posix())
+    if (target_dir / ".gitignore").is_file() or not (target_dir / ".gitignore").exists():
+        rels.add(".gitignore")
     return sorted(rels)
 
 
@@ -755,8 +777,7 @@ def _reapply_saved_placeholders_on_upgrade(target_dir: Path) -> int:
     saved = ck.get("placeholder_values")
     if not isinstance(saved, dict) or not saved:
         return 0
-    cmd = [sys.executable, str(ops_script), "set-placeholders", "--no-backup", "--repo-root", str(target_dir)]
-    valid_count = 0
+    valid_pairs: List[Tuple[str, str]] = []
     for raw_k, raw_v in saved.items():
         if not isinstance(raw_k, str) or not isinstance(raw_v, str):
             continue
@@ -771,15 +792,44 @@ def _reapply_saved_placeholders_on_upgrade(target_dir: Path) -> int:
             continue
         if f"{{{{{bare}}}}}" in OPTIONAL_UPGRADE_PLACEHOLDERS:
             continue
-        cmd.extend(["--set", f"{bare}={v}"])
-        valid_count += 1
-    if valid_count == 0:
+        valid_pairs.append((bare, v))
+    if not valid_pairs:
         return 0
-    proc = subprocess.run(cmd, cwd=str(target_dir), capture_output=True, text=True, check=False)
-    if proc.returncode != 0:
-        print(f"[Upgrade Warning] Could not automatically re-apply saved placeholders: {proc.stderr.strip() or proc.stdout.strip()}")
-        return 0
-    return valid_count
+    base_cmd = [sys.executable, str(ops_script), "set-placeholders", "--no-backup", "--repo-root", str(target_dir)]
+    batch_cmd = list(base_cmd)
+    for bare, v in valid_pairs:
+        batch_cmd.extend(["--set", f"{bare}={v}"])
+    proc = subprocess.run(
+        batch_cmd,
+        cwd=str(target_dir),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    if proc.returncode == 0:
+        return len(valid_pairs)
+    applied = 0
+    for bare, v in valid_pairs:
+        single_proc = subprocess.run(
+            [*base_cmd, "--set", f"{bare}={v}"],
+            cwd=str(target_dir),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+        if single_proc.returncode == 0:
+            applied += 1
+        else:
+            print(
+                f"[Upgrade Warning] Skipped saved placeholder {bare}: "
+                f"{single_proc.stderr.strip() or single_proc.stdout.strip()}",
+                file=sys.stderr,
+            )
+    return applied
 
 
 def _find_remaining_active_placeholders_after_upgrade(target_dir: Path) -> List[str]:
@@ -805,9 +855,14 @@ def _find_remaining_active_placeholders_after_upgrade(target_dir: Path) -> List[
         if extra.is_file() and not _is_link_or_junction(extra):
             targets.append(extra)
 
+    meta_lang_re = re.compile(
+        r"(?:(?:where|when|if|spot\s+unfilled|unfilled|missing|check(?:s|ing)?|placeholder|token|replace|replacing)\s+[(`'\"]?\{\{CHAT_AND_ARTIFACTS_LANGUAGE\}\}[`'\"]?"
+        r"|[(`'\"]?\{\{CHAT_AND_ARTIFACTS_LANGUAGE\}\}[`'\"]?\s+(?:is\s+(?:still\s+)?unfilled|unfilled|placeholder|token))",
+        re.IGNORECASE,
+    )
     found = set()
     for p in targets:
-        text = p.read_text(encoding="utf-8", errors="replace")
+        text = meta_lang_re.sub("", p.read_text(encoding="utf-8", errors="replace"))
         for token in ph_re.findall(text):
             if token in ("{{PLACEHOLDER}}", "{{PLACEHOLDERS}}"):
                 continue
@@ -824,7 +879,7 @@ def _count_remaining_placeholders_after_upgrade(target_dir: Path) -> int:
 def _record_post_upgrade_placeholder_state(
     target_dir: Path,
     remaining_tokens: Sequence[str],
-    upgraded_version: str,
+    upgraded_version: Optional[str] = None,
 ) -> None:
     ck_path = target_dir / ".agents" / "ck" / "context.json"
     if _is_link_or_junction(ck_path):
@@ -838,7 +893,7 @@ def _record_post_upgrade_placeholder_state(
         except (OSError, json.JSONDecodeError):
             return
     ck["post_upgrade_placeholders_pending"] = bool(remaining_tokens)
-    ck["post_upgrade_version"] = upgraded_version
+    ck["post_upgrade_version"] = upgraded_version or REPO_VERSION
     ck_path.parent.mkdir(parents=True, exist_ok=True)
     ck_path.write_text(json.dumps(ck, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 

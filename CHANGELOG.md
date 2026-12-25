@@ -10,6 +10,19 @@
 
 All notable changes to **Antigravity Agent Workflow with Auto-Swarm** are documented in this file in reverse chronological order.
 
+### [v1.14.3] — 2026-12-25 — Complete Resolution of Issues #13 & #12, Sibling Risk Hardening & Updated Context Meter Illustration
+
+#### Added & Changed
+- **Updated Context Memory Usage Illustration (`.github/assets/memory-context-usage.jpg`):** Replaced the plugin preview screenshot referenced in both English and Thai sections of `README.md` with the updated Context & Quota UI view.
+- **Full Documentation & Profile Parity (`MED-01`, `LOW-01`):** Updated all remaining stale `AGENTS.md` section citations (`§6`/`§7`/`§8`/`§9`/`§10`) across `.agents/rules/`, `.agents/skills/`, `.agents/agents/`, all `4` profile templates (`coding.json`, `visual-video.json`, `docs-data.json`, `all-in-one.json`), `MANUAL_EN.md`, and `MANUAL_TH.md`, plus updated script docstrings and skill counts (`4 Skills` → `6 Skills`).
+
+#### Fixed & Hardened (Resolves Issues #13 & #12 + Sibling Re-check)
+- **`PreToolUse` & Windows Case/Junction Hardening (`CRIT-02`, `HIGH-01`, `HIGH-02`, `HIGH-05`, `HIGH-06`):** Stripped PowerShell backtick escapes (`` g`it ``), blocked PowerShell encoded commands (`-e`/`-en`/`-enc`..`-encodedcommand`/`-ec` without false-positiving `pwsh -c "pip install -e ."`), added `chdir` and `Move-Item`/`mv artifacts` protection (avoiding false positives on `grep -ri foo artifacts/` and `mv a b ; ls artifacts/`), enforced `_is_junction_or_symlink()` across `_has_today_backup()` and `run_install_context_plugin()`, made `_resolve_safe_output_path()` case-insensitive on Windows/macOS, fixed `_has_today_backup()` to continue checking earlier backups from today on SHA mismatch, and stopped swallowing `PermissionError` in `run_install_context_plugin()`.
+- **Installer, Verifier & Operations Reliability (`HIGH-03`, `HIGH-04`, `MED-02`..`MED-09`, `LOW-02`..`LOW-05`):** Added missing `Sequence` import and `Optional[str]` fallback in `install.py`, tracked `.gitignore` in upgrade rollback, added per-placeholder fallback with UTF-8 subprocess encoding in `_reapply_saved_placeholders_on_upgrade()`, added `6` documented Harness tools to `VALID_TOOLS`, hardened `verify_workflow.py` (`hooks.json` active same-group matchers, fenced code blocks, link containment, YAML `#` comment stripping), made `_META_LANG_DOC_RE` symmetric across `set-language`/`set-placeholders`/`scan_placeholders()`/`install.py`, fixed `run_scan_project` to persist only `validated_placeholders` and use BFS traversal, fixed `SessionStart` `setup_completed: false` detection, bytes-based UTF-8 chunk splitting in `_extract_latest_planner_usage()`, word-boundary bug markers (`"unfixed"` no longer matches `"fixed"`), timestamp sorting in `_find_latest_backup()`, Markdown link label escaping, missing `context.json` creation in `run_set_language()`, `sys.path` guard in `run_context_usage()`, and Windows drive-casing + single-line tail handling in `meter_core.mjs`.
+- **Regression Tests (`47` Python tests + `5` Node tests):** Expanded `test_workflow_ops_and_hooks.py` (`47/47` OK) and verified `meter_core.test.mjs` (`5/5` OK) with `verify_workflow.py` (`Exit 0`).
+
+---
+
 ### [v1.14.2] — 2026-12-25 — Parallel Guardrails, 10KB `AGENTS.md` Budget & Comprehensive Security Hardening
 
 #### Added & Changed
@@ -270,6 +283,19 @@ All notable changes to **Antigravity Agent Workflow with Auto-Swarm** are docume
 ## ภาษาไทย
 
 บันทึกการเปลี่ยนแปลงสำคัญทั้งหมดของโปรเจกต์ **Antigravity Agent Workflow with Auto-Swarm** เรียงจากรุ่นล่าสุดลงไปครับ
+
+### [v1.14.3] — 2026-12-25 — ปิดครบ 100% ของ Issue #13 & #12, อุด Sibling Risks & อัปเดตภาพประกอบ Context Memory Usage
+
+#### เพิ่มเติมและเปลี่ยนแปลง (Added & Changed)
+- **อัปเดตภาพประกอบ `Context Memory Usage` (`.github/assets/memory-context-usage.jpg`):** แทนที่ภาพตัวอย่างปลั๊กอินที่อ้างอิงใน `README.md` ทั้งส่วนภาษาอังกฤษและภาษาไทยด้วยภาพหน้าจอ Context & Quota รุ่นล่าสุด
+- **ปรับความสอดคล้องเอกสารและ 4 โปรไฟล์ครบถ้วน (`MED-01`, `LOW-01`):** อัปเดตการอ้างอิงเลขหัวข้อเดิมของ `AGENTS.md` (`§6`/`§7`/`§8`/`§9`/`§10`) ครบทุกไฟล์ใน `.agents/rules/`, `.agents/skills/`, `.agents/agents/`, โปรไฟล์ทั้ง `4` ชุด (`coding.json`, `visual-video.json`, `docs-data.json`, `all-in-one.json`), `MANUAL_EN.md` และ `MANUAL_TH.md` พร้อมอัปเดต docstring และจำนวนสกิล (`4 Skills` → `6 Skills`)
+
+#### แก้ไขและขันน็อตความปลอดภัย (ปิด Issue #13 & #12 + Sibling Re-check)
+- **ขันน็อต `PreToolUse` & Windows Case/Junction (`CRIT-02`, `HIGH-01`, `HIGH-02`, `HIGH-05`, `HIGH-06`):** ล้าง PowerShell backtick escapes (`` g`it ``), บล็อก PowerShell encoded command (`-e`/`-en`/`-enc`..`-encodedcommand`/`-ec` โดยไม่เกิด false positive กับ `pwsh -c "pip install -e ."`), เพิ่มตัวกัน `chdir` และ `Move-Item`/`mv artifacts` (ไม่เกิด false positive กับ `grep -ri foo artifacts/` และ `mv a b ; ls artifacts/`), ใช้ `_is_junction_or_symlink()` ครบใน `_has_today_backup()` และ `run_install_context_plugin()`, ปรับ `_resolve_safe_output_path()` เป็น case-insensitive บน Windows/macOS, แก้ `_has_today_backup()` ให้ตรวจโฟลเดอร์อื่นของวันนี้ต่อแทน short-circuit, และไม่กลืน `PermissionError` ใน `run_install_context_plugin()`
+- **ปรับเสถียรภาพ Installer, Verifier & Operations (`HIGH-03`, `HIGH-04`, `MED-02`..`MED-09`, `LOW-02`..`LOW-05`):** เพิ่ม `import Sequence` + `Optional[str]` ใน `install.py`, รวม `.gitignore` ใน upgrade rollback, เพิ่ม per-placeholder fallback พร้อม `encoding="utf-8"` ใน `_reapply_saved_placeholders_on_upgrade()`, เพิ่ม 6 Harness tools ใน `VALID_TOOLS`, เข้มงวดการตรวจ `hooks.json` แบบ active same-group + ข้าม code fence + link containment + ตัด YAML `#` comment ใน `verify_workflow.py`, ปรับ `_META_LANG_DOC_RE` ให้สมมาตรทั้ง `set-language`/`set-placeholders`/`scan_placeholders()`/`install.py`, ให้ `run_scan_project` บันทึกเฉพาะ `validated_placeholders` และเดินแบบ BFS, ตรวจ `setup_completed: false` ใน `SessionStart`, แก้ UTF-8 chunk boundary แบบ bytes ใน `_extract_latest_planner_usage()`, ใช้ word-boundary bug markers (`"unfixed"` ไม่แมตช์ `"fixed"`), เรียง `_find_latest_backup()` ตาม timestamp, escape link labels, สร้าง `context.json` ที่ขาดใน `run_set_language()`, เพิ่ม `sys.path` guard ใน `run_context_usage()`, และแก้ Windows drive casing + `readTailTextBounded` ใน `meter_core.mjs`
+- **ชุดทดสอบ Regression (`47` Python tests + `5` Node tests):** ผ่านครบ 100% (`test_workflow_ops_and_hooks.py` `47/47` OK, `meter_core.test.mjs` `5/5` OK, `verify_workflow.py` `Exit 0`)
+
+---
 
 ### [v1.14.2] — 2026-12-25 — เพิ่ม Parallel Guardrails 3 ข้อ, ขยายเพดาน `AGENTS.md` 10KB & ขันน็อตความปลอดภัยครบชุด
 
