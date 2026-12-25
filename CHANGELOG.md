@@ -10,6 +10,16 @@
 
 All notable changes to **Antigravity Agent Workflow with Auto-Swarm** are documented in this file in reverse chronological order.
 
+### [v1.14.1] — 2026-12-25 — Updated EN/TH Hub-and-Spoke Flowcharts, Session `scratch/` Allowlist & Missing `ask_question` Guard
+
+#### Added & Changed
+- **Updated EN & New TH Hub-and-Spoke Flowcharts (`.github/assets/workflow-flowchart-en.jpg`, `.github/assets/workflow-flowchart-th.jpg`, `README.md`):** Rebuilt the English flowchart (`2688×1512`) around `@lead` as the central orchestrator and exclusive dispatcher (adding dynamic routing, `Tier 0` edit/check path, `gemini-first` default Swarm pool, Auto presets, `4-Level Context Meter`, and `QA Verdict & Retry Gate`), added a matching Thai flowchart (`workflow-flowchart-th.jpg`), and pointed the Thai section of `README.md` to it.
+- **Session `scratch/` Allowlist in `PreToolUse` (`workflow_hooks.py`):** Added fail-closed `_is_session_scratch_path()` so `edit_file`/`write_file` are permitted strictly under `<artifactDirectoryPath>/scratch/` when `artifactDirectoryPath` is provided in the hook payload (still denying all other out-of-repo writes and path traversals).
+- **Missing `ask_question` Detector & Pre-Send Self-Check (`workflow_hooks.py`, `agents-and-handoff.md`):** Added debounced `_detect_missing_ask_question()` in `post-invocation` to alert immediately when a response invites the user to click an option/menu without invoking `ask_question`, paired with a 1-line Pre-Send Self-Check rule.
+- **Regression Tests (`test_workflow_ops_and_hooks.py` — `45` tests):** Added unit tests covering session `scratch/` containment checks and debounced missing `ask_question` detection.
+
+---
+
 ### [v1.14.0] — 2026-12-25 — Post-Upgrade Interactive Placeholder Guidance Menu, Auto Re-Apply & JSON-Escape Hardening
 
 #### Added
@@ -246,6 +256,16 @@ All notable changes to **Antigravity Agent Workflow with Auto-Swarm** are docume
 ## ภาษาไทย
 
 บันทึกการเปลี่ยนแปลงสำคัญทั้งหมดของโปรเจกต์ **Antigravity Agent Workflow with Auto-Swarm** เรียงจากรุ่นล่าสุดลงไปครับ
+
+### [v1.14.1] — 2026-12-25 — อัปเดตแผนภาพ Flowchart EN/TH แบบ Hub-and-Spoke, อนุญาต Session `scratch/` & ตัวตรวจลืม `ask_question`
+
+#### เพิ่มเติมและเปลี่ยนแปลง (Added & Changed)
+- **แผนภาพ Flowchart EN ฉบับปรับปรุง & TH ฉบับใหม่ (`.github/assets/workflow-flowchart-en.jpg`, `.github/assets/workflow-flowchart-th.jpg`, `README.md`):** ออกแบบแผนภาพอังกฤษใหม่ (`2688×1512`) แบบ Hub-and-Spoke รอบ `@lead` (รวม Dynamic Routing, `Tier 0`, ค่าเริ่มต้น Swarm `gemini-first`, Auto Presets, แถบ Context 4 ระดับสี และ `QA Verdict & Retry Gate`), เพิ่มแผนภาพภาษาไทย (`workflow-flowchart-th.jpg`), และอัปเดตลิงก์ส่วนภาษาไทยใน `README.md`
+- **อนุญาตเขียนใต้ `<artifactDirectoryPath>/scratch/` ใน `PreToolUse` (`workflow_hooks.py`):** เพิ่ม `_is_session_scratch_path()` แบบ Fail-Closed ให้ `edit_file`/`write_file` เขียนเฉพาะใต้ `scratch/` ของเซสชันนั้นเมื่อ payload ส่ง `artifactDirectoryPath` มา (ยังบล็อกพาธนอก repo อื่นและ path traversal ทั้งหมด)
+- **ตัวตรวจลืมแนบ `ask_question` & กฎ Pre-Send Self-Check (`workflow_hooks.py`, `agents-and-handoff.md`):** เพิ่ม `_detect_missing_ask_question()` ใน `post-invocation` (Debounce ตาม `step_index`) แจ้งเตือนทันทีเมื่อข้อความชวนคลิกเลือกโดยไม่มี `ask_question` tool call พร้อมกฎตรวจสอบก่อนส่ง 1 บรรทัด
+- **ชุดทดสอบ Regression (`test_workflow_ops_and_hooks.py` — `45` เคส):** เพิ่มเคสทดสอบการกักบริเวณ `scratch/` และการตรวจจับ/Debounce กรณีลืมแนบ `ask_question`
+
+---
 
 ### [v1.14.0] — 2026-12-25 — เมนูคลิกแนะนำการกรอก Placeholder หลังอัปเกรด (`--upgrade`), จำค่า Re-apply อัตโนมัติ & อุดบั๊ก JSON-Escape
 

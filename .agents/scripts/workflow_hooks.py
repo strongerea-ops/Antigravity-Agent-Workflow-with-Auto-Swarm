@@ -107,6 +107,12 @@ BUILTIN_ARTIFACTS_DELETE_PATTERNS: Tuple[re.Pattern[str], ...] = (
         re.IGNORECASE,
     ),
 )
+ASK_QUESTION_PROMPT_RE = re.compile(
+    r"(?:กรุณาคลิกเลือก|คลิกเลือก(?:แนวทาง|ขอบเขต|ตัวเลือก|ด้านล่าง)|เลือกเพื่อดำเนินการต่อ|เลือกด้านล่าง|"
+    r"พับหน้าต่างป๊อปอัป|"
+    r"please\s+click\s+(?:an?\s+)?option|click\s+(?:an?\s+)?option\s+below|click\s+below\s+to\s+(?:choose|proceed|select)|select\s+an?\s+option\s+below)",
+    re.IGNORECASE,
+)
 
 
 def _read_stdin_payload_checked(stdin_text: Optional[str] = None) -> Tuple[Dict[str, Any], Optional[str]]:
@@ -213,6 +219,18 @@ def _extract_tool_call(payload: Dict[str, Any]) -> Tuple[str, Dict[str, Any]]:
     if not isinstance(args, dict):
         args = {}
     return name, args
+
+
+def _is_session_scratch_path(resolved: Path, payload: Dict[str, Any]) -> bool:
+    artifact_dir = str(payload.get("artifactDirectoryPath") or "").strip()
+    if not artifact_dir:
+        return False
+    try:
+        scratch_root = (Path(artifact_dir).resolve() / "scratch").resolve()
+        resolved.resolve().relative_to(scratch_root)
+    except (OSError, ValueError):
+        return False
+    return True
 
 
 def _resolve_target_path(args: Dict[str, Any], repo_root: Path) -> Tuple[Optional[Path], Optional[str]]:
@@ -742,6 +760,8 @@ def handle_pre_tool(
                 "reason": "Fail-closed PreToolUse: missing target path argument for file edit/write.",
             }
         if rel_path is None:
+            if _is_session_scratch_path(resolved, payload):
+                return {"decision": "allow"}
             return {
                 "decision": "deny",
                 "reason": f"Fail-closed PreToolUse: target path resolves outside repository root ({resolved}).",
@@ -1074,24 +1094,97 @@ def _save_context_meter_state(state_path: Path, state: Dict[str, Any]) -> None:
         pass
 
 
+def _detect_missing_ask_question(transcript_path: Path) -> Optional[int]:
+    if not transcript_path.is_file():
+        return None
+    try:
+        file_size = transcript_path.stat().st_size
+    except OSError:
+        return None
+    if file_size <= 0:
+        return None
+    try:
+        with transcript_path.open("rb") as fh:
+            read_from = max(0, file_size - CONTEXT_TAIL_BYTES)
+            fh.seek(read_from)
+            chunk = fh.read(file_size - read_from).decode("utf-8", errors="replace")
+    except OSError:
+        return None
+    lines = chunk.splitlines()
+    if read_from > 0 and lines:
+        lines = lines[1:]
+    for raw_line in reversed(lines):
+        text = raw_line.strip()
+        if not text:
+            continue
+        try:
+            rec = json.loads(text)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(rec, dict) or rec.get("type") != "PLANNER_RESPONSE":
+            continue
+        tool_calls = rec.get("tool_calls")
+        if isinstance(tool_calls, list) and any(
+            isinstance(tc, dict) and str(tc.get("name") or "").strip().lower() == "ask_question"
+            for tc in tool_calls
+        ):
+            return None
+        content = str(rec.get("content") or "")
+        if content and ASK_QUESTION_PROMPT_RE.search(content):
+            step_idx = rec.get("step_index")
+            return step_idx if isinstance(step_idx, int) and not isinstance(step_idx, bool) else -1
+        return None
+    return None
+
+
 def handle_context_meter(payload: Dict[str, Any], phase: str) -> Dict[str, Any]:
     raw_transcript = str(payload.get("transcriptPath") or "").strip()
     if not raw_transcript:
         return {}
     transcript_path = Path(raw_transcript)
-    model_name = str(payload.get("modelName") or "").strip()
-    usage = read_transcript_context_usage(transcript_path, fallback_model=model_name)
-    if not usage.get("available"):
-        return {}
-
     conv_id = str(payload.get("conversationId") or "default").strip() or "default"
-    raw_inv = payload.get("invocationNum", 0)
-    inv_num = raw_inv if isinstance(raw_inv, int) and not isinstance(raw_inv, bool) else 0
-
     artifact_dir = str(payload.get("artifactDirectoryPath") or "").strip()
     state_path = (Path(artifact_dir) / "scratch" / CONTEXT_STATE_FILENAME) if artifact_dir else None
     all_state = _load_context_meter_state(state_path) if state_path else {}
     conv_state = all_state.get(conv_id) if isinstance(all_state.get(conv_id), dict) else {}
+
+    missing_askq_step: Optional[int] = None
+    if phase == "post-invocation":
+        detected_step = _detect_missing_ask_question(transcript_path)
+        prev_askq_step = conv_state.get("last_askq_alert_step", -999)
+        if detected_step is not None and detected_step != prev_askq_step:
+            missing_askq_step = detected_step
+
+    model_name = str(payload.get("modelName") or "").strip()
+    usage = read_transcript_context_usage(transcript_path, fallback_model=model_name)
+    if not usage.get("available"):
+        if missing_askq_step is None:
+            return {}
+        if state_path:
+            all_state[conv_id] = {
+                **conv_state,
+                "last_askq_alert_step": missing_askq_step,
+                "updated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+            }
+            _save_context_meter_state(state_path, all_state)
+        return {
+            "injectSteps": [
+                {
+                    "systemMessage": {
+                        "systemMessage": (
+                            "[Missing ask_question Guard] Your latest response invited the user to click an option/menu "
+                            "without calling ask_question. Immediately invoke the ask_question tool call now so the clickable menu actually appears."
+                        ),
+                        "metadata": {
+                            "user_markdown": "⚠️ **Missing `ask_question` menu detected** — prompting the model to attach the clickable menu immediately.",
+                        },
+                    }
+                }
+            ],
+        }
+
+    raw_inv = payload.get("invocationNum", 0)
+    inv_num = raw_inv if isinstance(raw_inv, int) and not isinstance(raw_inv, bool) else 0
 
     prev_level = str(conv_state.get("last_alert_level") or "none")
     prev_step = conv_state.get("last_rendered_step", -999)
@@ -1109,7 +1202,7 @@ def handle_context_meter(payload: Dict[str, Any], phase: str) -> Dict[str, Any]:
     is_turn_start = phase == "pre-invocation" and inv_num == 0
 
     should_render = crossed_up or (is_turn_start and curr_step != prev_step)
-    if not should_render:
+    if not should_render and missing_askq_step is None:
         if state_path and conv_state.get("last_alert_level") != prev_level:
             all_state[conv_id] = {**conv_state, "last_alert_level": prev_level}
             _save_context_meter_state(state_path, all_state)
@@ -1117,33 +1210,45 @@ def handle_context_meter(payload: Dict[str, Any], phase: str) -> Dict[str, Any]:
 
     new_alert_level = curr_level if crossed_up else prev_level
     if state_path:
-        all_state[conv_id] = {
+        next_state = {
+            **conv_state,
             "last_alert_level": new_alert_level,
-            "last_rendered_step": curr_step,
+            "last_rendered_step": curr_step if should_render else prev_step,
             "last_percent": usage["percent"],
             "last_used_tokens": usage["used_tokens"],
             "updated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
         }
+        if missing_askq_step is not None:
+            next_state["last_askq_alert_step"] = missing_askq_step
+        all_state[conv_id] = next_state
         _save_context_meter_state(state_path, all_state)
 
-    user_md = render_context_usage_markdown(usage)
-    model_notice = ""
-    if crossed_up:
-        used_str = format_token_count(int(usage["used_tokens"]))
-        cap_str = format_token_count(int(usage["capacity"]))
-        model_notice = (
-            f'[Context Meter Alert] Context Memory Usage crossed into {curr_level.upper()} '
-            f'({usage["percent"]:.1f}%, {used_str}/{cap_str} tokens). '
-            "Proactively present the clickable /handoff vs /compact ask_question menu at the end of this turn."
+    notice_parts: List[str] = []
+    md_parts: List[str] = []
+    if should_render:
+        md_parts.append(render_context_usage_markdown(usage))
+        if crossed_up:
+            used_str = format_token_count(int(usage["used_tokens"]))
+            cap_str = format_token_count(int(usage["capacity"]))
+            notice_parts.append(
+                f'[Context Meter Alert] Context Memory Usage crossed into {curr_level.upper()} '
+                f'({usage["percent"]:.1f}%, {used_str}/{cap_str} tokens). '
+                "Proactively present the clickable /handoff vs /compact ask_question menu at the end of this turn."
+            )
+    if missing_askq_step is not None:
+        notice_parts.append(
+            "[Missing ask_question Guard] Your latest response invited the user to click an option/menu "
+            "without calling ask_question. Immediately invoke the ask_question tool call now so the clickable menu actually appears."
         )
+        md_parts.append("⚠️ **Missing `ask_question` menu detected** — prompting the model to attach the clickable menu immediately.")
 
     return {
         "injectSteps": [
             {
                 "systemMessage": {
-                    "systemMessage": model_notice,
+                    "systemMessage": " ".join(notice_parts),
                     "metadata": {
-                        "user_markdown": user_md,
+                        "user_markdown": "\n\n".join(md_parts),
                     },
                 }
             }

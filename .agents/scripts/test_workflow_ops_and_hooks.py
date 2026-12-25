@@ -1959,6 +1959,93 @@ class TestSecurityAndHardeningRegressions(unittest.TestCase):
         with self.assertRaises(ValueError):
             handler.redirect_request(None, None, 302, "Found", {}, "http://example.com/downgrade.zip")
 
+    def test_pre_tool_allows_session_scratch_only_when_contained(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "repo"
+            root.mkdir()
+            art_dir = Path(tmp) / "brain" / "conv-1"
+            scratch_file = art_dir / "scratch" / "draft.html"
+            outside_file = art_dir / "other" / "draft.html"
+            other_outside = Path(tmp) / "outside.txt"
+
+            allowed = workflow_hooks.handle_pre_tool(
+                {
+                    "artifactDirectoryPath": str(art_dir),
+                    "toolCall": {"name": "write_file", "args": {"Path": str(scratch_file)}},
+                },
+                repo_root=root,
+            )
+            self.assertEqual(allowed["decision"], "allow")
+
+            for bad_payload in (
+                {
+                    "artifactDirectoryPath": str(art_dir),
+                    "toolCall": {"name": "write_file", "args": {"Path": str(outside_file)}},
+                },
+                {
+                    "artifactDirectoryPath": str(art_dir),
+                    "toolCall": {"name": "write_file", "args": {"Path": str(art_dir / "scratch" / ".." / "other.txt")}},
+                },
+                {
+                    "toolCall": {"name": "write_file", "args": {"Path": str(scratch_file)}},
+                },
+                {
+                    "artifactDirectoryPath": str(art_dir),
+                    "toolCall": {"name": "write_file", "args": {"Path": str(other_outside)}},
+                },
+            ):
+                denied = workflow_hooks.handle_pre_tool(bad_payload, repo_root=root)
+                self.assertEqual(denied["decision"], "deny")
+
+    def test_post_invocation_detects_and_debounces_missing_ask_question(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            art_dir = Path(tmp) / "art"
+            art_dir.mkdir()
+            transcript = Path(tmp) / "transcript.jsonl"
+            transcript.write_text(
+                json.dumps(
+                    {
+                        "type": "PLANNER_RESPONSE",
+                        "step_index": 12,
+                        "input_tokens": 1000,
+                        "cache_read_tokens": 0,
+                        "content": "Please click an option below to proceed:",
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            payload = {
+                "transcriptPath": str(transcript),
+                "conversationId": "askq-conv",
+                "artifactDirectoryPath": str(art_dir),
+                "invocationNum": 1,
+            }
+            first = workflow_hooks.handle_context_meter(payload, phase="post-invocation")
+            msg = first["injectSteps"][0]["systemMessage"]
+            self.assertIn("Missing ask_question Guard", msg["systemMessage"])
+            self.assertIn("ask_question", msg["metadata"]["user_markdown"])
+
+            debounced = workflow_hooks.handle_context_meter(payload, phase="post-invocation")
+            self.assertEqual(debounced, {})
+
+            with transcript.open("a", encoding="utf-8") as fh:
+                fh.write(
+                    json.dumps(
+                        {
+                            "type": "PLANNER_RESPONSE",
+                            "step_index": 13,
+                            "input_tokens": 1100,
+                            "cache_read_tokens": 0,
+                            "content": "Please click an option below to proceed:",
+                            "tool_calls": [{"name": "ask_question", "args": {}}],
+                        }
+                    )
+                    + "\n"
+                )
+            ok = workflow_hooks.handle_context_meter(payload, phase="post-invocation")
+            self.assertEqual(ok, {})
+
 
 if __name__ == "__main__":
     unittest.main()

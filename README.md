@@ -222,7 +222,7 @@ This project is licensed under the **GNU General Public License v3.0 (GPL-3.0)**
 ลองนึกภาพชุดไฟล์นี้เป็น **“คู่มือการทำงาน + ทีมผู้ช่วย + ระบบกันพลาด”** สำหรับ AI ในแอป **Antigravity**  
 แม้คุณจะ **ไม่เคยเขียนโปรแกรมมาก่อน** ก็นำชุดนี้ไปวางในโฟลเดอร์โปรเจกต์ได้ทันที เพื่อให้ AI ทำงานเป็นขั้นเป็นตอน อธิบายเข้าใจง่าย ขอความเห็นชอบก่อนแก้ และสำรองไฟล์ไว้ให้เสมอ ไม่แก้ไฟล์มั่วจนงานพัง
 
-![แผนภาพขั้นตอนการทำงานตั้งแต่ต้นจนจบ — Antigravity Agent Workflow](./.github/assets/workflow-flowchart-en.jpg)
+![แผนภาพขั้นตอนการทำงานตั้งแต่ต้นจนจบ — Antigravity Agent Workflow](./.github/assets/workflow-flowchart-th.jpg)
 
 ### สิ่งที่ระบบนี้ช่วยคุณได้ทันที
 
