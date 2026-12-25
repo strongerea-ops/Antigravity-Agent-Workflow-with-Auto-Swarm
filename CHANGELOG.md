@@ -10,6 +10,20 @@
 
 All notable changes to **Antigravity Agent Workflow with Auto-Swarm** are documented in this file in reverse chronological order.
 
+### [v1.14.0] — 2026-12-25 — Post-Upgrade Interactive Placeholder Guidance Menu, Auto Re-Apply & JSON-Escape Hardening
+
+#### Added
+- **Post-Upgrade Interactive Placeholder Guidance Menu (`workflow_hooks.py`, `agents-and-handoff.md`, `lead.md`, all `4` profiles, `README.md`, `QUICK_GUIDE_*.md`, `MANUAL_*.md`):** After `install.py --upgrade` finishes, if any active `{{PLACEHOLDER}}` tokens remain unfilled, `install.py` sets `post_upgrade_placeholders_pending` + `post_upgrade_version` in `.agents/ck/context.json` so `SessionStart` (`[Post-Upgrade Placeholder Guide]`) immediately prompts `@lead` to open a clickable `ask_question` guidance menu (`scan-project --apply`, guided step-by-step entry via `set-placeholders`, view `check-placeholders --guide`, or skip/dismiss via `--dismiss-upgrade-notice`) without colliding with the First-Time Setup Wizard.
+- **Placeholder Guide & Safe Batch Setter CLI (`workflow_ops.py` & `workflow-ops/SKILL.md`):** Added `PLACEHOLDER_GUIDE` metadata (`30` placeholders with categories, plain-language descriptions, and examples), `check-placeholders --guide [--active-only] [--json]`, and `set-placeholders --set KEY=VALUE [...] [--dismiss-upgrade-notice]` (with Pre-Action Backup, secret/drive-letter/brace validation, JSON-safe escaping, and automatic persistence of filled values under brace-free keys in `placeholder_values` across `PERSISTENT_CONTEXT_KEYS`).
+- **Automatic Saved-Placeholder Re-Apply Across Upgrades (`install.py`):** During `--upgrade`, previously saved `placeholder_values` in `.agents/ck/context.json` are automatically validated and re-applied into upgraded `.agents/` templates before flagging any remaining blanks.
+- **Regression Test Coverage (`test_workflow_ops_and_hooks.py` — `43` tests):** Added end-to-end tests covering post-upgrade placeholder re-apply, `SessionStart` menu injection, `log-turn` persistence, `--dismiss-upgrade-notice`, validation/secret/drive-letter blocking, JSON escaping with quotes/backslashes, and non-collision with the First-Time Setup Wizard.
+
+#### Fixed & Hardened
+- **JSON-Safe Escaping & Context Backup in `scan-project --apply` (`workflow_ops.py`):** Applied JSON string escaping when substituting placeholders into `.json` files (preventing corruption when project names contain quotes or backslashes) and ensured `.agents/ck/context.json` is included in Pre-Action Backup whenever persistable `placeholder_values` are recorded.
+- **Windows NTFS Junction Parity in `SessionStart` (`workflow_hooks.py`):** Added `_is_link_or_junction()` to `_find_remaining_active_placeholders()` so symlinks and Windows NTFS junctions are skipped consistently with `install.py`.
+
+---
+
 ### [v1.13.4] — 2026-12-25 — Safe Non-Destructive `--upgrade` Installer Mode, Security Hardening & Upgrade Documentation
 
 #### Added
@@ -232,6 +246,20 @@ All notable changes to **Antigravity Agent Workflow with Auto-Swarm** are docume
 ## ภาษาไทย
 
 บันทึกการเปลี่ยนแปลงสำคัญทั้งหมดของโปรเจกต์ **Antigravity Agent Workflow with Auto-Swarm** เรียงจากรุ่นล่าสุดลงไปครับ
+
+### [v1.14.0] — 2026-12-25 — เมนูคลิกแนะนำการกรอก Placeholder หลังอัปเกรด (`--upgrade`), จำค่า Re-apply อัตโนมัติ & อุดบั๊ก JSON-Escape
+
+#### เพิ่มเติม (Added)
+- **เมนูคลิกแนะนำการกรอก Placeholder หลังอัปเกรด (`workflow_hooks.py`, `agents-and-handoff.md`, `lead.md`, โปรไฟล์ทั้ง `4` ชุด, `README.md`, `QUICK_GUIDE_*.md`, `MANUAL_*.md`):** หลังรัน `install.py --upgrade` หากยังมี `{{PLACEHOLDER}}` ที่ใช้งานจริงค้างอยู่ ระบบจะบันทึก `post_upgrade_placeholders_pending` + `post_upgrade_version` ลง `.agents/ck/context.json` เพื่อให้ฮุค `SessionStart` (`[Post-Upgrade Placeholder Guide]`) สั่ง `@lead` เปิดเมนูคลิก `ask_question` แนะนำการกรอกค่าทันที (`scan-project --apply` / กรอกทีละขั้นผ่าน `set-placeholders` / ดูคู่มือ `check-placeholders --guide` / ข้ามและปิดแจ้งเตือนด้วย `--dismiss-upgrade-notice`) โดยไม่ชนกับ First-Time Setup Wizard
+- **คำสั่งดูคู่มือและเติม Placeholder แบบปลอดภัย (`workflow_ops.py` & `workflow-ops/SKILL.md`):** เพิ่ม `PLACEHOLDER_GUIDE` (`30` รายการพร้อมหมวดหมู่ คำอธิบาย และตัวอย่าง), แฟล็ก `check-placeholders --guide [--active-only] [--json]`, และคำสั่ง `set-placeholders --set KEY=VALUE [...] [--dismiss-upgrade-notice]` (พร้อม Pre-Action Backup, ตรวจกัน Secret/Drive Letter/Brace, Escape ค่าในไฟล์ `.json`, และจำค่าไว้ใน `placeholder_values` แบบคีย์ไร้ปีกกาภายใต้ `PERSISTENT_CONTEXT_KEYS`)
+- **Re-apply ค่า Placeholder ที่เคยบันทึกไว้อัตโนมัติระหว่างอัปเกรด (`install.py`):** โหมด `--upgrade` จะตรวจสอบและนำ `placeholder_values` จาก `.agents/ck/context.json` กลับมาเติมลงเทมเพลต `.agents/` รุ่นใหม่ให้อัตโนมัติก่อนตรวจหาช่องที่ยังค้าง
+- **ชุดทดสอบ Regression (`test_workflow_ops_and_hooks.py` — `43` เคส):** เพิ่มเคสทดสอบ Re-apply หลังอัปเกรด, `SessionStart` guide, การคงสถานะข้าม `log-turn`, `--dismiss-upgrade-notice`, การบล็อก Secret/Drive Letter, การ Escape JSON ที่มีเครื่องหมายคำพูด/Backslash, และการไม่ชน First-Time Setup Wizard
+
+#### แก้ไขและขันน็อตความปลอดภัย (Fixed & Hardened)
+- **JSON-Escape และสำรอง `context.json` ใน `scan-project --apply` (`workflow_ops.py`):** Escape ค่าก่อนแทนลงไฟล์ `.json` เพื่อป้องกันไฟล์ `.agents/ck/context.json` เสียหายเมื่อชื่อโปรเจกต์มี `"` หรือ `\` และรวม `context.json` เข้า Pre-Action Backup ทุกครั้งที่มีการบันทึก `placeholder_values`
+- **ดัก Windows NTFS Junction ใน `SessionStart` (`workflow_hooks.py`):** เพิ่ม `_is_link_or_junction()` ให้ `_find_remaining_active_placeholders()` ข้ามทั้ง Symlink และ Windows NTFS Junction สอดคล้องกับ `install.py`
+
+---
 
 ### [v1.13.4] — 2026-12-25 — โหมดอัปเกรดอย่างปลอดภัย (`install.py --upgrade`), เกราะป้องกันความปลอดภัย & คู่มือวิธีอัปเกรด
 

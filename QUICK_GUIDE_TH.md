@@ -101,7 +101,7 @@
 - **ถ้า AI ติดปัญหาแก้ไม่ผ่าน จะวนทำซ้ำไม่รู้จบไหม?**  
   ไม่ครับ หากลองแก้ไม่ผ่านครบ `3` รอบ ระบบจะหยุดทันที อธิบายจุดที่ติดขัด และเปิดเมนูให้คุณร่วมตัดสินใจ (รวมถึงแนะนำโหมดคิดลึก `/boost` ของ Antigravity)
 - **ถ้ามีเวอร์ชันใหม่ออกมา จะอัปเกรดยังไงไม่ให้ของเดิมหาย?**  
-  รันตัวติดตั้งพร้อมแฟล็ก `--upgrade` (Windows: `irm https://raw.githubusercontent.com/strongerea-ops/Antigravity-Agent-Workflow-with-Auto-Swarm/main/install.py | python - --upgrade` หรือ Mac/Linux: `curl -fsSL ... | python3 - --upgrade`) ระบบจะสำรองของเดิมไว้ใน `backup/<เวลา>_workflow_upgrade/` อัปเดตเครื่องมือและคู่มือรุ่นใหม่ให้ และคงข้อมูลโปรเจกต์ ค่าภาษา/สายงาน และเอกสารใน `artifacts/` ของคุณไว้ครบครับ
+  รันตัวติดตั้งพร้อมแฟล็ก `--upgrade` (Windows: `irm https://raw.githubusercontent.com/strongerea-ops/Antigravity-Agent-Workflow-with-Auto-Swarm/main/install.py | python - --upgrade` หรือ Mac/Linux: `curl -fsSL ... | python3 - --upgrade`) ระบบจะสำรองของเดิมไว้ใน `backup/<เวลา>_workflow_upgrade/` อัปเดตเครื่องมือและคู่มือรุ่นใหม่ให้ และคงข้อมูลโปรเจกต์ ค่าภาษา/สายงาน และเอกสารใน `artifacts/` ของคุณไว้ครบ และหากหลังอัปเกรดยังพบช่องว่าง `{{PLACEHOLDER}}` ค้างอยู่ แชต Antigravity รอบถัดไปจะเปิดเมนูคลิกแนะนำการกรอกค่าที่จำเป็นให้อัตโนมัติครับ
 
 ---
 

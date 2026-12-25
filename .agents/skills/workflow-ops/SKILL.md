@@ -53,8 +53,11 @@ python .agents/scripts/workflow_ops.py setup --lang "<Language>" --profile codin
 # Legacy/standalone language update (creates backup automatically)
 python .agents/scripts/workflow_ops.py set-language --lang "<Language>"
 
-# Scan remaining {{PLACEHOLDERS}} across the workflow
-python .agents/scripts/workflow_ops.py check-placeholders
+# Scan remaining {{PLACEHOLDERS}} across the workflow (--guide adds descriptions/examples; --active-only skips optional extras)
+python .agents/scripts/workflow_ops.py check-placeholders [--guide] [--active-only] [--json]
+
+# Safely fill {{PLACEHOLDER}} values across workflow files (with Pre-Action Backup) or dismiss post-upgrade notice
+python .agents/scripts/workflow_ops.py set-placeholders --set KEY=VALUE [...] [--dismiss-upgrade-notice]
 
 # Pre-Action Backup with SHA-256 manifest (auto-prunes backups older than 30 days)
 python .agents/scripts/workflow_ops.py backup --topic "<topic>" <files...>

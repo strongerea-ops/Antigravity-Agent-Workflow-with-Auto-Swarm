@@ -52,7 +52,172 @@ PERSISTENT_CONTEXT_KEYS: Tuple[str, ...] = (
     "swarm_criteria",
     "setup_completed",
     "protected_prefixes",
+    "placeholder_values",
+    "post_upgrade_placeholders_pending",
+    "post_upgrade_version",
 )
+OPTIONAL_PLACEHOLDERS: Tuple[str, ...] = (
+    "{{FORBIDDEN_COMMAND_REGEX}}",
+    "{{MCP_SERVER_NAME}}",
+    "{{MCP_STDIO_COMMAND}}",
+    "{{MCP_HTTP_URL}}",
+)
+PLACEHOLDER_SECRET_RE = re.compile(
+    r"(?:-----BEGIN [A-Z ]+PRIVATE KEY-----|(?<![A-Za-z0-9])(?:sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AIza[0-9A-Za-z_-]{20,}|AKIA[0-9A-Z]{16}))"
+)
+DRIVE_LETTER_RE = re.compile(r"(?<![A-Za-z0-9])[A-Za-z]:[\\/]")
+PLACEHOLDER_GUIDE: Dict[str, Dict[str, str]] = {
+    "{{PROJECT_NAME}}": {
+        "group": "Identity & Language",
+        "description": "Short project name",
+        "example": "Acme Billing API",
+    },
+    "{{PROJECT_OBJECTIVE}}": {
+        "group": "Identity & Language",
+        "description": "1-2 sentence goal describing what the project does",
+        "example": "Build a reliable invoice API that never double-charges",
+    },
+    "{{CHAT_AND_ARTIFACTS_LANGUAGE}}": {
+        "group": "Identity & Language",
+        "description": "Preferred language for chat replies and artifacts/",
+        "example": "English (or Thai)",
+    },
+    "{{TECH_STACK}}": {
+        "group": "Stack & Folders",
+        "description": "Primary languages, frameworks, and databases",
+        "example": "Python 3.12, FastAPI, PostgreSQL",
+    },
+    "{{SRC_DIR}}": {
+        "group": "Stack & Folders",
+        "description": "Main source directory (enables Pre-Action Backup guard)",
+        "example": "src/",
+    },
+    "{{TEST_DIR}}": {
+        "group": "Stack & Folders",
+        "description": "Automated test directory",
+        "example": "tests/",
+    },
+    "{{PROTECTED_PATHS}}": {
+        "group": "Stack & Folders",
+        "description": "Comma-separated folders/files requiring backup + /approve",
+        "example": "src/, config/, AGENTS.md, .agents/",
+    },
+    "{{HIGH_BLAST_RADIUS_MODULES}}": {
+        "group": "Stack & Folders",
+        "description": "Core files where a bug impacts the whole project",
+        "example": "src/config.py, src/auth/jwt.py",
+    },
+    "{{NAMING_CONVENTIONS}}": {
+        "group": "Stack & Folders",
+        "description": "File and code naming style",
+        "example": "Python snake_case/PascalCase; TS camelCase/PascalCase",
+    },
+    "{{INSTALL_COMMAND}}": {
+        "group": "Project Commands",
+        "description": "Command to install project dependencies",
+        "example": "pip install -r requirements.txt (or npm ci)",
+    },
+    "{{RUN_COMMAND}}": {
+        "group": "Project Commands",
+        "description": "Command to run the app locally",
+        "example": "python main.py (or npm run dev)",
+    },
+    "{{BUILD_COMMAND}}": {
+        "group": "Project Commands",
+        "description": "Command to build/compile (or N/A if none)",
+        "example": "npm run build (or N/A)",
+    },
+    "{{TEST_COMMAND}}": {
+        "group": "Project Commands",
+        "description": "Command to run automated tests",
+        "example": "pytest (or npm test)",
+    },
+    "{{LINT_COMMAND}}": {
+        "group": "Project Commands",
+        "description": "Command to run linter/type checks",
+        "example": "ruff check . (or npm run lint)",
+    },
+    "{{DOMAIN_CONSTRAINTS}}": {
+        "group": "Guardrails",
+        "description": "Hard business or regulatory rules never to break",
+        "example": "Never round currency mid-calculation; keep PII encrypted",
+    },
+    "{{NEVER_CUT_LIST}}": {
+        "group": "Guardrails",
+        "description": "Critical checks, tests, or safeguards that must never be weakened",
+        "example": "Auth middleware, input validation, audit logging",
+    },
+    "{{FORBIDDEN_COMMAND_REGEX}}": {
+        "group": "Optional Extras",
+        "description": "Optional extra regex of shell commands to block in workflow_hooks.py",
+        "example": "drop\\s+database|terraform\\s+destroy",
+    },
+    "{{TASK_1_NAME}}": {
+        "group": "Project Tasks",
+        "description": "Name of recurring project task #1",
+        "example": "Add API Endpoint",
+    },
+    "{{TASK_1_OBJECTIVE}}": {
+        "group": "Project Tasks",
+        "description": "Goal of project task #1",
+        "example": "Implement route, schema validation, and unit test",
+    },
+    "{{TASK_1_ACCEPTANCE}}": {
+        "group": "Project Tasks",
+        "description": "Pass condition for project task #1",
+        "example": "Tests pass with 200/400 coverage and zero lint warnings",
+    },
+    "{{TASK_2_NAME}}": {
+        "group": "Project Tasks",
+        "description": "Name of recurring project task #2",
+        "example": "Fix Bug Safely",
+    },
+    "{{TASK_2_OBJECTIVE}}": {
+        "group": "Project Tasks",
+        "description": "Goal of project task #2",
+        "example": "Reproduce failure, fix root cause, add regression test",
+    },
+    "{{TASK_2_ACCEPTANCE}}": {
+        "group": "Project Tasks",
+        "description": "Pass condition for project task #2",
+        "example": "Regression test fails before fix and passes after",
+    },
+    "{{TASK_3_NAME}}": {
+        "group": "Project Tasks",
+        "description": "Name of recurring project task #3",
+        "example": "Release Preparation",
+    },
+    "{{TASK_3_OBJECTIVE}}": {
+        "group": "Project Tasks",
+        "description": "Goal of project task #3",
+        "example": "Verify build, changelog, and health checks before release",
+    },
+    "{{TASK_3_ACCEPTANCE}}": {
+        "group": "Project Tasks",
+        "description": "Pass condition for project task #3",
+        "example": "All checks Exit 0 and version numbers stay synced",
+    },
+    "{{WORKFLOW_TARGET_GLOB}}": {
+        "group": "Workflows & Optional MCP",
+        "description": "File glob scanned by .agents/workflows/project_fanout.py",
+        "example": "src/**/*.py",
+    },
+    "{{MCP_SERVER_NAME}}": {
+        "group": "Optional Extras",
+        "description": "Optional MCP server label in mcp_config.example.json",
+        "example": "my-project-mcp",
+    },
+    "{{MCP_STDIO_COMMAND}}": {
+        "group": "Optional Extras",
+        "description": "Optional local stdio command in mcp_config.example.json",
+        "example": "npx -y @example/mcp-server",
+    },
+    "{{MCP_HTTP_URL}}": {
+        "group": "Optional Extras",
+        "description": "Optional remote HTTP MCP URL in mcp_config.example.json",
+        "example": "https://mcp.example.com/sse",
+    },
+}
 VALID_SWARM_POOLS: Tuple[str, ...] = ("gemini-first", "claude-first", "gemini-only")
 DEFAULT_SWARM_POOL = "gemini-first"
 SWARM_TRIGGER_PRESETS: Dict[str, Dict[str, Any]] = {
@@ -1631,9 +1796,11 @@ def run_scan_project(
                 continue
             raw = p.read_text(encoding="utf-8", errors="replace")
             updated = raw
+            is_json = p.suffix.lower() == ".json"
             for token, value in report["placeholders"].items():
                 if token in updated:
-                    updated = updated.replace(token, value)
+                    replacement = json.dumps(value, ensure_ascii=False)[1:-1] if is_json else value
+                    updated = updated.replace(token, replacement)
             if updated != raw:
                 candidates.append((p, updated))
 
@@ -1641,7 +1808,11 @@ def run_scan_project(
         ck_path = root / ".agents" / "ck" / "context.json"
         src_dir = str(report["key_directories"].get("src_dir") or "").strip()
         update_ck = bool(src_dir)
-        if update_ck and ck_path.is_file():
+        has_persistable_placeholders = any(
+            token not in OPTIONAL_PLACEHOLDERS and isinstance(value, str) and value.strip()
+            for token, value in report["placeholders"].items()
+        )
+        if (update_ck or has_persistable_placeholders) and ck_path.is_file():
             rel_ck = ck_path.relative_to(root).as_posix()
             if rel_ck not in touched_rel:
                 touched_rel.append(rel_ck)
@@ -1658,8 +1829,23 @@ def run_scan_project(
             p.write_text(updated, encoding="utf-8")
             applied_files.append(p.relative_to(root).as_posix())
 
+        ck = _load_context_json(root)
+        ck_changed = False
+        saved_values = ck.get("placeholder_values")
+        if not isinstance(saved_values, dict):
+            saved_values = {}
+        else:
+            saved_values = dict(saved_values)
+        for token, value in report["placeholders"].items():
+            if token not in OPTIONAL_PLACEHOLDERS and isinstance(value, str) and value.strip():
+                bare_key = token[2:-2] if token.startswith("{{") and token.endswith("}}") else token
+                if saved_values.get(bare_key) != value:
+                    saved_values[bare_key] = value
+                    ck_changed = True
+        if saved_values:
+            ck["placeholder_values"] = saved_values
+
         if update_ck:
-            ck = _load_context_json(root)
             existing_prefixes = [
                 str(x)
                 for x in ck.get("protected_prefixes", [])
@@ -1669,8 +1855,15 @@ def run_scan_project(
             if norm_src not in existing_prefixes:
                 existing_prefixes.append(norm_src)
                 ck["protected_prefixes"] = existing_prefixes
-                ck_path.parent.mkdir(parents=True, exist_ok=True)
-                ck_path.write_text(json.dumps(ck, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+                ck_changed = True
+
+        if ck.get("post_upgrade_placeholders_pending") and not scan_placeholders(repo_root=root, include_optional=False):
+            ck["post_upgrade_placeholders_pending"] = False
+            ck_changed = True
+
+        if ck_changed:
+            ck_path.parent.mkdir(parents=True, exist_ok=True)
+            ck_path.write_text(json.dumps(ck, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
     result = {
         **report,
@@ -1710,7 +1903,41 @@ def run_scan_project(
     return result
 
 
-def scan_placeholders(repo_root: Optional[Path] = None) -> Dict[str, List[Tuple[str, int]]]:
+def _normalize_placeholder_token(raw_key: str) -> str:
+    cleaned = raw_key.strip()
+    if cleaned.startswith("{{") and cleaned.endswith("}}"):
+        token = cleaned
+    else:
+        token = f"{{{{{cleaned}}}}}"
+    if not re.fullmatch(r"\{\{[A-Z0-9_]+\}\}", token):
+        raise ValueError(f"Invalid placeholder name: {raw_key!r}. Use uppercase letters, digits, and underscores (e.g. PROJECT_NAME).")
+    if token in ("{{PLACEHOLDER}}", "{{PLACEHOLDERS}}"):
+        raise ValueError(f"Reserved documentation token cannot be replaced: {token}")
+    return token
+
+
+def _validate_placeholder_value(token: str, raw_value: str) -> str:
+    value = raw_value.strip()
+    if not value:
+        raise ValueError(f"Value for {token} must be non-empty.")
+    if "{{" in value or "}}" in value:
+        raise ValueError(f"Value for {token} must not contain placeholder braces '{{{{' or '}}}}'.")
+    if DRIVE_LETTER_RE.search(value):
+        raise ValueError(f"Value for {token} must not contain a hardcoded drive letter path.")
+    if PLACEHOLDER_SECRET_RE.search(value):
+        raise ValueError(f"Refusing to write potential secret/credential into {token}.")
+    if token == "{{FORBIDDEN_COMMAND_REGEX}}":
+        try:
+            re.compile(value)
+        except re.error as exc:
+            raise ValueError(f"Invalid regex for {token}: {exc}") from exc
+    return value
+
+
+def scan_placeholders(
+    repo_root: Optional[Path] = None,
+    include_optional: bool = True,
+) -> Dict[str, List[Tuple[str, int]]]:
     """Scans active workflow config, rule, agent, skill, hook, workflow, and template files for {{PLACEHOLDERS}}."""
     root = (repo_root or REPO_ROOT).resolve()
     targets = _placeholder_target_files(root)
@@ -1726,12 +1953,36 @@ def scan_placeholders(repo_root: Optional[Path] = None) -> Dict[str, List[Tuple[
                     continue
                 if path.name == "workflow_hooks.py" and token == CHAT_LANG_PLACEHOLDER:
                     continue
+                if not include_optional and token in OPTIONAL_PLACEHOLDERS:
+                    continue
                 found.setdefault(token, []).append((rel, idx))
     return dict(sorted(found.items()))
 
 
-def run_check_placeholders(repo_root: Optional[Path] = None, fail_on_found: bool = False) -> int:
-    found = scan_placeholders(repo_root=repo_root)
+def run_check_placeholders(
+    repo_root: Optional[Path] = None,
+    fail_on_found: bool = False,
+    guide: bool = False,
+    json_output: bool = False,
+    include_optional: bool = True,
+) -> int:
+    found = scan_placeholders(repo_root=repo_root, include_optional=include_optional)
+    if json_output:
+        items = []
+        for token, locs in found.items():
+            meta = PLACEHOLDER_GUIDE.get(token, {})
+            items.append(
+                {
+                    "token": token,
+                    "group": meta.get("group", "Custom / Other"),
+                    "optional": token in OPTIONAL_PLACEHOLDERS,
+                    "description": meta.get("description", "Custom workflow placeholder"),
+                    "example": meta.get("example", ""),
+                    "locations": [f"{rel}:{ln}" for rel, ln in locs],
+                }
+            )
+        print(json.dumps({"remaining_count": len(items), "placeholders": items}, indent=2, ensure_ascii=False))
+        return 1 if (fail_on_found and found) else 0
     if not found:
         print("[Placeholders] All workflow placeholders have been filled (0 remaining).")
         return 0
@@ -1740,8 +1991,130 @@ def run_check_placeholders(repo_root: Optional[Path] = None, fail_on_found: bool
     for token, locs in found.items():
         sample = ", ".join(f"{rel}:{ln}" for rel, ln in locs[:4])
         extra = f" (+{len(locs) - 4} more)" if len(locs) > 4 else ""
-        print(f"  - {token}: {sample}{extra}")
+        if guide:
+            meta = PLACEHOLDER_GUIDE.get(token, {})
+            opt_tag = " [optional]" if token in OPTIONAL_PLACEHOLDERS else ""
+            desc = meta.get("description", "Custom workflow placeholder")
+            ex = meta.get("example", "")
+            ex_note = f" | e.g. `{ex}`" if ex else ""
+            print(f"  - {token}{opt_tag} [{meta.get('group', 'Other')}]: {desc}{ex_note} ({sample}{extra})")
+        else:
+            print(f"  - {token}: {sample}{extra}")
     return 1 if fail_on_found else 0
+
+
+def run_set_placeholders(
+    pairs: Sequence[Tuple[str, str]],
+    dismiss_upgrade_notice: bool = False,
+    repo_root: Optional[Path] = None,
+    create_backup: bool = True,
+    json_output: bool = False,
+) -> Dict[str, Any]:
+    """Replaces one or more {{PLACEHOLDER}} tokens safely across workflow files with Pre-Action Backup."""
+    root = (repo_root or REPO_ROOT).resolve()
+    normalized: Dict[str, str] = {}
+    for raw_k, raw_v in pairs:
+        token = _normalize_placeholder_token(raw_k)
+        normalized[token] = _validate_placeholder_value(token, raw_v)
+
+    if not normalized and not dismiss_upgrade_notice:
+        raise ValueError("Provide at least one --set KEY=VALUE pair or --dismiss-upgrade-notice.")
+
+    candidates: List[Tuple[Path, str]] = []
+    if normalized:
+        for path in _placeholder_target_files(root):
+            is_hooks = path.name == "workflow_hooks.py"
+            raw = path.read_text(encoding="utf-8", errors="replace")
+            updated = raw
+            is_json = path.suffix.lower() == ".json"
+            for token, value in normalized.items():
+                if is_hooks and token != "{{FORBIDDEN_COMMAND_REGEX}}":
+                    continue
+                if token not in updated:
+                    continue
+                replacement = json.dumps(value, ensure_ascii=False)[1:-1] if is_json else value
+                updated = updated.replace(token, replacement)
+            if updated != raw:
+                candidates.append((path, updated))
+
+    ck_path = root / ".agents" / "ck" / "context.json"
+    touched_rel = [p.relative_to(root).as_posix() for p, _ in candidates]
+    if ck_path.is_file():
+        rel_ck = ck_path.relative_to(root).as_posix()
+        if rel_ck not in touched_rel:
+            touched_rel.append(rel_ck)
+
+    backup_dir: Optional[Path] = None
+    if touched_rel and create_backup:
+        backup_dir = run_backup(
+            topic="set_placeholders",
+            files=sorted(touched_rel),
+            desc="Populate workflow placeholders",
+            repo_root=root,
+        )
+
+    applied_files: List[str] = []
+    for path, updated in candidates:
+        path.write_text(updated, encoding="utf-8")
+        applied_files.append(path.relative_to(root).as_posix())
+
+    ck = _load_context_json(root)
+    saved_values = ck.get("placeholder_values")
+    if not isinstance(saved_values, dict):
+        saved_values = {}
+    else:
+        saved_values = dict(saved_values)
+    for token, value in normalized.items():
+        if token not in OPTIONAL_PLACEHOLDERS:
+            bare_key = token[2:-2] if token.startswith("{{") and token.endswith("}}") else token
+            saved_values[bare_key] = value
+    if saved_values:
+        ck["placeholder_values"] = saved_values
+
+    if CHAT_LANG_PLACEHOLDER in normalized:
+        ck["chat_language"] = normalized[CHAT_LANG_PLACEHOLDER]
+    if SRC_DIR_PLACEHOLDER in normalized:
+        existing_prefixes = [
+            str(x)
+            for x in ck.get("protected_prefixes", [])
+            if isinstance(x, str) and x.strip() and "{{" not in x
+        ] if isinstance(ck.get("protected_prefixes"), list) else []
+        norm_src = _normalize_protected_prefix(normalized[SRC_DIR_PLACEHOLDER], root)
+        if norm_src not in existing_prefixes:
+            existing_prefixes.append(norm_src)
+        ck["protected_prefixes"] = existing_prefixes
+
+    remaining_active = scan_placeholders(repo_root=root, include_optional=False)
+    notice_cleared = False
+    if dismiss_upgrade_notice or not remaining_active:
+        if ck.get("post_upgrade_placeholders_pending"):
+            notice_cleared = True
+        ck["post_upgrade_placeholders_pending"] = False
+
+    ck_path.parent.mkdir(parents=True, exist_ok=True)
+    ck_path.write_text(json.dumps(ck, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    result = {
+        "applied_tokens": sorted(normalized.keys()),
+        "updated_files": applied_files,
+        "remaining_active_count": len(remaining_active),
+        "remaining_active": sorted(remaining_active.keys()),
+        "upgrade_notice_cleared": notice_cleared or dismiss_upgrade_notice,
+        "backup_dir": str(backup_dir) if backup_dir else None,
+    }
+    if json_output:
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+    else:
+        if normalized:
+            print(
+                f"[Placeholders] Applied {len(normalized)} placeholder(s) across {len(applied_files)} file(s); "
+                f"{len(remaining_active)} active placeholder(s) remaining."
+            )
+        if dismiss_upgrade_notice:
+            print("[Placeholders] Dismissed post-upgrade placeholder reminder in .agents/ck/context.json.")
+        elif notice_cleared:
+            print("[Placeholders] All active placeholders filled; cleared post-upgrade placeholder reminder.")
+    return result
 
 
 def _parse_backup_utc(item: Path) -> datetime:
@@ -2284,7 +2657,31 @@ def build_parser() -> argparse.ArgumentParser:
 
     cp = subparsers.add_parser("check-placeholders", help="List remaining {{PLACEHOLDERS}} in workflow files")
     cp.add_argument("--fail-on-found", action="store_true", help="Exit 1 if unfilled placeholders remain")
+    cp.add_argument("--guide", action="store_true", help="Show plain-language description and example for each placeholder")
+    cp.add_argument("--active-only", action="store_true", help="Exclude optional MCP/hook extras from scan")
+    cp.add_argument("--json", action="store_true", dest="json_output", help="Output remaining placeholders as JSON")
     cp.add_argument("--repo-root", default=None, help="Override repository root")
+
+    sp_set = subparsers.add_parser(
+        "set-placeholders",
+        help="Safely fill {{PLACEHOLDER}} values across workflow files (with Pre-Action Backup) or dismiss post-upgrade notice",
+    )
+    sp_set.add_argument(
+        "--set",
+        dest="set_items",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="Placeholder assignment (repeatable, e.g. --set PROJECT_NAME='Acme API' --set TEST_COMMAND='pytest')",
+    )
+    sp_set.add_argument(
+        "--dismiss-upgrade-notice",
+        action="store_true",
+        help="Clear the post-upgrade placeholder guidance reminder in .agents/ck/context.json",
+    )
+    sp_set.add_argument("--no-backup", action="store_true", help="Skip automatic Pre-Action Backup before replacing")
+    sp_set.add_argument("--json", action="store_true", dest="json_output", help="Output result as JSON")
+    sp_set.add_argument("--repo-root", default=None, help="Override repository root")
 
     ho = subparsers.add_parser("handoff", help="Generate new-window handoff packet (/handoff)")
     ho.add_argument("--objective", required=True, help="Active objective for the new chat window")
@@ -2659,7 +3056,28 @@ def main(argv: Optional[List[str]] = None) -> int:
         run_set_language(language=args.lang, repo_root=root, create_backup=not args.no_backup)
         return 0
     if args.command == "check-placeholders":
-        return run_check_placeholders(repo_root=root, fail_on_found=args.fail_on_found)
+        return run_check_placeholders(
+            repo_root=root,
+            fail_on_found=args.fail_on_found,
+            guide=args.guide,
+            json_output=args.json_output,
+            include_optional=not args.active_only,
+        )
+    if args.command == "set-placeholders":
+        parsed_pairs: List[Tuple[str, str]] = []
+        for raw_item in args.set_items:
+            if "=" not in raw_item:
+                raise ValueError(f"Expected KEY=VALUE for --set, got: {raw_item!r}")
+            k, v = raw_item.split("=", 1)
+            parsed_pairs.append((k, v))
+        run_set_placeholders(
+            pairs=parsed_pairs,
+            dismiss_upgrade_notice=args.dismiss_upgrade_notice,
+            repo_root=root,
+            create_backup=not args.no_backup,
+            json_output=args.json_output,
+        )
+        return 0
     if args.command == "handoff":
         run_handoff(
             objective=args.objective,

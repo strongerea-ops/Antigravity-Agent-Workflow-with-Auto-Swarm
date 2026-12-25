@@ -330,6 +330,27 @@ class TestWorkflowOps(unittest.TestCase):
             idempotent = workflow_ops.run_scan_project(apply=True, repo_root=root)
             self.assertEqual(idempotent["updated_files"], [])
 
+        with tempfile.TemporaryDirectory() as tmp2:
+            root2 = Path(tmp2)
+            (root2 / ".agents" / "ck").mkdir(parents=True)
+            (root2 / "AGENTS.md").write_text("# {{PROJECT_NAME}}\n", encoding="utf-8")
+            (root2 / ".agents" / "ck" / "context.json").write_text(
+                json.dumps({"project": "{{PROJECT_NAME}}", "status": "READY"}, indent=2) + "\n",
+                encoding="utf-8",
+            )
+            (root2 / "package.json").write_text(
+                json.dumps({"name": 'quoted-"pkg"\\app', "description": "JSON escape test"}, indent=2) + "\n",
+                encoding="utf-8",
+            )
+            res2 = workflow_ops.run_scan_project(apply=True, repo_root=root2)
+            self.assertIsNotNone(res2["backup_dir"])
+            ck2 = json.loads((root2 / ".agents" / "ck" / "context.json").read_text(encoding="utf-8"))
+            self.assertEqual(ck2.get("project"), 'quoted-"pkg"\\app')
+            self.assertEqual(ck2.get("placeholder_values", {}).get("PROJECT_NAME"), 'quoted-"pkg"\\app')
+            manifest2 = json.loads((Path(res2["backup_dir"]) / "manifest.json").read_text(encoding="utf-8"))
+            backed_paths = set(manifest2.get("files", {}).keys())
+            self.assertIn(".agents/ck/context.json", backed_paths)
+
     def test_starter_kit_docs_not_flagged_as_existing_project_but_user_readme_is(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -1077,7 +1098,7 @@ class TestAutoInstaller(unittest.TestCase):
             gates = {g["name"]: g for g in report["gates"]}
             self.assertEqual(gates["verify_workflow"]["status"], "PASS")
             self.assertEqual(gates["workflow_unittest"]["status"], "PASS")
-            self.assertIn("OK (skipped=6)", gates["workflow_unittest"]["tail_output"])
+            self.assertIn("OK (skipped=8)", gates["workflow_unittest"]["tail_output"])
 
     def test_upgrade_preserves_user_state_backs_up_and_reapplies_setup(self) -> None:
         import io
@@ -1343,6 +1364,166 @@ class TestAutoInstaller(unittest.TestCase):
             with self.assertRaises(ValueError):
                 install.install_from_zip_bytes(archive_bytes, project, upgrade=True, skip_verify=True)
             shutil.rmtree(project / ".gitignore")
+
+    def _build_full_template_zip(self) -> bytes:
+        import io
+        import zipfile
+
+        if str(TEMPLATE_ROOT) not in sys.path:
+            sys.path.insert(0, str(TEMPLATE_ROOT))
+        import install
+
+        buf = io.BytesIO()
+        prefix = "Antigravity-Agent-Workflow-with-Auto-Swarm-main/"
+        with zipfile.ZipFile(buf, "w") as zf:
+            for item in install.WORKFLOW_ITEMS:
+                src = TEMPLATE_ROOT / item
+                if src.is_file():
+                    zf.write(src, prefix + item)
+                elif src.is_dir():
+                    for path in sorted(src.rglob("*")):
+                        if path.is_file() and "__pycache__" not in path.parts and path.suffix != ".pyc":
+                            zf.write(path, prefix + path.relative_to(TEMPLATE_ROOT).as_posix())
+        return buf.getvalue()
+
+    def test_post_upgrade_placeholder_guide_reapply_and_dismiss_flow(self) -> None:
+        if str(TEMPLATE_ROOT) not in sys.path:
+            sys.path.insert(0, str(TEMPLATE_ROOT))
+        import install
+
+        archive_bytes = self._build_full_template_zip()
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp) / "upgrade_ph_proj"
+            project.mkdir()
+
+            rc = install.install_from_zip_bytes(archive_bytes, project, skip_verify=True)
+            self.assertEqual(rc, 0)
+
+            workflow_ops.run_setup(
+                language="Thai",
+                profile="coding",
+                save_diff=True,
+                auto_preset="balanced",
+                repo_root=project,
+                create_backup=False,
+            )
+            set_res = workflow_ops.run_set_placeholders(
+                pairs=[("PROJECT_NAME", "Acme API"), ("TEST_COMMAND", "pytest -q")],
+                repo_root=project,
+                create_backup=True,
+            )
+            self.assertIn("{{PROJECT_NAME}}", set_res["applied_tokens"])
+            self.assertNotIn("{{PROJECT_NAME}}", set_res["remaining_active"])
+            self.assertIsNotNone(set_res["backup_dir"])
+
+            rc_up = install.install_from_zip_bytes(archive_bytes, project, upgrade=True, skip_verify=False)
+            self.assertEqual(rc_up, 0)
+
+            lead_text = (project / ".agents" / "agents" / "lead.md").read_text(encoding="utf-8")
+            verifier_text = (project / ".agents" / "agents" / "verifier.md").read_text(encoding="utf-8")
+            self.assertIn("Acme API", lead_text)
+            self.assertNotIn("{{PROJECT_NAME}}", lead_text)
+            self.assertIn("pytest -q", verifier_text)
+            self.assertNotIn("{{TEST_COMMAND}}", verifier_text)
+
+            ck_path = project / ".agents" / "ck" / "context.json"
+            ck_data = json.loads(ck_path.read_text(encoding="utf-8"))
+            self.assertIs(ck_data.get("post_upgrade_placeholders_pending"), True)
+            self.assertEqual(ck_data.get("placeholder_values", {}).get("PROJECT_NAME"), "Acme API")
+
+            sess = workflow_hooks.handle_session_start({}, repo_root=project)
+            sys_msg = sess["injectSteps"][0]["systemMessage"]["systemMessage"]
+            self.assertIn("[Post-Upgrade Placeholder Guide]", sys_msg)
+            self.assertIn("(to v", sys_msg)
+            self.assertNotIn("(to vv", sys_msg)
+            self.assertIn("ask_question", sys_msg)
+            self.assertIn("{{BUILD_COMMAND}}", sys_msg)
+            self.assertNotIn("{{PROJECT_NAME}}", sys_msg)
+            self.assertNotIn("[First-Time Setup", sys_msg)
+
+            workflow_ops.run_log_turn(
+                title="Post-upgrade checkpoint check",
+                summary="Verify persistent context keys survive log-turn",
+                status="IN_PROGRESS",
+                repo_root=project,
+            )
+            ck_after_log = json.loads(ck_path.read_text(encoding="utf-8"))
+            self.assertIs(ck_after_log.get("post_upgrade_placeholders_pending"), True)
+            self.assertEqual(ck_after_log.get("placeholder_values", {}).get("PROJECT_NAME"), "Acme API")
+
+            dismiss_res = workflow_ops.run_set_placeholders(
+                pairs=[],
+                dismiss_upgrade_notice=True,
+                repo_root=project,
+                create_backup=False,
+            )
+            self.assertIs(dismiss_res["upgrade_notice_cleared"], True)
+            sess_after = workflow_hooks.handle_session_start({}, repo_root=project)
+            sys_msg_after = sess_after.get("injectSteps", [{}])[0].get("systemMessage", {}).get("systemMessage", "")
+            self.assertNotIn("[Post-Upgrade Placeholder Guide]", sys_msg_after)
+
+    def test_set_placeholders_validation_guide_and_no_double_wizard(self) -> None:
+        import contextlib
+        import io
+
+        if str(TEMPLATE_ROOT) not in sys.path:
+            sys.path.insert(0, str(TEMPLATE_ROOT))
+        import install
+
+        archive_bytes = self._build_full_template_zip()
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp) / "ph_validate_proj"
+            project.mkdir()
+
+            rc = install.install_from_zip_bytes(archive_bytes, project, skip_verify=True)
+            self.assertEqual(rc, 0)
+
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc_chk = workflow_ops.run_check_placeholders(
+                    repo_root=project,
+                    fail_on_found=False,
+                    guide=True,
+                    json_output=True,
+                    include_optional=False,
+                )
+            self.assertEqual(rc_chk, 0)
+            payload = json.loads(buf.getvalue())
+            tokens = {item["token"] for item in payload["placeholders"]}
+            self.assertIn("{{PROJECT_NAME}}", tokens)
+            self.assertNotIn("{{MCP_HTTP_URL}}", tokens)
+            self.assertNotIn("{{FORBIDDEN_COMMAND_REGEX}}", tokens)
+
+            drive_sample = f"{chr(67)}:\\Users\\secret\\proj"
+            for bad_k, bad_v in (
+                ("invalid-name", "ok"),
+                ("PROJECT_NAME", drive_sample),
+                ("PROJECT_NAME", "sk-1234567890abcdefghij"),
+                ("PROJECT_NAME", "still {{BROKEN}}"),
+            ):
+                with self.assertRaises(ValueError):
+                    workflow_ops.run_set_placeholders(
+                        pairs=[(bad_k, bad_v)],
+                        repo_root=project,
+                        create_backup=False,
+                    )
+
+            workflow_ops.run_set_placeholders(
+                pairs=[("PROJECT_NAME", 'Quoted "Demo" App')],
+                repo_root=project,
+                create_backup=False,
+            )
+            ck_loaded = json.loads((project / ".agents" / "ck" / "context.json").read_text(encoding="utf-8"))
+            self.assertEqual(ck_loaded.get("project"), 'Quoted "Demo" App')
+
+            ck_loaded["post_upgrade_placeholders_pending"] = True
+            (project / ".agents" / "ck" / "context.json").write_text(
+                json.dumps(ck_loaded, indent=2) + "\n", encoding="utf-8"
+            )
+            sess_first = workflow_hooks.handle_session_start({}, repo_root=project)
+            first_msg = sess_first["injectSteps"][0]["systemMessage"]["systemMessage"]
+            self.assertIn("[First-Time Setup", first_msg)
+            self.assertNotIn("[Post-Upgrade Placeholder Guide]", first_msg)
 
 
 class TestSecurityAndHardeningRegressions(unittest.TestCase):

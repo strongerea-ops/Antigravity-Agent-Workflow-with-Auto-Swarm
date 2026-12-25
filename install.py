@@ -20,7 +20,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, List, Optional, Tuple
 
-REPO_VERSION = "v1.13.4"
+REPO_VERSION = "v1.14.0"
 REPO_ZIP_URL = (
     "https://github.com/strongerea-ops/"
     f"Antigravity-Agent-Workflow-with-Auto-Swarm/archive/refs/tags/{REPO_VERSION}.zip"
@@ -716,18 +716,114 @@ def _reapply_saved_setup_on_upgrade(target_dir: Path) -> bool:
     return True
 
 
-def _count_remaining_placeholders_after_upgrade(target_dir: Path) -> int:
-    ph_re = re.compile(r"\{\{[A-Z0-9_]+\}\}")
-    count = 0
-    for sub in ("rules", "agents"):
-        sub_dir = target_dir / ".agents" / sub
-        if not sub_dir.is_dir():
+OPTIONAL_UPGRADE_PLACEHOLDERS = {
+    "{{FORBIDDEN_COMMAND_REGEX}}",
+    "{{MCP_SERVER_NAME}}",
+    "{{MCP_STDIO_COMMAND}}",
+    "{{MCP_HTTP_URL}}",
+}
+
+
+def _reapply_saved_placeholders_on_upgrade(target_dir: Path) -> int:
+    ck_path = target_dir / ".agents" / "ck" / "context.json"
+    ops_script = target_dir / ".agents" / "scripts" / "workflow_ops.py"
+    if not ck_path.is_file() or not ops_script.is_file():
+        return 0
+    try:
+        ck = json.loads(ck_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return 0
+    if not isinstance(ck, dict):
+        return 0
+    saved = ck.get("placeholder_values")
+    if not isinstance(saved, dict) or not saved:
+        return 0
+    cmd = [sys.executable, str(ops_script), "set-placeholders", "--no-backup", "--repo-root", str(target_dir)]
+    valid_count = 0
+    for raw_k, raw_v in saved.items():
+        if not isinstance(raw_k, str) or not isinstance(raw_v, str):
             continue
-        for md in sub_dir.glob("*.md"):
-            if md.is_symlink():
+        k = raw_k.strip()
+        bare = k[2:-2] if k.startswith("{{") and k.endswith("}}") else k
+        v = raw_v.strip()
+        if not bare or not v or "{{" in v or "}}" in v:
+            continue
+        if re.search(r"(?<![A-Za-z0-9])[A-Za-z]:[\\/]", v):
+            continue
+        if not re.fullmatch(r"[A-Z0-9_]+", bare):
+            continue
+        if f"{{{{{bare}}}}}" in OPTIONAL_UPGRADE_PLACEHOLDERS:
+            continue
+        cmd.extend(["--set", f"{bare}={v}"])
+        valid_count += 1
+    if valid_count == 0:
+        return 0
+    proc = subprocess.run(cmd, cwd=str(target_dir), capture_output=True, text=True, check=False)
+    if proc.returncode != 0:
+        print(f"[Upgrade Warning] Could not automatically re-apply saved placeholders: {proc.stderr.strip() or proc.stdout.strip()}")
+        return 0
+    return valid_count
+
+
+def _find_remaining_active_placeholders_after_upgrade(target_dir: Path) -> List[str]:
+    ph_re = re.compile(r"\{\{[A-Z0-9_]+\}\}")
+    targets: List[Path] = []
+    agents_md = target_dir / "AGENTS.md"
+    if agents_md.is_file() and not _is_link_or_junction(agents_md):
+        targets.append(agents_md)
+    for folder, pattern in (
+        (target_dir / ".agents" / "rules", "*.md"),
+        (target_dir / ".agents" / "agents", "*.md"),
+        (target_dir / ".agents" / "skills", "*/SKILL.md"),
+        (target_dir / ".agents" / "workflows", "*"),
+    ):
+        if folder.is_dir() and not _is_link_or_junction(folder):
+            for p in sorted(folder.glob(pattern)):
+                if p.is_file() and not _is_link_or_junction(p):
+                    targets.append(p)
+    for extra in (
+        target_dir / ".agents" / "ck" / "context.json",
+        target_dir / "artifacts" / "README.md",
+    ):
+        if extra.is_file() and not _is_link_or_junction(extra):
+            targets.append(extra)
+
+    found = set()
+    for p in targets:
+        text = p.read_text(encoding="utf-8", errors="replace")
+        for token in ph_re.findall(text):
+            if token in ("{{PLACEHOLDER}}", "{{PLACEHOLDERS}}"):
                 continue
-            count += len(set(ph_re.findall(md.read_text(encoding="utf-8", errors="replace"))))
-    return count
+            if token in OPTIONAL_UPGRADE_PLACEHOLDERS:
+                continue
+            found.add(token)
+    return sorted(found)
+
+
+def _count_remaining_placeholders_after_upgrade(target_dir: Path) -> int:
+    return len(_find_remaining_active_placeholders_after_upgrade(target_dir))
+
+
+def _record_post_upgrade_placeholder_state(
+    target_dir: Path,
+    remaining_tokens: Sequence[str],
+    upgraded_version: str,
+) -> None:
+    ck_path = target_dir / ".agents" / "ck" / "context.json"
+    if _is_link_or_junction(ck_path):
+        return
+    ck: dict = {}
+    if ck_path.is_file():
+        try:
+            loaded = json.loads(ck_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                ck = loaded
+        except (OSError, json.JSONDecodeError):
+            return
+    ck["post_upgrade_placeholders_pending"] = bool(remaining_tokens)
+    ck["post_upgrade_version"] = upgraded_version
+    ck_path.parent.mkdir(parents=True, exist_ok=True)
+    ck_path.write_text(json.dumps(ck, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
 def install_from_zip_bytes(
@@ -837,8 +933,10 @@ def install_from_zip_bytes(
                 )
             raise
 
+    reapplied_placeholders = 0
     if upgrade:
         reapplied_setup = _reapply_saved_setup_on_upgrade(target_dir)
+        reapplied_placeholders = _reapply_saved_placeholders_on_upgrade(target_dir)
 
     tag = "[Upgrade OK]" if upgrade else "[Install OK]"
     print(f"{tag} Updated {target_dir}: {', '.join(copied)}")
@@ -864,12 +962,18 @@ def install_from_zip_bytes(
         )
     if reapplied_setup:
         print("[Setup] Automatically re-applied saved language, profile, and protected source dir from .agents/ck/context.json.")
+    if reapplied_placeholders > 0:
+        print(f"[Setup] Automatically re-applied {reapplied_placeholders} saved placeholder value(s) from .agents/ck/context.json.")
     if upgrade:
-        rem_ph = _count_remaining_placeholders_after_upgrade(target_dir)
-        if rem_ph > 0:
+        remaining_tokens = _find_remaining_active_placeholders_after_upgrade(target_dir)
+        _record_post_upgrade_placeholder_state(target_dir, remaining_tokens, new_version)
+        if remaining_tokens:
+            sample_tokens = ", ".join(remaining_tokens[:6])
+            extra = f" (+{len(remaining_tokens) - 6} more)" if len(remaining_tokens) > 6 else ""
             print(
-                f"[Placeholder Notice] {rem_ph} placeholder(s) exist in upgraded .agents/rules/ or .agents/agents/. "
-                "Run `python .agents/scripts/workflow_ops.py scan-project --apply` or `check-placeholders` if you want to re-sync them."
+                f"[Placeholder Notice] {len(remaining_tokens)} active placeholder(s) remain after upgrade ({sample_tokens}{extra}). "
+                "Open your Antigravity chat to follow the interactive placeholder guidance menu (triggered automatically via SessionStart), "
+                "or run `python .agents/scripts/workflow_ops.py check-placeholders --guide` / `scan-project --apply`."
             )
     if added_ignores:
         print(f"[Gitignore] Added entries: {', '.join(added_ignores)}")

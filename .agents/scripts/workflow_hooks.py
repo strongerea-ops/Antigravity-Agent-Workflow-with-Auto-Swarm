@@ -324,6 +324,13 @@ def _has_today_backup(rel_path: str, repo_root: Path, today_str: Optional[str] =
 
 
 CHAT_LANG_PLACEHOLDER = "{{CHAT_AND_ARTIFACTS_LANGUAGE}}"
+PLACEHOLDER_TOKEN_RE = re.compile(r"\{\{[A-Z0-9_]+\}\}")
+OPTIONAL_PLACEHOLDER_NAMES = {
+    "FORBIDDEN_COMMAND_REGEX",
+    "MCP_SERVER_NAME",
+    "MCP_STDIO_COMMAND",
+    "MCP_HTTP_URL",
+}
 DATE_ISO_RE = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
 MD_LINK_LABEL_RE = re.compile(r"\[([^\]]+)\]")
 RESOLVED_BUG_MARKERS = (
@@ -356,6 +363,58 @@ def _needs_first_time_language_setup(repo_root: Path) -> bool:
         return CHAT_LANG_PLACEHOLDER in agents_md.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return False
+
+
+def _is_link_or_junction(path: Path, expected_root: Optional[Path] = None) -> bool:
+    if path.is_symlink():
+        return True
+    isjunction = getattr(os.path, "isjunction", None)
+    if isjunction is not None and isjunction(path):
+        return True
+    if expected_root is not None and path.exists():
+        try:
+            path.resolve().relative_to(expected_root.resolve())
+        except ValueError:
+            return True
+    return False
+
+
+def _find_remaining_active_placeholders(repo_root: Path) -> List[str]:
+    targets: List[Path] = []
+    agents_md = repo_root / "AGENTS.md"
+    if agents_md.is_file() and not _is_link_or_junction(agents_md, repo_root):
+        targets.append(agents_md)
+    for folder, pattern in (
+        (repo_root / ".agents" / "rules", "*.md"),
+        (repo_root / ".agents" / "agents", "*.md"),
+        (repo_root / ".agents" / "skills", "*/SKILL.md"),
+        (repo_root / ".agents" / "workflows", "*"),
+    ):
+        if folder.is_dir() and not _is_link_or_junction(folder, repo_root):
+            for p in sorted(folder.glob(pattern)):
+                if p.is_file() and not _is_link_or_junction(p, repo_root):
+                    targets.append(p)
+    for extra in (
+        repo_root / ".agents" / "ck" / "context.json",
+        repo_root / "artifacts" / "README.md",
+    ):
+        if extra.is_file() and not _is_link_or_junction(extra, repo_root):
+            targets.append(extra)
+
+    found = set()
+    for p in targets:
+        try:
+            text = p.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for token in PLACEHOLDER_TOKEN_RE.findall(text):
+            bare = token[2:-2]
+            if bare in ("PLACEHOLDER", "PLACEHOLDERS"):
+                continue
+            if bare in OPTIONAL_PLACEHOLDER_NAMES:
+                continue
+            found.add(token)
+    return sorted(found)
 
 
 def _find_stale_recent_bug_reports(
@@ -547,7 +606,8 @@ def handle_session_start(
     root = (repo_root or REPO_ROOT).resolve()
     parts: List[str] = []
 
-    if _needs_first_time_language_setup(root):
+    needs_first_time_setup = _needs_first_time_language_setup(root)
+    if needs_first_time_setup:
         existing_project_note = ""
         if _has_existing_project_files(root):
             existing_project_note = (
@@ -592,6 +652,25 @@ def handle_session_start(
                 ck = loaded
         except (OSError, json.JSONDecodeError):
             ck = {}
+
+    if not needs_first_time_setup and ck.get("post_upgrade_placeholders_pending") is True:
+        remaining_ph = _find_remaining_active_placeholders(root)
+        if remaining_ph:
+            ver_tag = _sanitize_untrusted_text(ck.get("post_upgrade_version") or "", max_len=32)
+            ver_display = ver_tag if ver_tag.startswith("v") else f"v{ver_tag}"
+            ver_note = f" (to {ver_display})" if ver_tag else ""
+            preview = ", ".join(remaining_ph[:10])
+            extra_note = f" (+{len(remaining_ph) - 10} more)" if len(remaining_ph) > 10 else ""
+            parts.append(
+                f"[Post-Upgrade Placeholder Guide] Workflow upgrade{ver_note} left {len(remaining_ph)} active placeholder(s) unfilled: "
+                f"{preview}{extra_note}. "
+                "Before starting normal tasks, inspect descriptions/examples via "
+                "'python .agents/scripts/workflow_ops.py check-placeholders --guide --active-only' if needed and present ONE clickable ask_question menu guiding the user on entering the required values: "
+                "(1) Auto-fill from existing project via 'scan-project --apply' and guide any remaining blanks (Recommended), "
+                "(2) Guide me step-by-step via menu to enter each required placeholder value (apply via 'workflow_ops.py set-placeholders --set KEY=VALUE ...'), "
+                "(3) Show the placeholder guide list so I can edit manually, or "
+                "(4) Skip and dismiss this post-upgrade reminder ('workflow_ops.py set-placeholders --dismiss-upgrade-notice')."
+            )
 
     auto_note = _format_auto_features_note(ck)
     objective = _sanitize_untrusted_text(ck.get("active_objective") or "", max_len=200)

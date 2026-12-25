@@ -95,7 +95,7 @@ Already installed an older version? Use **`--upgrade`** to update core scripts, 
 > **Easiest Way (Antigravity Chat):** Open your project folder in **Antigravity** and paste this message:
 
 ```text
-Safely upgrade Antigravity Agent Workflow in this project folder by running https://raw.githubusercontent.com/strongerea-ops/Antigravity-Agent-Workflow-with-Auto-Swarm/main/install.py with --upgrade (keep my existing AGENTS.md settings, .agents/ck/, artifacts/, project-tasks/SKILL.md, and custom agents/skills). After upgrading, run workflow_ops.py inspect --mode quick and refresh the Context Memory Usage plugin if installed.
+Safely upgrade Antigravity Agent Workflow in this project folder by running https://raw.githubusercontent.com/strongerea-ops/Antigravity-Agent-Workflow-with-Auto-Swarm/main/install.py with --upgrade (keep my existing AGENTS.md settings, .agents/ck/, artifacts/, project-tasks/SKILL.md, and custom agents/skills). After upgrading, run workflow_ops.py inspect --mode quick, check for any remaining placeholders (workflow_ops.py check-placeholders --guide --active-only) and show a clickable menu guiding me to enter any required values, and refresh the Context Memory Usage plugin if installed.
 ```
 
 <details>
@@ -114,7 +114,7 @@ Run one line inside **your project's main folder** *(note the `-` before `--upgr
 - **What `--upgrade` does automatically:**
   1. Validates the archive & target paths first, then saves a SHA-256 `rollback`-compatible backup to `backup/<timestamp>_workflow_upgrade/` (with automatic rollback if an error occurs mid-upgrade).
   2. Updates `.agents/` scripts, rules, hooks, templates, `version.json`, `QUICK_GUIDE_*.md`, and `MANUAL_*.md` while preserving `.agents/ck/`, `artifacts/`, `AGENTS.md` *(syncs only the version badge)*, customized `project-tasks/SKILL.md`, custom rules/agents/skills, `alert-stop-gate`, and custom `FORBIDDEN_COMMAND_PATTERNS` / `CUSTOM_PROTECTED_PREFIXES` in `workflow_hooks.py`.
-  3. Automatically re-applies your saved language & workflow profile from `.agents/ck/context.json` and runs `verify_workflow.py`.
+  3. Automatically re-applies your saved language, workflow profile, and previously saved `placeholder_values` from `.agents/ck/context.json`, flags any remaining active placeholders so Antigravity opens a clickable guidance menu on your next chat (or via `workflow_ops.py check-placeholders --guide` / `set-placeholders`), and runs `verify_workflow.py`.
   4. *(If using the side pane plugin)* Refresh it once with `python .agents/scripts/workflow_ops.py install-context-plugin` and restart Antigravity.
 - **Need a full clean reset instead?** Pass `--force` instead of `--upgrade` *(overwrites `AGENTS.md` and `.agents/`; still preserves `artifacts/`)*.
 
@@ -177,7 +177,7 @@ Antigravity-Agent-Workflow-with-Auto-Swarm/
 │   │   ├── auto-learn/SKILL.md            # Replaces /learn: recurring error & rule-change proposals for /approve
 │   │   └── workflow-ops/SKILL.md          # Fast startup memory, 15 checkpoints, /handoff, setup/rollback/prune/inspect
 │   ├── hooks.json                         # Automatic safety & telemetry hooks (startup wizard, pre-edit/cmd, post-edit, 4-level context meter, opt-in stop)
-│   ├── version.json                       # Canonical workflow name & release version metadata (v1.13.4)
+│   ├── version.json                       # Canonical workflow name & release version metadata (v1.14.0)
 │   ├── scripts/                           # Zero-dependency Python 3.10+ helper scripts
 │   │   ├── workflow_hooks.py              # Startup wizard, PreToolUse guards & 4-level Context Memory Usage hook
 │   │   ├── workflow_ops.py                # setup, set-language, backup, diff, rollback, prune, inspect, task, version, context-usage, install-context-plugin, log-turn, handoff
@@ -300,7 +300,7 @@ This project is licensed under the **GNU General Public License v3.0 (GPL-3.0)**
 > **วิธีที่ง่ายที่สุด (แชต Antigravity):** เปิดโฟลเดอร์โปรเจกต์ใน **Antigravity** แล้ววางข้อความนี้ในช่องแชต:
 
 ```text
-ช่วยอัปเกรด Antigravity Agent Workflow ในโฟลเดอร์โปรเจกต์นี้อย่างปลอดภัยโดยรัน https://raw.githubusercontent.com/strongerea-ops/Antigravity-Agent-Workflow-with-Auto-Swarm/main/install.py พร้อมแฟล็ก --upgrade (คงค่า AGENTS.md, .agents/ck/, artifacts/, project-tasks/SKILL.md และ Custom Agents/Skills เดิมไว้) หลังอัปเกรดเสร็จให้รัน workflow_ops.py inspect --mode quick และอัปเดตปลั๊กอิน Context Memory Usage หากติดตั้งไว้
+ช่วยอัปเกรด Antigravity Agent Workflow ในโฟลเดอร์โปรเจกต์นี้อย่างปลอดภัยโดยรัน https://raw.githubusercontent.com/strongerea-ops/Antigravity-Agent-Workflow-with-Auto-Swarm/main/install.py พร้อมแฟล็ก --upgrade (คงค่า AGENTS.md, .agents/ck/, artifacts/, project-tasks/SKILL.md และ Custom Agents/Skills เดิมไว้) หลังอัปเกรดเสร็จให้รัน workflow_ops.py inspect --mode quick ตรวจหา Placeholder ที่ยังค้าง (workflow_ops.py check-placeholders --guide --active-only) แล้วเปิดเมนูคลิกแนะนำการกรอกค่าที่จำเป็นให้ฉัน พร้อมอัปเดตปลั๊กอิน Context Memory Usage หากติดตั้งไว้
 ```
 
 <details>
@@ -319,7 +319,7 @@ This project is licensed under the **GNU General Public License v3.0 (GPL-3.0)**
 - **สิ่งที่ `--upgrade` ทำให้โดยอัตโนมัติ:**
   1. ตรวจความถูกต้องของไฟล์ ZIP และป้องกัน Symlink/ไฟล์ชนก่อน แล้วสำรองชุดเดิมแบบ `SHA-256` ลง `backup/<เวลา>_workflow_upgrade/` (พร้อมย้อนกลับอัตโนมัติหากเกิดข้อผิดพลาดกลางคัน)
   2. อัปเดตสคริปต์ กฎ ฮุค เทมเพลต `version.json`, `QUICK_GUIDE_*.md`, และ `MANUAL_*.md` โดยคง `.agents/ck/`, `artifacts/`, `AGENTS.md` *(ซิงค์เฉพาะเลขเวอร์ชันหัวไฟล์)*, `project-tasks/SKILL.md`, กฎ/เอเจนต์/สกิลที่เพิ่มเอง, `alert-stop-gate` และ `FORBIDDEN_COMMAND_PATTERNS` / `CUSTOM_PROTECTED_PREFIXES` ใน `workflow_hooks.py` ไว้ครบ
-  3. นำภาษาและสายงานที่เคยตั้งไว้ใน `.agents/ck/context.json` มาปรับใช้ซ้ำอัตโนมัติ แล้วรัน `verify_workflow.py`
+  3. นำภาษา สายงาน และค่า `placeholder_values` ที่เคยบันทึกไว้ใน `.agents/ck/context.json` มาปรับใช้ซ้ำอัตโนมัติ หากยังมี Placeholder ค้างอยู่จะตั้งสถานะให้ Antigravity เปิดเมนูคลิกแนะนำการกรอกค่าในแชตถัดไป (หรือดูผ่าน `workflow_ops.py check-placeholders --guide` / เติมด้วย `set-placeholders`) แล้วรัน `verify_workflow.py`
   4. *(หากใช้ปลั๊กอินแผงข้าง)* อัปเดตปลั๊กอินซ้ำ `1` ครั้งด้วย `python .agents/scripts/workflow_ops.py install-context-plugin` แล้วรีสตาร์ต Antigravity
 - **ต้องการล้างและติดตั้งใหม่สะอาดทั้งหมด?** ใช้ `--force` แทน `--upgrade` *(เขียนทับ `AGENTS.md` และ `.agents/` แต่ยังเก็บไฟล์เดิมใน `artifacts/` ไว้)*
 
