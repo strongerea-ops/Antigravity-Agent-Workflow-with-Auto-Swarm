@@ -37,8 +37,8 @@
 
 | ชั้นระบบ | ไฟล์ / โฟลเดอร์ | หน้าที่แบบเข้าใจง่าย |
 |---|---|---|
-| **1. กฎหลักประจำบ้าน** | [AGENTS.md](./AGENTS.md) | กติกาหลักที่แอปโหลดเสมอ ($\le 24\text{ KB}$): ตัวช่วยตั้งค่าเริ่มต้น, คำสั่งหลัก, ข้อห้ามเด็ดขาด, ทีม AI 5 ตำแหน่ง, และแนวทางปฏิบัติ `0–12` |
-| **2. กฎแยกตามประเภทงาน (`4` ไฟล์)** | [.agents/rules/rules.md](./.agents/rules/rules.md) | สารบัญนำทางให้ AI อ่านเฉพาะกฎที่ตรงกับงานตรงหน้า (`coding-and-safety.md`, `commands-and-tools.md`, `agents-and-handoff.md`) |
+| **1. กฎหลักประจำบ้าน** | [AGENTS.md](./AGENTS.md) | กติกาหลักแบบกระชับที่แอปโหลดเสมอ ($\le 10,000$ bytes): ตัวช่วยตั้งค่าเริ่มต้น, คำสั่งหลัก, ข้อห้ามเด็ดขาด, ทีม AI 5 ตำแหน่ง, และเกราะความปลอดภัยหลัก |
+| **2. กฎแยกตามประเภทงาน (`5` ไฟล์)** | [.agents/rules/rules.md](./.agents/rules/rules.md) | สารบัญนำทางให้ AI อ่านเฉพาะกฎที่ตรงกับงานตรงหน้า (`coding-and-safety.md`, `commands-and-tools.md`, `agents-and-handoff.md`, `ai-safety-guardrails.md`) |
 | **3. ทีม AI เฉพาะทาง (`5` บทบาท)** | `.agents/agents/*.md` | แยกหน้าที่ชัด (`@lead`, `@researcher`, `@planner`, `@builder`, `@verifier`) ปรับตามสายงานอัตโนมัติ (`coding`, `visual-video`, `docs-data`, `all-in-one`) |
 | **4. คู่มือขั้นตอนตามงาน (`6` สกิล)** | `.agents/skills/*/SKILL.md` | คู่มือสั้นๆ ($\le 300$ บรรทัด: `project-tasks`, `plan-and-build`, `verify-and-debug`, `auto-boost`, `auto-learn`, `workflow-ops`) โหลดเฉพาะตอนเรียกใช้และปรับตามสายงาน |
 | **5. ยามอัตโนมัติและคำสั่งช่วยงาน** | [.agents/hooks.json](./.agents/hooks.json), `.agents/scripts/*.py` | สคริปต์ Python `3.10+` มาตรฐาน (ไม่ต้องลงไลบรารีเพิ่ม) คอยเปิดเมนูตั้งค่าครั้งแรก, บล็อกการแก้ไฟล์หากยังไม่ Backup, คุมตัวเลือก `save_diff`, ตรวจสุขภาพระบบ และทดสอบตัวเอง |
@@ -76,9 +76,9 @@
 
 | กลไก | ระดับการทำงาน | สิ่งที่เกิดขึ้นจริง |
 |---|---|---|
-| เพดาน `AGENTS.md` `24,000` bytes และการค้นหาไฟล์กฎ | **แอป Antigravity (อัตโนมัติ)** | หากเกิน 24 KB ระบบจะตัดท้ายออก และแอปจะเดินหา `AGENTS.md` ขึ้นไปจนถึงโฟลเดอร์บนสุดของ Workspace |
+| เพดาน `AGENTS.md` `10,000` bytes และการค้นหาไฟล์กฎ | **ตัวตรวจเวิร์กโฟลว์ + แอป Antigravity** | `verify_workflow.py` บังคับเพดานกระชับ $\le 10,000$ bytes เพื่อประหยัด Token ทุกเซสชัน (แอป Antigravity เองตัดท้ายที่ 24 KB และเดินหา `AGENTS.md` ขึ้นไปถึงราก Workspace) |
 | `SessionStart` เช็กภาษา, ความจำ, Alert และเตือนบั๊กค้าง (`hooks.json`) | **สคริปต์ฮุค (อัตโนมัติ)** | รัน `scripts/workflow_hooks.py session-start` (ทำงานจากโฟลเดอร์ `.agents/`) เพื่อตรวจว่ายังไม่ได้เลือกภาษาหรือไม่, โหลดจุดเซฟ/Handoff ล่าสุดและโปรไฟล์สไตล์ผู้ใช้ (`user_profile`), แจ้ง Alert ค้าง (`.agents/ck/last_alert.log`), งานค้าง, และรายการ `AUTO_LEARN_CANDIDATE` สูงสุด `3` รายการ (เฉพาะเมื่อเปิดสวิตช์ `auto_learn`), และเตือนบั๊กที่ค้างเกิน `3` วัน (`3–7d` และ `>7d OVERDUE`) |
-| `PreToolUse` บังคับ Backup, กัน Git อันตราย, ปกป้อง `artifacts/`/`Ref/` และกัน Shell แก้ไฟล์ระบบ | **สคริปต์ฮุค (อัตโนมัติ)** | บล็อก `edit_file`/`write_file` ถ้ายังไม่มี Backup ของวันนั้น, บล็อกการสร้าง Git Branch โดยพลการ (`checkout -b`, `switch -c`, `branch <name>`), บล็อกคำสั่ง Git ทำลายล้าง (`reset --hard`, `clean -f`, `checkout -- .`), บล็อกคำสั่งลบ/ย้ายไฟล์ใน `artifacts/` หรือ `Ref/`, บล็อกคำสั่ง Shell ที่เขียนทับ/ลบไฟล์แกนหลักของระบบ (`AGENTS.md`, `.agents/`), และตรวจรูปแบบคำสั่งต้องห้ามเพิ่มเติม |
+| `PreToolUse` บังคับ Backup, กัน Git อันตราย, ปกป้อง `artifacts/`/`Ref/` และกัน Shell แก้ไฟล์ระบบ | **สคริปต์ฮุค (อัตโนมัติ)** | บล็อก `edit_file`/`write_file` ถ้ายังไม่มี Backup ของวันนั้นหรือมีการลักลอบแก้ `protected_prefixes` ใน `.agents/ck/context.json`, บล็อกการสร้าง Git Branch โดยพลการ (`checkout -b`, `switch -c`, `worktree -b`, `branch <name>`), บล็อกคำสั่ง Git ทำลายล้าง (`reset --hard`, `clean -f`, `checkout -- .`), บล็อกคำสั่งลบ/ย้ายไฟล์ใน `artifacts/` หรือ `Ref/`, บล็อกคำสั่ง Shell ที่เขียนทับ/ลบไฟล์แกนหลักของระบบ (`AGENTS.md`, `backup/`, `.agents/`), ตรวจรูปแบบคำสั่งต้องห้ามเพิ่มเติม, และบันทึกตัวนับ `guardrail_blocks` แบบ Fail-Safe เฉพาะรหัสกฎ (ไม่เก็บคำสั่งดิบ) |
 | `PostToolUse` ตรวจสุขภาพไฟล์เวิร์กโฟลว์ | **สคริปต์ฮุค (อัตโนมัติ)** | รัน `verify_workflow.audit_workspace()` หลังแก้ไฟล์เวิร์กโฟลว์ แล้วจดหรือเคลียร์ไฟล์เตือน `.agents/ck/last_alert.log` |
 | `Stop` ด่านเตือนก่อนจบงาน (`alert-stop-gate`, เปิดเลือกได้) | **สคริปต์ฮุค (อัตโนมัติเมื่อเปิดใช้)** | ปิดไว้เป็นค่าเริ่มต้น (`"enabled": false`) และมีตัวกันวนลูป (`continuationActive`) |
 | `verify_workflow.py` และ `test_workflow_ops_and_hooks.py` | **คำสั่งตรวจ (อัตโนมัติ)** | คืนค่าชัดเจน `Exit 0` (ผ่าน) หรือ `Exit 1` (มีจุดต้องแก้) |
@@ -202,15 +202,17 @@
 | `python .agents/scripts/workflow_ops.py diff --output "artifacts/diffs/YYYY-MM-DD/<slug>.diff"` | สร้างไฟล์ `.diff` เทียบก่อนแก้–หลังแก้และลงสารบัญ `artifacts/diffs/README.md` อัตโนมัติ (ข้ามอัตโนมัติหากปิด `save_diff=false`; ใส่ `--force` เพื่อบังคับสร้าง) |
 | `python .agents/scripts/workflow_ops.py rollback --backup "<dir>" [--apply]` | แสดงตัวอย่าง (`dry-run`) หรือใส่ `--apply` เพื่อย้อนไฟล์กลับพร้อมตรวจ `SHA-256` และลบไฟล์ใหม่ที่บันทึกเป็น `absent` |
 | `python .agents/scripts/workflow_ops.py prune --keep-days 30 [--apply]` | แสดงตัวอย่าง (`dry-run`) หรือใส่ `--apply` เพื่อลบ `backup/` ที่เก่าเกิน `30` วัน (**ไม่แตะ `artifacts/` หรือ `Ref/`**) |
-| `python .agents/scripts/workflow_ops.py inspect --mode quick` | รันด่านตรวจสุขภาพรวม (`quick` / `full` / `tools-only` พร้อม `--tool`, `--fail-fast`, `--json`, `--report`) |
-| `python .agents/scripts/workflow_ops.py stats [--conversation-id "<id>"] [--json]` | สรุป Telemetry เชิงปริมาณ (งานค้างแยกสถานะ/ความสำคัญ, บั๊กค้าง/เกิน 7 วัน, Confession, Backup, Alert ค้าง และบริบทล่าสุด) |
-| `python .agents/scripts/workflow_ops.py log-turn --title "<t>" --summary "<s>" [--criteria ...]` | บันทึกประวัติประจำวัน (รองรับ `--criteria` แบบมีโครงสร้าง) และอัปเดตจุดเซฟ 15 ก้าว |
+| `python .agents/scripts/workflow_ops.py inspect --mode quick` | รันด่านตรวจสุขภาพรวม (`quick` / `full` / `tools-only`, ค่าเริ่มต้น `--timeout 240` วินาทีต่อด่าน พร้อม `--tool`, `--fail-fast`, `--json`, `--report`) |
+| `python .agents/scripts/workflow_ops.py stats [--conversation-id "<id>"] [--json]` | สรุป Telemetry เชิงปริมาณ (งานค้างแยกสถานะ/ความสำคัญ, บั๊กค้าง/เกิน 7 วัน, Confession, จำนวนและวันที่ ADR ล่าสุด, Backup, สถิติการเรียนรู้และ `guardrail_blocks`, Alert ค้าง และบริบทล่าสุด) |
+| `python .agents/scripts/workflow_ops.py learn <record-error\|record-correction\|mine\|list\|promote\|dismiss\|verify-outcome\|profile\|prune> ...` | จัดการคลังเรียนรู้วนซ้ำแบบมีขอบเขตและโปรไฟล์สไตล์การทำงานของผู้ใช้ (`<= 10` ข้อ) ใน `.agents/ck/learning_memory.json` (`v1.1.0`) พร้อมตัวกรองความลับ Zero-Secrets (ห้ามแก้ไฟล์กฎเองก่อน `/approve`) |
+| `python .agents/scripts/workflow_ops.py adr --title "<t>" --context "<c>" --decision "<d>"` | บันทึกการตัดสินใจเชิงสถาปัตยกรรม (ADR) ลง `artifacts/project-memory/` และอัปเดตสารบัญ `artifacts/project-memory/README.md` อัตโนมัติ |
+| `python .agents/scripts/workflow_ops.py log-turn --title "<t>" --summary "<s>" [--criteria ...]` | บันทึกประวัติประจำวัน (รองรับ `--criteria` แบบมีโครงสร้าง พร้อมแจ้ง `[ADR Reminder]` เมื่อแก้ไฟล์โครงสร้าง) และอัปเดตจุดเซฟ 15 ก้าว |
 | `python .agents/scripts/workflow_ops.py context-usage [--conversation-id "<id>"] [--json]` | ตรวจแถบ Context Memory Usage 4 ระดับสี (`450K/45%` → `60%` → `80%`) จาก `transcript.jsonl` |
 | `python .agents/scripts/workflow_ops.py install-context-plugin` | ติดตั้งปลั๊กอินแผงข้างกราฟวงกลม Context & Quota (`~/.gemini/config/plugins/context-meter/`) |
 | `python .agents/scripts/workflow_ops.py task <add\|update\|list\|done\|archive> ...` | วางแผนและติดตามงานค้าง (`--priority P0–P3`, `--depends-on`, `--owner`, `--blueprint`, `--sort priority`, `archive`) ลง `.agents/ck/tasks.json` (เชื่อมเข้า `SessionStart`, `HANDOFF.md` และ `CONTEXT.md` อัตโนมัติ) |
 | `python .agents/scripts/workflow_ops.py version [--json]` | แสดงชื่อและเวอร์ชันมาตรฐานของเวิร์กโฟลว์จาก `.agents/version.json` |
 | `python .agents/scripts/workflow_ops.py handoff --objective "<obj>"` | สร้างชุดส่งมอบงานข้ามหน้าต่างแชต (`.agents/ck/HANDOFF.md` + `artifacts/handoffs/`) |
-| `python .agents/scripts/verify_workflow.py` | ตรวจสุขภาพไฟล์กฎ, เอเจนต์, สกิล, ฮุค, ความตรงกันของเวอร์ชัน, ลิงก์ และรหัสอักษร (`Exit 0` = ปกติ) |
+| `python .agents/scripts/verify_workflow.py` | ตรวจสุขภาพไฟล์กฎ, เอเจนต์, สกิล, ฮุค, ความตรงกันของเวอร์ชัน, ลิงก์, รหัสอักษร และคำเตือน ADR Drift แบบไม่บล็อก (`Exit 0` = ปกติ) |
 | `python .agents/scripts/verify_workflow.py --root "<path>"` | รันตรวจสุขภาพให้โฟลเดอร์โปรเจกต์อื่น |
 | `python -m unittest discover -s .agents/scripts -p "test_*.py" -v` | รันชุดทดสอบตัวเองในโฟลเดอร์ชั่วคราว (ไม่แตะไฟล์งานจริง) |
 | `python .agents/scripts/workflow_hooks.py <session-start\|pre-tool\|post-tool\|pre-invocation\|post-invocation\|stop>` | ตัวรันฮุคอัตโนมัติที่ `.agents/hooks.json` เรียกใช้ |

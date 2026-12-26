@@ -48,7 +48,8 @@ Even if you are **not a programmer**, you can drop these files into any project 
 | Chat is getting long — stay in this window | `/compact` *(type & press `Enter`)* | Compresses old messages in Antigravity so you can keep going here |
 | Monitor live 4-color Context Memory & Quota Pie Charts | `workflow_ops.py context-usage` / `install-context-plugin` | Reads real `transcript.jsonl` tokens (`🟢<45%`, `🟡≥450K/45%`, `🟠≥60%`, `🔴≥80%`) and installs the live Context & Quota Pie-Chart side pane |
 | Undo recent changes or clean backups >30d | `workflow_ops.py rollback` / `prune` | Safe preview first (`dry-run`); add `--apply` to restore (`SHA-256`) or prune old backups |
-| Run all health checks in one command | `workflow_ops.py inspect --mode quick` | Runs workflow audit + self-tests (+ optional reusable `--tool` scripts) |
+| Record lessons, user preferences, ADRs & telemetry | `workflow_ops.py learn` / `adr` / `stats` | Bounded self-improvement (`v1.1.0`), User Working Profile (`<= 10`), ADR indexing & Near-Miss telemetry |
+| Run all health checks in one command | `workflow_ops.py inspect --mode quick` | Runs workflow audit + self-tests (`default 240s` timeout + optional reusable `--tool` scripts) |
 
 *(Note: Clicking a workflow command like `/handoff` or `/vibe` runs it immediately. Built-in Antigravity commands like `/compact` or `/plan` must be typed directly into the chat box followed by pressing `Enter`.)*
 
@@ -113,8 +114,8 @@ Run one line inside **your project's main folder** *(note the `-` before `--upgr
   ```
 - **What `--upgrade` does automatically:**
   1. Validates the archive & target paths first, then saves a SHA-256 `rollback`-compatible backup to `backup/<timestamp>_workflow_upgrade/` (with automatic rollback if an error occurs mid-upgrade).
-  2. Updates `.agents/` scripts, rules, hooks, templates, `version.json`, `QUICK_GUIDE_*.md`, and `MANUAL_*.md` while preserving `.agents/ck/`, `artifacts/`, `AGENTS.md` *(syncs only the version badge)*, customized `project-tasks/SKILL.md`, custom rules/agents/skills, `alert-stop-gate`, and custom `FORBIDDEN_COMMAND_PATTERNS` / `CUSTOM_PROTECTED_PREFIXES` in `workflow_hooks.py`.
-  3. Automatically re-applies your saved language, workflow profile, and previously saved `placeholder_values` from `.agents/ck/context.json`, flags any remaining active placeholders so Antigravity opens a clickable guidance menu on your next chat (or via `workflow_ops.py check-placeholders --guide` / `set-placeholders`), and runs `verify_workflow.py`.
+  2. Updates `.agents/` scripts, rules, hooks, templates, `version.json`, `QUICK_GUIDE_*.md`, and `MANUAL_*.md` while preserving `.agents/ck/`, `artifacts/`, `Ref/`, `AGENTS.md` *(syncs only the version badge)*, customized `project-tasks/SKILL.md`, custom rules/agents/skills, `alert-stop-gate`, and custom `FORBIDDEN_COMMAND_PATTERNS` / `CUSTOM_PROTECTED_PREFIXES` in `workflow_hooks.py` (and automatically adds `.agents/ck/*.lock` to `.gitignore`).
+  3. Automatically re-applies your saved language (including legacy pre-`v1.11.0` installs), workflow profile, and previously saved `placeholder_values` from `.agents/ck/context.json`, flags any remaining active placeholders so Antigravity opens a clickable guidance menu on your next chat (or via `workflow_ops.py check-placeholders --guide` / `set-placeholders`), and runs `verify_workflow.py`.
   4. *(If using the side pane plugin)* Refresh it once with `python .agents/scripts/workflow_ops.py install-context-plugin` and restart Antigravity.
 - **Need a full clean reset instead?** Pass `--force` instead of `--upgrade` *(overwrites `AGENTS.md` and `.agents/`; still preserves `artifacts/`)*.
 
@@ -146,23 +147,24 @@ Antigravity-Agent-Workflow-with-Auto-Swarm/
 ├── QUICK_GUIDE_TH.md                      # 3-minute jargon-free quick guide (Thai)
 ├── MANUAL_EN.md                           # Complete beginner-friendly manual (English)
 ├── MANUAL_TH.md                           # Complete beginner-friendly manual (Thai)
-├── AGENTS.md                              # Master rulebook loaded automatically (<= 24 KB)
+├── AGENTS.md                              # Master rulebook loaded automatically (<= 10 KB lean budget)
 ├── install.py                             # Zero-dependency auto-installer into any project folder (no Git needed)
 ├── CONTRIBUTING.md                        # Contribution guidelines (English & Thai)
 ├── LICENSE                                # GNU General Public License v3.0 (GPL-3.0)
-├── .gitignore                             # Keeps local backups, scratch files & secrets out of Git
+├── .gitignore                             # Keeps local backups, lock files, scratch files & secrets out of Git
 ├── .github/
 │   ├── FUNDING.yml                        # GitHub Sponsor button (Ko-fi)
 │   ├── assets/                            # GitHub-only images (flowchart, context meter screenshot & sponsor QR codes)
-│   ├── workflows/ci.yml                   # Automated CI checks (Linux & Windows)
+│   ├── workflows/                         # Automated CI (ci.yml) & Release checksums (release.yml)
 │   ├── ISSUE_TEMPLATE/                    # Bug report & feature request templates
 │   └── PULL_REQUEST_TEMPLATE.md           # PR verification checklist
 ├── .agents/
-│   ├── rules/                             # Task-based rules (4 focused files — read only what's needed)
+│   ├── rules/                             # Task-based rules (5 focused files — read only what's needed)
 │   │   ├── rules.md                       # Task index & dirty-tree swarm safety rule
 │   │   ├── coding-and-safety.md           # Critical files, clean code notes, 30d backup & SHA-256 rollback
-│   │   ├── commands-and-tools.md          # Hook guards, rollback/prune/inspect CLI, artifacts retention & tools
-│   │   └── agents-and-handoff.md          # First-time language setup, clickable menus, /handoff, >3d/overdue bug reminders
+│   │   ├── commands-and-tools.md          # Hook guards, rollback/prune/inspect/adr CLI, artifacts retention & tools
+│   │   ├── agents-and-handoff.md          # First-time language setup, clickable menus, /handoff, >3d/overdue bug reminders
+│   │   └── ai-safety-guardrails.md        # 9-risk AI safety & untrusted data boundaries (prompt-injection & secret hygiene)
 │   ├── agents/                            # 5-role AI team (10-element schema; tailored per task profile)
 │   │   ├── lead.md                        # Orchestrator: setup wizard, dynamic routing, clickable /approve, summaries
 │   │   ├── researcher.md                  # Explorer (Read-Only): searches code, docs, trends, or raw data cheaply
@@ -185,8 +187,9 @@ Antigravity-Agent-Workflow-with-Auto-Swarm/
 │   │   └── test_workflow_ops_and_hooks.py # Built-in self-test suite
 │   ├── workflows/                         # Optional parallel multi-file analysis script (run_workflow)
 │   ├── templates/                         # MCP server example, 4 domain profiles & Context/Quota Pie-Chart sidecar plugin (`plugins/context-meter/`)
-│   └── ck/                                # Rolling 15 memory snapshots (context.json, CONTEXT.md, history/)
-└── artifacts/                             # User-managed reference records (never auto-deleted: Conversations, blueprints, diffs, reviews, comments, tools)
+│   └── ck/                                # Rolling 15 snapshots & durable state (context.json, CONTEXT.md, tasks.json, learning_memory.json, history/)
+├── Ref/                                   # Low-priority user external reference folder (read-only, on-demand only; Ref/README.md)
+└── artifacts/                             # User-managed reference records (never auto-deleted: Conversations, blueprints, project-memory, diffs, reviews, comments, tools)
 ```
 
 ### Contributing
@@ -253,7 +256,8 @@ This project is licensed under the **GNU General Public License v3.0 (GPL-3.0)**
 | แชตเริ่มยาว แต่อยากทำต่อในหน้าต่างเดิม | `/compact` *(พิมพ์แล้วกด `Enter`)* | สั่งให้แอป Antigravity บีบอัดประวัติเก่าในหน้าต่างนี้ |
 | ดูแถบ Context Memory 4 สีและกราฟวงกลม Quota สด | `workflow_ops.py context-usage` / `install-context-plugin` | วัด Token จริง (`🟢<45%`, `🟡≥450K/45%`, `🟠≥60%`, `🔴≥80%`) และติดตั้งปลั๊กอินแผงข้าง Context & Quota Pie Chart |
 | อยากย้อนไฟล์กลับ หรือล้าง Backup เก่าเกิน 30 วัน | `workflow_ops.py rollback` / `prune` | แสดงตัวอย่างก่อน (`dry-run`) แล้วค่อยใส่ `--apply` เพื่อกู้คืน (`SHA-256`) หรือล้าง Backup เก่า |
-| ตรวจสุขภาพเวิร์กโฟลว์และชุดทดสอบในคำสั่งเดียว | `workflow_ops.py inspect --mode quick` | รันตรวจโครงสร้าง + เทสต์ตัวเอง (+ สคริปต์เสริมใน `artifacts/tools/`) |
+| บันทึกบทเรียน โปรไฟล์ผู้ใช้ ADR และดู Telemetry | `workflow_ops.py learn` / `adr` / `stats` | คลังเรียนรู้มีขอบเขต (`v1.1.0`), โปรไฟล์การทำงาน (`<= 10`), บันทึก ADR + สารบัญ และสถิติชนเกราะ |
+| ตรวจสุขภาพเวิร์กโฟลว์และชุดทดสอบในคำสั่งเดียว | `workflow_ops.py inspect --mode quick` | รันตรวจโครงสร้าง + เทสต์ตัวเอง (ค่าเริ่มต้น `240s` + สคริปต์เสริมใน `artifacts/tools/`) |
 
 *(หมายเหตุ: คำสั่งของเวิร์กโฟลว์ เช่น `/handoff` หรือ `/vibe` คลิกจากเมนูแล้ว AI รันต่อให้ทันที ส่วนคำสั่งหลักของแอป Antigravity เช่น `/compact` หรือ `/plan` ผู้ใช้พิมพ์ลงในช่องแชตแล้วกดปุ่ม `Enter` ด้วยตนเองครับ)*
 
@@ -318,8 +322,8 @@ This project is licensed under the **GNU General Public License v3.0 (GPL-3.0)**
   ```
 - **สิ่งที่ `--upgrade` ทำให้โดยอัตโนมัติ:**
   1. ตรวจความถูกต้องของไฟล์ ZIP และป้องกัน Symlink/ไฟล์ชนก่อน แล้วสำรองชุดเดิมแบบ `SHA-256` ลง `backup/<เวลา>_workflow_upgrade/` (พร้อมย้อนกลับอัตโนมัติหากเกิดข้อผิดพลาดกลางคัน)
-  2. อัปเดตสคริปต์ กฎ ฮุค เทมเพลต `version.json`, `QUICK_GUIDE_*.md`, และ `MANUAL_*.md` โดยคง `.agents/ck/`, `artifacts/`, `AGENTS.md` *(ซิงค์เฉพาะเลขเวอร์ชันหัวไฟล์)*, `project-tasks/SKILL.md`, กฎ/เอเจนต์/สกิลที่เพิ่มเอง, `alert-stop-gate` และ `FORBIDDEN_COMMAND_PATTERNS` / `CUSTOM_PROTECTED_PREFIXES` ใน `workflow_hooks.py` ไว้ครบ
-  3. นำภาษา สายงาน และค่า `placeholder_values` ที่เคยบันทึกไว้ใน `.agents/ck/context.json` มาปรับใช้ซ้ำอัตโนมัติ หากยังมี Placeholder ค้างอยู่จะตั้งสถานะให้ Antigravity เปิดเมนูคลิกแนะนำการกรอกค่าในแชตถัดไป (หรือดูผ่าน `workflow_ops.py check-placeholders --guide` / เติมด้วย `set-placeholders`) แล้วรัน `verify_workflow.py`
+  2. อัปเดตสคริปต์ กฎ ฮุค เทมเพลต `version.json`, `QUICK_GUIDE_*.md`, และ `MANUAL_*.md` โดยคง `.agents/ck/`, `artifacts/`, `Ref/`, `AGENTS.md` *(ซิงค์เฉพาะเลขเวอร์ชันหัวไฟล์)*, `project-tasks/SKILL.md`, กฎ/เอเจนต์/สกิลที่เพิ่มเอง, `alert-stop-gate` และ `FORBIDDEN_COMMAND_PATTERNS` / `CUSTOM_PROTECTED_PREFIXES` ใน `workflow_hooks.py` ไว้ครบ (พร้อมเพิ่ม `.agents/ck/*.lock` ลง `.gitignore` อัตโนมัติ)
+  3. นำภาษา (รวมถึงการรองรับรุ่นก่อน `v1.11.0`), สายงาน และค่า `placeholder_values` ที่เคยบันทึกไว้ใน `.agents/ck/context.json` มาปรับใช้ซ้ำอัตโนมัติ หากยังมี Placeholder ค้างอยู่จะตั้งสถานะให้ Antigravity เปิดเมนูคลิกแนะนำการกรอกค่าในแชตถัดไป (หรือดูผ่าน `workflow_ops.py check-placeholders --guide` / เติมด้วย `set-placeholders`) แล้วรัน `verify_workflow.py`
   4. *(หากใช้ปลั๊กอินแผงข้าง)* อัปเดตปลั๊กอินซ้ำ `1` ครั้งด้วย `python .agents/scripts/workflow_ops.py install-context-plugin` แล้วรีสตาร์ต Antigravity
 - **ต้องการล้างและติดตั้งใหม่สะอาดทั้งหมด?** ใช้ `--force` แทน `--upgrade` *(เขียนทับ `AGENTS.md` และ `.agents/` แต่ยังเก็บไฟล์เดิมใน `artifacts/` ไว้)*
 
