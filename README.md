@@ -177,7 +177,7 @@ Antigravity-Agent-Workflow-with-Auto-Swarm/
 │   │   ├── auto-learn/SKILL.md            # Replaces /learn: recurring error & rule-change proposals for /approve
 │   │   └── workflow-ops/SKILL.md          # Fast startup memory, 15 checkpoints, /handoff, setup/rollback/prune/inspect
 │   ├── hooks.json                         # Automatic safety & telemetry hooks (startup wizard, pre-edit/cmd, post-edit, 4-level context meter, opt-in stop)
-│   ├── version.json                       # Canonical workflow name & release version metadata (v1.15.0)
+│   ├── version.json                       # Canonical workflow name & release version metadata (v1.15.1)
 │   ├── scripts/                           # Zero-dependency Python 3.10+ helper scripts
 │   │   ├── workflow_hooks.py              # Startup wizard, User Profile, PreToolUse guards, Near-Miss telemetry & 4-level Context Meter
 │   │   ├── workflow_ops.py                # setup, set-language, backup, diff, rollback, prune, inspect, task, learn, adr, stats, version, context-usage, install-context-plugin, log-turn, handoff

@@ -3601,9 +3601,58 @@ class TestSecurityAndHardeningRegressions(unittest.TestCase):
 
         self.assertEqual(_inspect.signature(workflow_ops.run_inspect).parameters["timeout"].default, 240)
         if _has_workflow_installer():
-            import install as _install_mod
+            import importlib.util
 
+            spec = importlib.util.spec_from_file_location("pw_install_t008", INSTALL_SCRIPT)
+            _install_mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(_install_mod)
             self.assertIn(".agents/ck/*.lock", _install_mod.GITIGNORE_ENTRIES)
+
+    def test_t009_backward_compat_legacy_tasks_and_pre_v111_upgrade_language(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "compat_proj"
+            ck = root / ".agents" / "ck"
+            ck.mkdir(parents=True)
+            (ck / "tasks.json").write_text(
+                json.dumps({"tasks": [{"id": "T-1", "title": "Legacy task", "status": "pending"}]}),
+                encoding="utf-8",
+            )
+            listed = workflow_ops.run_task(action="list", repo_root=root)
+            self.assertEqual(listed["total"], 1)
+            updated = workflow_ops.run_task(action="update", task_id="T-1", next_step="continue", repo_root=root)
+            self.assertEqual(updated["next_step"], "continue")
+
+            if _has_workflow_installer():
+                import importlib.util
+                import shutil
+
+                spec = importlib.util.spec_from_file_location("pw_install_t009", INSTALL_SCRIPT)
+                _install_mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(_install_mod)
+
+                # Legacy pre-v1.11.0 project: AGENTS.md already has language filled, context.json lacks setup_completed
+                (root / "AGENTS.md").write_text("# LegacyApp\nWrite all replies in Thai.\n", encoding="utf-8")
+                (root / ".agents" / "agents").mkdir(parents=True, exist_ok=True)
+                (root / ".agents" / "agents" / "lead.md").write_text(
+                    "Speak {{CHAT_AND_ARTIFACTS_LANGUAGE}}.\n", encoding="utf-8"
+                )
+                scripts_dir = root / ".agents" / "scripts"
+                scripts_dir.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(Path(workflow_ops.__file__), scripts_dir / "workflow_ops.py")
+                (ck / "context.json").write_text(json.dumps({"chat_language": "Thai"}), encoding="utf-8")
+                self.assertTrue(_install_mod._reapply_saved_setup_on_upgrade(root))
+                self.assertIn("Speak Thai.", (root / ".agents" / "agents" / "lead.md").read_text(encoding="utf-8"))
+
+                # Unconfigured repo with unfilled {{CHAT_AND_ARTIFACTS_LANGUAGE}} in AGENTS.md must still skip
+                root2 = Path(tmp) / "unconfigured_proj"
+                (root2 / ".agents" / "ck").mkdir(parents=True)
+                (root2 / ".agents" / "scripts").mkdir(parents=True)
+                shutil.copy2(Path(workflow_ops.__file__), root2 / ".agents" / "scripts" / "workflow_ops.py")
+                (root2 / "AGENTS.md").write_text("# NewApp\nWrite in {{CHAT_AND_ARTIFACTS_LANGUAGE}}.\n", encoding="utf-8")
+                (root2 / ".agents" / "ck" / "context.json").write_text(
+                    json.dumps({"chat_language": "Thai"}), encoding="utf-8"
+                )
+                self.assertFalse(_install_mod._reapply_saved_setup_on_upgrade(root2))
 
 
 if __name__ == "__main__":

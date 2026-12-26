@@ -3568,7 +3568,10 @@ def run_task(
             target["updated_at"] = now_iso
             _save_tasks_store(tasks_path, store)
             tag = "Task Done" if action == "done" else "Task Updated"
-            print(f"[{tag}] {target['id']} [{target['status']} {target['progress']}%] {target['title']}")
+            print(
+                f"[{tag}] {target.get('id', '?')} [{target.get('status', 'pending')} {target.get('progress', 0)}%] "
+                f"{target.get('title', '')}"
+            )
             return target
 
         if action == "archive":
@@ -3639,7 +3642,10 @@ def run_task(
                     if t.get("next_step"):
                         meta.append(f"next={t['next_step']}")
                     suffix = (" | " + " | ".join(meta)) if meta else ""
-                    print(f"  - {t['id']} [{prio_tag}{t['status']} {t['progress']}%] {t['title']}{suffix}")
+                    print(
+                        f"  - {t.get('id', '?')} [{prio_tag}{t.get('status', 'pending')} {t.get('progress', 0)}%] "
+                        f"{t.get('title', '')}{suffix}"
+                    )
             return result
 
         raise ValueError(f"Unsupported task action: {action}")

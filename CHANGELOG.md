@@ -10,6 +10,15 @@
 
 All notable changes to **Antigravity Agent Workflow with Auto-Swarm** are documented in this file in reverse chronological order.
 
+### [v1.15.1] — 2026-12-27 — Backward-Compatibility Patch (`tasks.json` Legacy Safety, Pre-`v1.11.0` `--upgrade` Language Fallback & Ubuntu CI Parity)
+
+#### Fixed & Hardened
+- **Legacy `tasks.json` `KeyError` Fix (`workflow_ops.py`):** Replaced direct dictionary key indexing (`t['id']`, `t['status']`, `t['progress']`, `t['title']`) with safe `.get(...)` defaults in `run_task` (`list`, `update`, `done`) so older or hand-edited `tasks.json` entries missing `progress` no longer crash with `KeyError`.
+- **Pre-`v1.11.0` `--upgrade` Language Fallback (`install.py`):** Extended `_reapply_saved_setup_on_upgrade()` to safely re-apply `chat_language` via `workflow_ops.py set-language --no-backup` when upgrading legacy `v1.8.0`–`v1.10.0` installs (where `setup_completed` did not exist yet, provided `AGENTS.md` exists and already has `{{CHAT_AND_ARTIFACTS_LANGUAGE}}` filled), while keeping unconfigured repositories strictly skipped.
+- **Ubuntu/Linux CI Test Parity & Regression Tests (`test_workflow_ops_and_hooks.py` — `56` Python tests + `5` Node tests):** Guarded Windows-only trailing-dot shell test assertions under `if os.name == "nt":` for clean Ubuntu/macOS/Windows CI parity across Python `3.10`/`3.12`/`3.14`, and added regression tests for legacy `tasks.json` without `progress` and pre-`v1.11.0` `--upgrade` language re-apply.
+
+---
+
 ### [v1.15.0] — 2026-12-27 — Bounded Auto-Learn (`v1.1.0`), ADR CLI & Drift Check, `240s` Inspect Default & Comprehensive Security Hardening
 
 #### Added & Changed
@@ -297,6 +306,15 @@ All notable changes to **Antigravity Agent Workflow with Auto-Swarm** are docume
 ## ภาษาไทย
 
 บันทึกการเปลี่ยนแปลงสำคัญทั้งหมดของโปรเจกต์ **Antigravity Agent Workflow with Auto-Swarm** เรียงจากรุ่นล่าสุดลงไปครับ
+
+### [v1.15.1] — 2026-12-27 — แพตช์ความเข้ากันได้ย้อนหลัง (กัน `KeyError` ใน `tasks.json` รุ่นเก่า, เติมภาษาอัตโนมัติ `--upgrade` รุ่นก่อน `v1.11.0` & CI Ubuntu)
+
+#### แก้ไขและขันน็อต (Fixed & Hardened)
+- **กัน `KeyError` กับ `tasks.json` รุ่นเก่า (`workflow_ops.py`):** เปลี่ยนการอ้างคีย์ตรง (`t['id']`, `t['status']`, `t['progress']`, `t['title']`) เป็น `.get(...)` ใน `run_task` (`list`, `update`, `done`) เพื่อให้ไฟล์งานรุ่นเก่าหรือที่แก้เองซึ่งไม่มีคีย์ `progress` ทำงานได้ไม่แครช
+- **รองรับการเติมภาษาอัตโนมัติหลัง `--upgrade` สำหรับรุ่น `v1.8.0`–`v1.10.0` (`install.py`):** เพิ่มเงื่อนไข fallback แบบปลอดภัยใน `_reapply_saved_setup_on_upgrade()` เพื่อรัน `set-language --no-backup` เมื่อ `context.json` ยังไม่มีคีย์ `setup_completed` แต่มี `chat_language` ที่ถูกต้องและ `AGENTS.md` ถูกเติมภาษาไว้แล้ว โดยยังคงข้ามโปรเจกต์ใหม่ที่ยังไม่ตั้งค่า
+- **ความเข้ากันได้บน Ubuntu CI & ชุดทดสอบ Regression (`test_workflow_ops_and_hooks.py` — `56` Python tests + `5` Node tests):** ครอบเคสทดสอบ Windows trailing-dot ด้วย `if os.name == "nt":` ให้ผ่านครบทั้ง Ubuntu/macOS/Windows (Python `3.10`/`3.12`/`3.14`) และเพิ่มชุดทดสอบย้อนหลังสำหรับ `tasks.json` ที่ไม่มี `progress` และการอัปเกรดจากรุ่นก่อน `v1.11.0`
+
+---
 
 ### [v1.15.0] — 2026-12-27 — ระบบเรียนรู้ตัวเองมีขอบเขต (`learn` v1.1.0), คำสั่ง `adr` & ตรวจ ADR Drift, Timeout `240s` & ขันน็อตความปลอดภัยครบชุด
 

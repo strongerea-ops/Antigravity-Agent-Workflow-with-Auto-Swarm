@@ -20,7 +20,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, List, Optional, Sequence, Tuple
 
-REPO_VERSION = "v1.15.0"
+REPO_VERSION = "v1.15.1"
 REPO_ZIP_URL = (
     "https://github.com/strongerea-ops/"
     f"Antigravity-Agent-Workflow-with-Auto-Swarm/archive/refs/tags/{REPO_VERSION}.zip"
@@ -849,6 +849,46 @@ def _reapply_saved_setup_on_upgrade(target_dir: Path) -> bool:
     if not isinstance(ck, dict):
         return False
     if ck.get("setup_completed") is not True:
+        lang = ck.get("chat_language")
+        valid_lang = isinstance(lang, str) and bool(lang.strip()) and "{{" not in lang and "}}" not in lang
+        agents_md = target_dir / "AGENTS.md"
+        if (
+            "setup_completed" not in ck
+            and valid_lang
+            and agents_md.is_file()
+            and not _is_link_or_junction(agents_md)
+        ):
+            meta_lang_re = re.compile(
+                r"(?:(?:where|when|if|spot\s+unfilled|unfilled|missing|check(?:s|ing)?|placeholder|token|replace|replacing)\s+[(`'\"]?\{\{CHAT_AND_ARTIFACTS_LANGUAGE\}\}[`'\"]?"
+                r"|[(`'\"]?\{\{CHAT_AND_ARTIFACTS_LANGUAGE\}\}[`'\"]?\s+(?:is\s+(?:still\s+)?unfilled|unfilled|placeholder|token))",
+                re.IGNORECASE,
+            )
+            cleaned_agents = meta_lang_re.sub("", agents_md.read_text(encoding="utf-8", errors="replace"))
+            if "{{CHAT_AND_ARTIFACTS_LANGUAGE}}" not in cleaned_agents:
+                lang_proc = subprocess.run(
+                    [
+                        sys.executable,
+                        str(ops_script),
+                        "set-language",
+                        "--lang",
+                        lang.strip(),
+                        "--no-backup",
+                        "--repo-root",
+                        str(target_dir),
+                    ],
+                    cwd=str(target_dir),
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    check=False,
+                )
+                if lang_proc.returncode == 0:
+                    return True
+                print(
+                    f"[Upgrade Warning] Could not automatically re-apply legacy language: "
+                    f"{lang_proc.stderr.strip() or lang_proc.stdout.strip()}"
+                )
         return False
     lang = ck.get("chat_language")
     profile = ck.get("workflow_profile")
