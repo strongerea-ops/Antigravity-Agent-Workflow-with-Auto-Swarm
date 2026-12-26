@@ -3387,10 +3387,6 @@ class TestSecurityAndHardeningRegressions(unittest.TestCase):
                 r"cd .agents\scripts; Remove-Item x",
                 r"cd backup\p; Remove-Item x",
                 r"cd .agents\ck; Remove-Item context.json",
-                'cd "Ref."; sc a hi',
-                'cd "backup."; Remove-Item x',
-                'cd "artifacts."; Remove-Item x',
-                'cd ".agents."; Remove-Item x',
                 "py -3.14 -c \"open('.agents/hooks.json','bw').write(b'x')\"",
                 "py -3.14 -c \"open('.agents/hooks.json','b+r').write(b'x')\"",
                 "py -3.14 -c \"import os; os.truncate('AGENTS.md', 0)\"",
@@ -3404,8 +3400,6 @@ class TestSecurityAndHardeningRegressions(unittest.TestCase):
                 "node -e \"require('fs').writeFileSync('Ref/a','x')\"",
                 "Set-Content .agents/./rules/x.md hi",
                 "Set-Content .agents/./ck/context.json {}",
-                "Set-Content .agents./rules/x.md hi",
-                "Set-Content backup./x/manifest.json {}",
                 'git checkout "./"',
                 'git checkout ":/"',
                 "git checkout ./file.py",
@@ -3519,7 +3513,6 @@ class TestSecurityAndHardeningRegressions(unittest.TestCase):
                 "sed -n -i 's/a/b/' artifacts/a.md",
                 "sed -e 's/a/b/' --in-place Ref/a.md",
                 "sed -n -i 's/a/b/' AGENTS.md",
-                "Set-Content Ref.:hidden x",
                 "git '--config=alias.x=!sh' status",
                 "git '--config=alias.x=a b' status",
                 'git checkout "./my file.py"',
@@ -3535,6 +3528,23 @@ class TestSecurityAndHardeningRegressions(unittest.TestCase):
                     repo_root=root,
                 )
                 self.assertEqual(res["decision"], "deny", f"Expected PW R4 deny for: {r4_cmd}")
+
+            # Windows-only trailing-dot shell/cd bypasses (guarded by os.name == 'nt' so Linux/macOS CI matches OS semantics)
+            if os.name == "nt":
+                for win_dot_cmd in (
+                    'cd "Ref."; sc a hi',
+                    'cd "backup."; Remove-Item x',
+                    'cd "artifacts."; Remove-Item x',
+                    'cd ".agents."; Remove-Item x',
+                    "Set-Content .agents./rules/x.md hi",
+                    "Set-Content backup./x/manifest.json {}",
+                    "Set-Content Ref.:hidden x",
+                ):
+                    res = workflow_hooks.handle_pre_tool(
+                        {"toolCall": {"name": "run_command", "args": {"CommandLine": win_dot_cmd}}},
+                        repo_root=root,
+                    )
+                    self.assertEqual(res["decision"], "deny", f"Expected NT trailing-dot deny for: {win_dot_cmd}")
 
             # Read-only open(mode='r') must stay allowed (no FP regression)
             for ro_cmd in (
