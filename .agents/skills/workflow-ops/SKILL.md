@@ -62,8 +62,14 @@ python .agents/scripts/workflow_ops.py set-placeholders --set KEY=VALUE [...] [-
 # Pre-Action Backup with SHA-256 manifest (auto-prunes backups older than 30 days)
 python .agents/scripts/workflow_ops.py backup --topic "<topic>" <files...>
 
-# Generate -U1 diff against latest backup (respects save_diff preference; pass --force to override)
+# Generate -U1 diff against latest backup (respects save_diff preference; auto-indexes artifacts/diffs/README.md; pass --force to override)
 python .agents/scripts/workflow_ops.py diff --output "artifacts/diffs/YYYY-MM-DD/<topic>.diff"
+
+# Persistent task planning & tracking (priority P0-P3, depends-on, owner, blueprint, archive)
+python .agents/scripts/workflow_ops.py task <add|update|list|done|archive> [--priority P0] [--sort priority]
+
+# Quantitative workflow telemetry (tasks, bugs, confessions, backups, context usage)
+python .agents/scripts/workflow_ops.py stats [--conversation-id "<id>"] [--json]
 
 # Preview or apply SHA-256 verified rollback from a backup manifest
 python .agents/scripts/workflow_ops.py rollback --backup "<backup_dir>" [--apply]

@@ -100,8 +100,10 @@ Very long chats can make any AI slow or forgetful. This workflow watches your ch
   So you always stay in control — nothing important changes behind your back.
 - **What if the AI gets stuck fixing a problem?**  
   It won't loop forever. After `3` unsuccessful tries, it stops, explains what blocked it, and offers a menu (including Antigravity's deeper `/boost` mode) so you can decide the next step together.
+- **Where should I drop my own external reference files (screenshots, specs, notes)?**  
+  Put them in the **`Ref/`** folder (classified as **low-priority data** — agents never auto-scan or overwrite it, and only read files there when you explicitly ask; never store passwords or recovery codes inside `Ref/`). See the full **Workflow Folders & Data Guide** in [MANUAL_EN.md](./MANUAL_EN.md) for what every folder stores.
 - **How do I upgrade to a newer version safely?**  
-  Run the installer with `--upgrade` (e.g., `irm https://raw.githubusercontent.com/strongerea-ops/Antigravity-Agent-Workflow-with-Auto-Swarm/main/install.py | python - --upgrade` on Windows, or `curl -fsSL ... | python3 - --upgrade` on Mac/Linux). It automatically backs up your old files, updates the workflow engine & guides, keeps your project details, saved language/profile, and `artifacts/` intact, and if any `{{PLACEHOLDER}}` blanks remain after upgrading, your next Antigravity chat automatically opens a clickable menu guiding you on entering the required values.
+  Run the installer with `--upgrade` (e.g., `irm https://raw.githubusercontent.com/strongerea-ops/Antigravity-Agent-Workflow-with-Auto-Swarm/main/install.py | python - --upgrade` on Windows, or `curl -fsSL ... | python3 - --upgrade` on Mac/Linux). It automatically backs up your old files, updates the workflow engine & guides, keeps your project details, saved language/profile, `artifacts/`, and `Ref/` intact, and if any `{{PLACEHOLDER}}` blanks remain after upgrading, your next Antigravity chat automatically opens a clickable menu guiding you on entering the required values.
 
 ---
 

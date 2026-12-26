@@ -32,7 +32,7 @@ Even if you are **not a programmer**, you can drop these files into any project 
   - `@builder` — **Maker:** produces approved code, scripts/prompts, or Python-verified reports cleanly after saving a backup.
   - `@verifier` — **Quality Checker (Read-Only):** runs real tests, continuity checks, or independent Python fact-checks without editing your files.
 - **Smart 3-Tier Scaling (`auto-boost` + `auto-learn` + Configurable Tier 2 Swarm Pool), Auto Checkpoint & `> 450K` Handoff:** Simple fixes happen in one step (`Tier 0`). Normal `1–10` file tasks use `Tier 1` — and when encountering **complex problems or persistent bugs**, the assistant suggests/activates the **`auto-boost`** skill (2-angle parallel investigation + main-chat deep synthesis + bounded 3-round Build/Verify loop), reserving native **`/boost`** recommendation for when a task remains unresolved after `3` attempts. When fixing recurring errors or modifying rules, it suggests **`auto-learn`** (proposing Rule/Skill updates for `/approve` instead of native `/learn`). Big `>= 11` file or multi-stream tasks split across `Tier 2` Auto-Swarm honoring your chosen **`--swarm-pool`** (**`gemini-first`** default: `Gemini Models` → `Claude Models`; **`claude-first`**: `Claude Models` → `Gemini Models`; or **`gemini-only`**: **do not use Claude models**) while protecting unsaved local changes. **Auto Checkpoint** saves a Rolling `15` progress snapshot after every turn (preserving your language, profile, `.diff`, Auto toggles, and Swarm pool choice), and when **Context Memory exceeds `450K`** (or `10–12` turns), a clickable menu prompts **`/handoff`** (with **`Source Conversation ID`**) or native `/compact` (type `/compact` + `Enter`).
-- **Works With or Without Git, Zero Extra Installs:** Built-in safety checks, backups, change summaries (`.diff`), and reminder checks for `3–7` day unresolved bugs run on standard Python `3.10+` with **zero extra libraries** to install.
+- **Works With or Without Git, Zero Extra Installs:** Built-in safety checks, backups, change summaries (`.diff`), and reminder checks for `>3` day (`3–7d` / `>7d OVERDUE`) unresolved bugs run on standard Python `3.10+` with **zero extra libraries** to install.
 
 ### What Do You Want to Do? (Quick Cheat Sheet)
 
@@ -162,7 +162,7 @@ Antigravity-Agent-Workflow-with-Auto-Swarm/
 │   │   ├── rules.md                       # Task index & dirty-tree swarm safety rule
 │   │   ├── coding-and-safety.md           # Critical files, clean code notes, 30d backup & SHA-256 rollback
 │   │   ├── commands-and-tools.md          # Hook guards, rollback/prune/inspect CLI, artifacts retention & tools
-│   │   └── agents-and-handoff.md          # First-time language setup, clickable menus, /handoff, 3-7d bug reminders
+│   │   └── agents-and-handoff.md          # First-time language setup, clickable menus, /handoff, >3d/overdue bug reminders
 │   ├── agents/                            # 5-role AI team (10-element schema; tailored per task profile)
 │   │   ├── lead.md                        # Orchestrator: setup wizard, dynamic routing, clickable /approve, summaries
 │   │   ├── researcher.md                  # Explorer (Read-Only): searches code, docs, trends, or raw data cheaply
@@ -177,10 +177,10 @@ Antigravity-Agent-Workflow-with-Auto-Swarm/
 │   │   ├── auto-learn/SKILL.md            # Replaces /learn: recurring error & rule-change proposals for /approve
 │   │   └── workflow-ops/SKILL.md          # Fast startup memory, 15 checkpoints, /handoff, setup/rollback/prune/inspect
 │   ├── hooks.json                         # Automatic safety & telemetry hooks (startup wizard, pre-edit/cmd, post-edit, 4-level context meter, opt-in stop)
-│   ├── version.json                       # Canonical workflow name & release version metadata (v1.14.0)
+│   ├── version.json                       # Canonical workflow name & release version metadata (v1.15.0)
 │   ├── scripts/                           # Zero-dependency Python 3.10+ helper scripts
-│   │   ├── workflow_hooks.py              # Startup wizard, PreToolUse guards & 4-level Context Memory Usage hook
-│   │   ├── workflow_ops.py                # setup, set-language, backup, diff, rollback, prune, inspect, task, version, context-usage, install-context-plugin, log-turn, handoff
+│   │   ├── workflow_hooks.py              # Startup wizard, User Profile, PreToolUse guards, Near-Miss telemetry & 4-level Context Meter
+│   │   ├── workflow_ops.py                # setup, set-language, backup, diff, rollback, prune, inspect, task, learn, adr, stats, version, context-usage, install-context-plugin, log-turn, handoff
 │   │   ├── verify_workflow.py             # Automated health checker & zero-drift version audit
 │   │   └── test_workflow_ops_and_hooks.py # Built-in self-test suite
 │   ├── workflows/                         # Optional parallel multi-file analysis script (run_workflow)
@@ -237,7 +237,7 @@ This project is licensed under the **GNU General Public License v3.0 (GPL-3.0)**
   - `@builder` — **ช่างลงมือทำ:** สำรองไฟล์และสร้างโค้ด สคริปต์/Prompt หรือรายงานที่คำนวณด้วย Python ตามแผนที่อนุมัติ
   - `@verifier` — **ผู้ตรวจงาน (อ่านอย่างเดียว):** รันเทสต์จริง ตรวจความต่อเนื่องของงานภาพ/วิดีโอ หรือทวนตัวเลขด้วย Python โดยไม่แอบแก้ไฟล์เอง
 - **ปรับขนาดทีม 3 ระดับ (`auto-boost` + `auto-learn` + เลือกพูล Tier 2 Swarm ได้ 3 โหมด), Auto Checkpoint & `> 450K` Handoff:** งานเล็กแก้จบในแชตเดียว (`Tier 0`), งานทั่วไป `1–10` ไฟล์ใช้ `Tier 1` โดยเมื่อเจอ **โจทย์ซับซ้อนหรือบั๊กแก้ไม่ตก** ระบบจะแนะนำ/เรียกใช้สกิล **`auto-boost`** (แยกสายสืบสวน 2 ทาง + ตัวหลักสังเคราะห์ + วนแก้/ตรวจสูงสุด `3` รอบ) แทนการพิมพ์ `/boost` และหากยังไม่ผ่านหลังลองครบ `3` รอบจึงแนะนำให้พิมพ์ **`/boost`** ตัวจริง เมื่อแก้บั๊กซ้ำหรือผู้ใช้สั่งแก้กฎจะแนะนำ **`auto-learn`** (ร่าง Proposal อัปเดตกฎ/สกิลรอ `/approve` แทน `/learn`) ส่วนงานใหญ่ `>= 11` ไฟล์หรือแยกหลายสายงานใช้ `Tier 2` Auto-Swarm ตาม **`--swarm-pool`** ที่เลือกไว้ (**`gemini-first`** ค่าเริ่มต้น: `Gemini Models` → `Claude Models`, **`claude-first`**: `Claude Models` → `Gemini Models`, หรือ **`gemini-only`**: **ไม่ใช้ `Claude Models`**) โดยไม่ทำให้งานค้างหาย ระบบ **Auto Checkpoint** เซฟจุดคืบหน้า `15` ก้าวล่าสุดพร้อมจำค่าภาษา/สายงาน/`.diff`/ระบบ Auto/พูล Swarm ข้ามรอบ และเมื่อ **Context Memory เกิน `450K`** (หรือ `10–12` รอบ) จะเปิดเมนูคลิกชวนทำ **`/handoff`** (แนบ **`Source Conversation ID`**) หรือพิมพ์ `/compact` แล้วกด `Enter`
-- **ใช้ได้ทั้งแบบมี Git และไม่มี Git โดยไม่ต้องลงโปรแกรมเสริม:** ระบบสำรองไฟล์, สรุปจุดที่เปลี่ยน (`.diff`), ตัวตรวจความสมบูรณ์ และระบบเตือนบั๊กที่ค้างมา `3–7` วัน ทำงานด้วย Python `3.10+` มาตรฐาน ไม่ต้องติดตั้งไลบรารีเพิ่ม
+- **ใช้ได้ทั้งแบบมี Git และไม่มี Git โดยไม่ต้องลงโปรแกรมเสริม:** ระบบสำรองไฟล์, สรุปจุดที่เปลี่ยน (`.diff`), ตัวตรวจความสมบูรณ์ และระบบเตือนบั๊กที่ค้างเกิน `3` วัน (`3–7d` / `>7d OVERDUE`) ทำงานด้วย Python `3.10+` มาตรฐาน ไม่ต้องติดตั้งไลบรารีเพิ่ม
 
 ### อยากทำอะไร → ใช้คำสั่งไหนดี? (ตารางลัดสำหรับมือใหม่)
 

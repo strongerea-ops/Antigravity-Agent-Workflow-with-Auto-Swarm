@@ -6,6 +6,7 @@ Uses isolated temporary directories so real workspace files are never mutated.
 """
 
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -14,7 +15,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 RFC3339_UTC_US_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$")
@@ -677,7 +678,10 @@ class TestWorkflowOps(unittest.TestCase):
             root = Path(tmp)
             old_backup = root / "backup" / "20200101T000000000000Z_ancient"
             old_backup.mkdir(parents=True)
-            (old_backup / "manifest.json").write_text("{}", encoding="utf-8")
+            (old_backup / "manifest.json").write_text(
+                json.dumps({"timestamp": "2020-01-01T00:00:00.000000Z", "files": {}}),
+                encoding="utf-8",
+            )
 
             art_file = root / "artifacts" / "notes" / "keep_me.md"
             art_file.parent.mkdir(parents=True)
@@ -750,10 +754,16 @@ class TestWorkflowHooks(unittest.TestCase):
             )
             out = workflow_hooks.handle_session_start({}, repo_root=root, today=date(2026, 11, 25))
             msg = out["injectSteps"][0]["systemMessage"]["systemMessage"]
-            self.assertIn("Socket timeout bug", msg)
+            self.assertIn("2026-11-20 (5d): Socket timeout bug", msg)
+            self.assertIn("2026-11-10 (15d OVERDUE): Older than 7d bug", msg)
             self.assertNotIn("Too fresh 1d bug", msg)
-            self.assertNotIn("Older than 7d bug", msg)
             self.assertNotIn("Already fixed bug", msg)
+
+            capped = workflow_hooks._find_stale_recent_bug_reports(
+                root, today=date(2026, 11, 25), max_age_days=7
+            )
+            self.assertEqual(len(capped), 1)
+            self.assertIn("Socket timeout bug", capped[0])
 
     def test_pre_tool_backup_and_custom_src_guard(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -2345,6 +2355,1245 @@ class TestSecurityAndHardeningRegressions(unittest.TestCase):
                 create_backup=False,
             )
             self.assertIn("{{CHAT_AND_ARTIFACTS_LANGUAGE}}", (root / ".agents" / "rules" / "meta.md").read_text(encoding="utf-8"))
+
+    def test_u12_u15_sync_ref_protection_task_v2_stats_verifier_and_shell_guard(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "DemoProj"
+            (root / ".agents" / "ck").mkdir(parents=True)
+            (root / ".agents" / "rules").mkdir(parents=True)
+            (root / ".agents" / "skills").mkdir(parents=True)
+            (root / "Ref").mkdir(parents=True)
+            (root / "Ref" / "external.txt").write_text("external reference\n", encoding="utf-8")
+            (root / "AGENTS.md").write_text("# Demo\n## 0. Intro\n## 2. Rules\n", encoding="utf-8")
+            (root / ".agents" / "rules" / "sample.md").write_text(
+                "- Ok (`AGENTS.md` §2)\n- Stale (`AGENTS.md` §9.12)\n", encoding="utf-8"
+            )
+            (root / "artifacts" / "scratch").mkdir(parents=True)
+            (root / "artifacts" / "scratch" / "probe.py").write_text("print(1)\n", encoding="utf-8")
+
+            self.assertFalse(workflow_hooks._has_existing_project_files(root))
+            scan = workflow_ops.scan_project(repo_root=root)
+            self.assertFalse(scan["existing_project"])
+
+            for cmd in (
+                "rm -rf Ref/",
+                "Remove-Item Ref/external.txt",
+                "cd Ref && rm external.txt",
+                "Set-Location Ref ; Remove-Item external.txt",
+                "cd .agents/rules && rm sample.md",
+                'Set-Content AGENTS.md "tampered"',
+                "echo bad > AGENTS.md",
+                "Copy-Item evil.py .agents/scripts/workflow_hooks.py",
+                "python -c \"from pathlib import Path; Path('AGENTS.md').write_text('x')\"",
+                "python -c \"import os; os.replace('evil', 'AGENTS.md')\"",
+                "python -c \"import shutil; shutil.copy('evil', 'AGENTS.md')\"",
+            ):
+                res = workflow_hooks.handle_pre_tool(
+                    {"toolCall": {"name": "run_command", "args": {"CommandLine": cmd}}},
+                    repo_root=root,
+                )
+                self.assertEqual(res["decision"], "deny", f"Expected deny for: {cmd}")
+
+            for safe_cmd in (
+                "Get-Content AGENTS.md",
+                'python .agents/scripts/workflow_ops.py log-turn --title "t" --summary "fixed write_text bug"',
+            ):
+                res = workflow_hooks.handle_pre_tool(
+                    {"toolCall": {"name": "run_command", "args": {"CommandLine": safe_cmd}}},
+                    repo_root=root,
+                )
+                self.assertEqual(res["decision"], "allow", f"Expected allow for: {safe_cmd}")
+
+            (root / ".agents" / "ck" / "last_alert.log").write_text(
+                "[2026-12-26T00:00:00.000000Z] Workflow audit alert (1 issue(s)):\n  - test alert\n",
+                encoding="utf-8",
+            )
+            start_out = workflow_hooks.handle_session_start({}, repo_root=root)
+            msg = start_out["injectSteps"][0]["systemMessage"]["systemMessage"]
+            self.assertIn("Pending workflow alert (.agents/ck/last_alert.log)", msg)
+
+            (root / ".agents" / "ck" / "context_capacity.json").write_text(
+                json.dumps({"claude-opus-5": 1_000_000}), encoding="utf-8"
+            )
+            self.assertEqual(workflow_hooks.infer_context_capacity("claude-opus-5-high", repo_root=root), 1_000_000)
+
+            errors = verify_workflow.audit_workspace(root)
+            self.assertTrue(any("§9.12" in e for e in errors))
+            warnings = verify_workflow.collect_warnings(root)
+            self.assertEqual(len(warnings), 1)
+            self.assertIn("artifacts/scratch: 1 leftover file(s)", warnings[0])
+
+            bdir = workflow_ops.run_backup(topic="pw_u12", files=["AGENTS.md"], repo_root=root)
+            (root / "AGENTS.md").write_text("# Demo v2\n## 0. Intro\n## 2. Rules\n", encoding="utf-8")
+            diff_file = root / "artifacts" / "diffs" / "2026-12-26" / "pw_demo.diff"
+            workflow_ops.run_diff(backup_dir=bdir, output=diff_file, repo_root=root, force=True)
+            workflow_ops.run_diff(backup_dir=bdir, output=diff_file, repo_root=root, force=True)
+            diff_readme = (root / "artifacts" / "diffs" / "README.md").read_text(encoding="utf-8")
+            self.assertEqual(diff_readme.count("./2026-12-26/pw_demo.diff"), 1)
+
+            workflow_ops.run_task(action="add", title="P0 Blocker", status="blocked", priority="P0", blocker="waiting", repo_root=root)
+            workflow_ops.run_task(action="add", title="Done Task", status="done", priority="P1", repo_root=root)
+            arch = workflow_ops.run_task(action="archive", repo_root=root)
+            self.assertEqual(arch["archived"], ["T-002"])
+
+            ho = workflow_ops.run_handoff(objective="Continue", criteria=["U12: Verified"], repo_root=root)
+            ho_text = Path(ho["active_handoff"]).read_text(encoding="utf-8")
+            self.assertIn("## Acceptance Criteria", ho_text)
+            self.assertIn("## Active & Priority Tasks", ho_text)
+            self.assertIn("P0 Blocker", ho_text)
+            ctx_md = (root / ".agents" / "ck" / "CONTEXT.md").read_text(encoding="utf-8")
+            self.assertIn("Active Tasks (`tasks.json`):", ctx_md)
+
+            st = workflow_ops.run_stats(repo_root=root)
+            self.assertEqual(st["tasks"]["blocked"], 1)
+            self.assertEqual(st["tasks"]["archived"], 1)
+            self.assertTrue(st["pending_alert"])
+
+            for protected_absent in ("artifacts/keep.md", "Ref/external.txt"):
+                bdir_prot = root / "backup" / f"20261226T000000000001Z_{Path(protected_absent).stem}"
+                bdir_prot.mkdir(parents=True, exist_ok=True)
+                (bdir_prot / "manifest.json").write_text(
+                    json.dumps({"files": {protected_absent: {"status": "absent"}}}),
+                    encoding="utf-8",
+                )
+                with self.assertRaises(ValueError):
+                    workflow_ops.run_rollback(backup_dir=bdir_prot, apply=True, repo_root=root)
+
+            workflow_ops.save_checkpoint(objective="Line1\n`evil` | pipe", repo_root=root)
+            sanitized_ctx = (root / ".agents" / "ck" / "CONTEXT.md").read_text(encoding="utf-8")
+            self.assertIn("Line1 'evil' \\| pipe", sanitized_ctx)
+
+    def test_learn_v11_auto_learn_toggle_profile_and_guardrail_telemetry(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "portable-demo"
+            ck_dir = root / ".agents" / "ck"
+            ck_dir.mkdir(parents=True)
+            (root / "artifacts" / "Conversations").mkdir(parents=True)
+            (root / "artifacts" / "README.md").write_text("# Artifacts\n", encoding="utf-8")
+            (root / "AGENTS.md").write_text("# Demo\nLanguage: English\n", encoding="utf-8")
+            (ck_dir / "context.json").write_text(
+                json.dumps(
+                    {
+                        "active_objective": "Test learn toggle",
+                        "status": "IN_PROGRESS",
+                        "auto_features": {"auto_learn": False},
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            # Zero-Secrets check
+            with self.assertRaises(ValueError):
+                workflow_ops.run_learn(
+                    action="record-correction",
+                    category="safety",
+                    mistake="leaked " + "ghp" + "_abcdefghijklmnopqrstuvwxyz123456",
+                    preferred="redact secrets",
+                    repo_root=root,
+                )
+
+            # Record correction (2x -> AUTO_LEARN_CANDIDATE) and error (2x -> AUTO_LEARN_CANDIDATE)
+            for _ in range(2):
+                err = workflow_ops.run_learn(
+                    action="record-error",
+                    error_type="ShellGuard",
+                    context="redirected into AGENTS.md",
+                    resolution="use edit tool",
+                    repo_root=root,
+                )
+            for _ in range(2):
+                cor = workflow_ops.run_learn(
+                    action="record-correction",
+                    category="style",
+                    mistake="printed raw filenames in normal chat",
+                    preferred="hide filenames unless key deliverable",
+                    repo_root=root,
+                )
+            cid = cor["entry"]["id"]
+            eid = err["entry"]["id"]
+
+            # Profile set + SessionStart honors auto_learn=False (shows User preferences, hides Auto-learn candidates)
+            workflow_ops.run_learn(
+                action="profile",
+                profile_op="set",
+                profile_key="tone",
+                profile_rule="Keep replies concise",
+                repo_root=root,
+            )
+            ss_off = workflow_hooks.handle_session_start({}, repo_root=root)["injectSteps"][0]["systemMessage"]["systemMessage"]
+            self.assertIn("User preferences: tone: Keep replies concise", ss_off)
+            self.assertNotIn("Auto-learn candidates", ss_off)
+
+            # Enabling auto_learn surfaces candidates prioritized COR-* before ERR-*
+            (ck_dir / "context.json").write_text(
+                json.dumps(
+                    {
+                        "active_objective": "Test learn toggle",
+                        "status": "IN_PROGRESS",
+                        "auto_features": {"auto_learn": True},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            ss_on = workflow_hooks.handle_session_start({}, repo_root=root)["injectSteps"][0]["systemMessage"]["systemMessage"]
+            self.assertIn("Auto-learn candidates", ss_on)
+            self.assertLess(ss_on.index(cid), ss_on.index(eid))
+
+            # Promote with --save-solution + verify-outcome (effective, recurred, obsolete)
+            promo = workflow_ops.run_learn(
+                action="promote",
+                entry_id=cid,
+                target="rule",
+                note="Enforced in AGENTS.md",
+                save_solution=True,
+                repo_root=root,
+            )
+            self.assertTrue((root / promo["solution_file"]).is_file())
+            workflow_ops.run_learn(action="verify-outcome", entry_id=cid, outcome="effective", repo_root=root)
+            workflow_ops.run_learn(action="verify-outcome", entry_id=eid, outcome="obsolete", repo_root=root)
+
+            # Prune stale OBSERVING entries only on --apply
+            old_ts = datetime(2026, 1, 1, tzinfo=timezone.utc)
+            now_ts = datetime(2026, 12, 26, tzinfo=timezone.utc)
+            old_e = workflow_ops.run_learn(
+                action="record-error",
+                error_type="OldOnce",
+                context="stale item",
+                repo_root=root,
+                now_utc=old_ts,
+            )
+            dry = workflow_ops.run_learn(action="prune", stale_days=60, apply=False, repo_root=root, now_utc=now_ts)
+            self.assertIn(old_e["entry"]["id"], dry["pruned_errors"])
+            applied = workflow_ops.run_learn(action="prune", stale_days=60, apply=True, repo_root=root, now_utc=now_ts)
+            self.assertIn(old_e["entry"]["id"], applied["pruned_errors"])
+
+            # PreToolUse Near-Miss counter stores allowlisted policy_code only (zero raw commands)
+            res = workflow_hooks.handle_pre_tool(
+                {
+                    "toolCall": {
+                        "name": "run_command",
+                        "args": {"CommandLine": "rm -rf artifacts/ token=PortableSecret9999"},
+                    }
+                },
+                repo_root=root,
+            )
+            self.assertEqual(res["decision"], "deny")
+            raw_mem = (ck_dir / "learning_memory.json").read_text(encoding="utf-8")
+            self.assertNotIn("PortableSecret9999", raw_mem)
+            self.assertNotIn("rm -rf", raw_mem)
+
+            st = workflow_ops.run_stats(repo_root=root)
+            self.assertEqual(st["learning"]["promoted"], 1)
+            self.assertEqual(st["learning"]["retired"], 1)
+            self.assertEqual(st["learning"]["user_profile_count"], 1)
+            self.assertEqual(st["learning"]["guardrail_blocks"].get("artifacts_delete"), 1)
+
+    def test_adr_cli_drift_warning_and_log_turn_reminder(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "portable-adr"
+            (root / ".agents" / "ck").mkdir(parents=True)
+            (root / "artifacts" / "project-memory").mkdir(parents=True)
+            (root / "artifacts" / "blueprints").mkdir(parents=True)
+            (root / "artifacts" / "diffs").mkdir(parents=True)
+
+            (root / "artifacts" / "project-memory" / "README.md").write_text(
+                "# ADR\n- 2026-12-19 — [ADR-001: Baseline](./2026-12-19/20261219_project-memory.md)\n",
+                encoding="utf-8",
+            )
+            (root / "artifacts" / "blueprints" / "README.md").write_text(
+                "# Blueprints\n- 2026-12-26 — [BP (`IMPLEMENTED`)](./2026-12-26/bp.md)\n",
+                encoding="utf-8",
+            )
+            warns = verify_workflow.collect_warnings(root)
+            self.assertTrue(any("ADR drift detected" in w for w in warns), f"Expected ADR drift warning: {warns}")
+
+            lg1 = workflow_ops.run_log_turn(
+                title="Workflow change without ADR",
+                summary="Updated scripts",
+                touched=[".agents/scripts/workflow_ops.py"],
+                repo_root=root,
+            )
+            self.assertEqual(lg1["adr_reminder"], "true")
+
+            a2 = workflow_ops.run_adr(
+                title="Adopt closed-loop learning",
+                context="Keep Portable in parity with Agent Factory",
+                decision="Sync learn v1.1.0, adr CLI, and ADR drift warning",
+                repo_root=root,
+            )
+            self.assertEqual(a2["adr_id"], "ADR-002")
+            self.assertTrue((root / a2["adr_file"]).is_file())
+            self.assertFalse(any("ADR drift detected" in w for w in verify_workflow.collect_warnings(root)))
+
+            lg2 = workflow_ops.run_log_turn(
+                title="Workflow change with ADR",
+                summary="Updated scripts and ADR",
+                touched=[".agents/scripts/workflow_ops.py"],
+                repo_root=root,
+            )
+            self.assertEqual(lg2["adr_reminder"], "false")
+
+            st = workflow_ops.run_stats(repo_root=root)
+            self.assertEqual(st["adr"]["count"], 2)
+            self.assertEqual(st["adr"]["latest_id"], "ADR-002")
+
+    def test_t007_hardening_hooks_bypasses_locks_and_context_meter(self) -> None:
+        from concurrent.futures import ThreadPoolExecutor
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "t007_hooks"
+            (root / ".agents" / "ck").mkdir(parents=True)
+            (root / ".agents" / "rules").mkdir(parents=True)
+            (root / ".agents" / "scripts").mkdir(parents=True)
+            (root / "backup" / "20261226T000000000000Z_init").mkdir(parents=True)
+            (root / "artifacts" / "bug-reports").mkdir(parents=True)
+            (root / "src").mkdir()
+            (root / "AGENTS.md").write_text("# Demo\n", encoding="utf-8")
+            (root / "backup" / "20261226T000000000000Z_init" / "manifest.json").write_text("{}", encoding="utf-8")
+
+            # F-01: backup/ is protected, not allowed
+            res_bak = workflow_hooks.handle_pre_tool(
+                {"toolCall": {"name": "write_file", "args": {"Path": "backup/20261226T000000000000Z_init/manifest.json", "Content": "{}"}}},
+                repo_root=root,
+            )
+            self.assertEqual(res_bak["decision"], "deny")
+            self.assertIn("Backup", res_bak["reason"])
+
+            # F-01: context.json protected_prefixes shrink/remove blocked, normal edits allowed
+            ck_path = root / ".agents" / "ck" / "context.json"
+            ck_path.write_text(
+                json.dumps({"active_objective": "Old", "protected_prefixes": ["src/"]}, indent=2),
+                encoding="utf-8",
+            )
+            res_ok_write = workflow_hooks.handle_pre_tool(
+                {"toolCall": {"name": "write_file", "args": {"Path": ".agents/ck/context.json", "Content": json.dumps({"active_objective": "New", "protected_prefixes": ["src/"]})}}},
+                repo_root=root,
+            )
+            self.assertEqual(res_ok_write["decision"], "allow")
+            res_ok_edit = workflow_hooks.handle_pre_tool(
+                {"toolCall": {"name": "edit_file", "args": {"Path": ".agents/ck/context.json", "Target": '"Old"', "Replacement": '"New"'}}},
+                repo_root=root,
+            )
+            self.assertEqual(res_ok_edit["decision"], "allow")
+            res_tamper_write = workflow_hooks.handle_pre_tool(
+                {"toolCall": {"name": "write_file", "args": {"Path": ".agents/ck/context.json", "Content": json.dumps({"active_objective": "New", "protected_prefixes": []})}}},
+                repo_root=root,
+            )
+            self.assertEqual(res_tamper_write["decision"], "deny")
+            res_tamper_edit = workflow_hooks.handle_pre_tool(
+                {"toolCall": {"name": "edit_file", "args": {"Path": ".agents/ck/context.json", "Target": '"src/"', "Replacement": ""}}},
+                repo_root=root,
+            )
+            self.assertEqual(res_tamper_edit["decision"], "deny")
+
+            # F-02..F-04: Normalizations and all shell bypass closures
+            denied_cmds = [
+                "powershell \u2013enc ZWNobyBoZWxsbw==",
+                "g^it r^eset --h^ard",
+                'rm -rf "arti""facts"',
+                'p"o"wershell -e"n"c ZWNobyBoZWxsbw==',
+                'git "re""set" "--""hard"',
+                "rm -rf .agents",
+                "Remove-Item .agents/",
+                "mv .agents .agents_old",
+                "rm -rf backup/",
+                "Set-Content backup/20261226T000000000000Z_init/manifest.json '{}'",
+                "cd backup && rm -rf *",
+                "python -c \"open('AGENTS.md', 'r+').write('x')\"",
+                "python -c \"open('AGENTS.md', mode='w').write('x')\"",
+                "python -c \"from pathlib import Path; Path('AGENTS.md').open('r+')\"",
+                "python -c \"from pathlib import Path; Path('.agents', 'rules', 'x.md').write_text('x')\"",
+                "[IO.File]::WriteAllText('AGENTS.md', 'x')",
+                "node -e \"require('fs').writeFileSync('AGENTS.md', 'x')\"",
+                "sc AGENTS.md evil",
+                "ac AGENTS.md evil",
+                "clc AGENTS.md",
+                "ni .agents/rules/evil.md",
+                "cpi evil.json .agents/hooks.json",
+                "rni AGENTS.md evil.md",
+                "$p='artifacts'; Remove-Item $p",
+                "py -c \"p='AGENTS.md'; open(p,'w')\"",
+                "cd artifacts && mv notes.md ../x",
+                "git switch --orphan ghost",
+                'git -c alias.foo="reset --hard" foo',
+                "git worktree add -b evil ../wt",
+                "git checkout ./",
+                "git checkout :/",
+                "git checkout HEAD AGENTS.md",
+                'Start-Process git -ArgumentList "reset","--hard"',
+                "$g='git'; & $g reset --hard",
+            ]
+            for bad_cmd in denied_cmds:
+                res = workflow_hooks.handle_pre_tool(
+                    {"toolCall": {"name": "run_command", "args": {"CommandLine": bad_cmd}}},
+                    repo_root=root,
+                )
+                self.assertEqual(res["decision"], "deny", f"Expected deny for: {bad_cmd}")
+
+            # dr`op database bypass checked against inspect_cmd
+            res_drop = workflow_hooks.handle_pre_tool(
+                {"toolCall": {"name": "run_command", "args": {"CommandLine": "dr`op database prod"}}},
+                repo_root=root,
+                forbidden_patterns=[(r"drop\s+database", "Blocked drop database")],
+            )
+            self.assertEqual(res_drop["decision"], "deny")
+
+            # NTFS ADS rejected
+            res_ads = workflow_hooks.handle_pre_tool(
+                {"toolCall": {"name": "write_file", "args": {"Path": "AGENTS.md:ads", "Content": "x"}}},
+                repo_root=root,
+            )
+            self.assertEqual(res_ads["decision"], "deny")
+
+            # False positives fixed: git branch flags + cwd_in_* reset
+            allowed_cmds = [
+                "git branch --list main",
+                'git branch -l "feat/*"',
+                "git branch --contains HEAD",
+                "git branch --sort -committerdate",
+                "cd artifacts && cd .. && rm -rf build/",
+                "Push-Location artifacts; Pop-Location; rm build.txt",
+            ]
+            for ok_cmd in allowed_cmds:
+                res = workflow_hooks.handle_pre_tool(
+                    {"toolCall": {"name": "run_command", "args": {"CommandLine": ok_cmd}}},
+                    repo_root=root,
+                )
+                self.assertEqual(res["decision"], "allow", f"Expected allow for: {ok_cmd}")
+
+            res_branch_evil = workflow_hooks.handle_pre_tool(
+                {"toolCall": {"name": "run_command", "args": {"CommandLine": "git branch --contains HEAD evil_branch"}}},
+                repo_root=root,
+            )
+            self.assertEqual(res_branch_evil["decision"], "deny")
+
+            # Concurrent _record_guardrail_block exact count
+            mem_file = root / ".agents" / "ck" / "learning_memory.json"
+            before_cnt = 0
+            if mem_file.is_file():
+                before_cnt = json.loads(mem_file.read_text(encoding="utf-8")).get("guardrail_blocks", {}).get("destructive_git", {}).get("count", 0)
+            with ThreadPoolExecutor(max_workers=6) as pool:
+                list(pool.map(lambda _: workflow_hooks._record_guardrail_block(root, "destructive_git"), range(18)))
+            mem = json.loads(mem_file.read_text(encoding="utf-8"))
+            self.assertEqual(mem["guardrail_blocks"]["destructive_git"]["count"], before_cnt + 18)
+
+            # _find_remaining_active_placeholders ignores meta-doc
+            (root / ".agents" / "rules" / "meta.md").write_text(
+                "where `{{CHAT_AND_ARTIFACTS_LANGUAGE}}` is still unfilled\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(workflow_hooks._find_remaining_active_placeholders(root), [])
+
+            # Word-boundary hyphen-safe bug markers
+            (root / "artifacts" / "bug-reports" / "README.md").write_text(
+                "- 2026-12-20 — 🔴 Open issue in closed-loop learning\n",
+                encoding="utf-8",
+            )
+            stale = workflow_hooks._find_stale_recent_bug_reports(root, today=date(2026, 12, 26))
+            self.assertEqual(len(stale), 1)
+            st_bugs = workflow_ops.run_stats(repo_root=root)["bugs"]
+            self.assertEqual(st_bugs["unresolved"], 1)
+            self.assertEqual(st_bugs["resolved"], 0)
+
+            # handle_post_tool resilient on audit_workspace exception
+            with mock.patch.object(verify_workflow, "audit_workspace", side_effect=RuntimeError("boom")):
+                workflow_hooks.handle_post_tool(
+                    {"toolCall": {"name": "edit_file", "args": {"Path": "AGENTS.md"}}},
+                    repo_root=root,
+                )
+            alert_log = root / ".agents" / "ck" / "last_alert.log"
+            self.assertTrue(alert_log.is_file())
+            self.assertIn("RuntimeError: boom", alert_log.read_text(encoding="utf-8"))
+
+            # Context meter: repo_root passthrough, level lowering on compact, missing step_index key
+            (root / ".agents" / "ck" / "context_capacity.json").write_text(
+                json.dumps({"custom-test-model": 100_000}),
+                encoding="utf-8",
+            )
+            tr_path = root / "transcript.jsonl"
+            art_dir = root / "art_ctx"
+            tr_path.write_text(
+                json.dumps({"type": "PLANNER_RESPONSE", "model": "custom-test-model", "input_tokens": 85_000, "cache_read_tokens": 0, "created_at": "t1"}) + "\n",
+                encoding="utf-8",
+            )
+            r_red = workflow_hooks.handle_context_meter(
+                {"transcriptPath": str(tr_path), "conversationId": "c1", "artifactDirectoryPath": str(art_dir), "invocationNum": 0},
+                phase="pre-invocation",
+                repo_root=root,
+            )
+            self.assertIn("RED", r_red["injectSteps"][0]["systemMessage"]["systemMessage"])
+            with tr_path.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps({"type": "PLANNER_RESPONSE", "model": "custom-test-model", "input_tokens": 50_000, "cache_read_tokens": 0, "created_at": "t2"}) + "\n")
+            r_yellow = workflow_hooks.handle_context_meter(
+                {"transcriptPath": str(tr_path), "conversationId": "c1", "artifactDirectoryPath": str(art_dir), "invocationNum": 0},
+                phase="pre-invocation",
+                repo_root=root,
+            )
+            self.assertIn("50.0%", r_yellow["injectSteps"][0]["systemMessage"]["metadata"]["user_markdown"])
+            with tr_path.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps({"type": "PLANNER_RESPONSE", "model": "custom-test-model", "input_tokens": 65_000, "cache_read_tokens": 0, "created_at": "t3"}) + "\n")
+            r_orange = workflow_hooks.handle_context_meter(
+                {"transcriptPath": str(tr_path), "conversationId": "c1", "artifactDirectoryPath": str(art_dir), "invocationNum": 1},
+                phase="post-invocation",
+                repo_root=root,
+            )
+            self.assertIn("ORANGE", r_orange["injectSteps"][0]["systemMessage"]["systemMessage"])
+
+    def test_t007_hardening_ops_and_verifier_regressions(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "t007_ops"
+            (root / ".agents" / "ck").mkdir(parents=True)
+            (root / ".agents" / "rules").mkdir(parents=True)
+            (root / ".agents" / "skills" / "demo").mkdir(parents=True)
+            (root / ".agents" / "agents").mkdir(parents=True)
+            (root / ".agents" / "scripts").mkdir(parents=True)
+            (root / "artifacts" / "project-memory" / "2026-12-20").mkdir(parents=True)
+            (root / "artifacts" / "blueprints").mkdir(parents=True)
+            (root / "artifacts" / "diffs").mkdir(parents=True)
+            (root / "AGENTS.md").write_text(
+                "# Demo\nLanguage: {{CHAT_AND_ARTIFACTS_LANGUAGE}}\n",
+                encoding="utf-8",
+            )
+            (root / ".agents" / "ck" / "context.json").write_text(
+                json.dumps({"workflow_profile": "coding", "save_diff": True}),
+                encoding="utf-8",
+            )
+
+            # run_set_language escapes quotes in JSON and keeps context.json valid
+            workflow_ops.run_set_language('Thai "Easy"', repo_root=root, create_backup=False)
+            ck_loaded = json.loads((root / ".agents" / "ck" / "context.json").read_text(encoding="utf-8"))
+            self.assertEqual(ck_loaded["chat_language"], 'Thai "Easy"')
+            self.assertIn('Language: Thai "Easy"', (root / "AGENTS.md").read_text(encoding="utf-8"))
+
+            # Fail-closed on corrupt context.json and secret/drive validation in lang
+            with self.assertRaises(ValueError):
+                workflow_ops.run_set_language("ghp" + "_abcdefghijklmnopqrstuvwxyz123456", repo_root=root, create_backup=False)
+            (root / ".agents" / "ck" / "context.json").write_text("{corrupt", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                workflow_ops.run_set_language("English", repo_root=root, create_backup=False)
+            (root / ".agents" / "ck" / "context.json").write_text("{}", encoding="utf-8")
+
+            # _validate_conversation_id rejects '.', '..', 'a..b'
+            for bad_cid in (".", "..", "conv..1"):
+                with self.assertRaises(ValueError):
+                    workflow_ops._validate_conversation_id(bad_cid)
+
+            # run_prune keeps plain user files matching date prefix
+            plain_note = root / "backup" / "20200101_important_note.txt"
+            plain_note.parent.mkdir(parents=True, exist_ok=True)
+            plain_note.write_text("keep\n", encoding="utf-8")
+            prune_res = workflow_ops.run_prune(keep_days=30, apply=True, repo_root=root)
+            self.assertEqual(prune_res["deleted_backups"], [])
+            self.assertTrue(plain_note.is_file())
+
+            # run_diff missing backup file raises FileNotFoundError
+            miss_bdir = root / "backup" / "20261226T000000000001Z_missing"
+            miss_bdir.mkdir(parents=True)
+            (miss_bdir / "manifest.json").write_text(
+                json.dumps({"files": {"AGENTS.md": {"status": "backed_up", "backup_file": "files/AGENTS.md"}}}),
+                encoding="utf-8",
+            )
+            with self.assertRaises(FileNotFoundError):
+                workflow_ops.run_diff(backup_dir=miss_bdir, repo_root=root)
+
+            # run_rollback directory collision raises ValueError
+            (root / "target_dir").mkdir()
+            col_bdir = root / "backup" / "20261226T000000000002Z_col"
+            (col_bdir / "files").mkdir(parents=True)
+            payload = b"hello\n"
+            (col_bdir / "files" / "target_dir").write_bytes(payload)
+            import hashlib as _hl
+            (col_bdir / "manifest.json").write_text(
+                json.dumps({"files": {"target_dir": {"status": "backed_up", "backup_file": "files/target_dir", "sha256": _hl.sha256(payload).hexdigest()}}}),
+                encoding="utf-8",
+            )
+            with self.assertRaises(ValueError):
+                workflow_ops.run_rollback(backup_dir=col_bdir, apply=True, repo_root=root)
+
+            # Expanded secret scanner + rejection in task, log_turn, handoff, placeholders
+            secret_samples = [
+                "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9." + "eyJzdWIiOiIxMjM0NTY3ODkwIn0." + "dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U",
+                "xox" + "b-1234567890-1234567890-abcdefghijklmnopqrstuvwx",
+                "sk_" + "live_51H7abcDEFghiJKLmnoPQR",
+                "https://alice:SuperPass123@db.example.com/app",
+                "Basic QWxhZGRpbjpvcGVuIHNlc2FtZQ==",
+                "ya" + "29.a0AfH6SMBx1234567890abcdef",
+                "gl" + "pat-abcdefghijklmnopqrst",
+                "hf" + "_abcdefghijklmnopqrstuvwxyz123456",
+                '{"db_password": "my_secret_value"}',
+            ]
+            for sec in secret_samples:
+                with self.assertRaises(ValueError):
+                    workflow_ops.run_task(action="add", title=f"Task {sec}", repo_root=root)
+                with self.assertRaises(ValueError):
+                    workflow_ops.run_log_turn(title="Turn", summary=f"Used {sec}", repo_root=root)
+                with self.assertRaises(ValueError):
+                    workflow_ops.run_handoff(objective=f"Obj {sec}", repo_root=root)
+
+            # Handoff sanitization of newlines & triple-backticks
+            ho = workflow_ops.run_handoff(
+                objective="Line1\n```\nInjected",
+                summary="Summary ```fence```",
+                repo_root=root,
+            )
+            ho_text = Path(ho["active_handoff"]).read_text(encoding="utf-8")
+            self.assertNotIn("Injected\n```", ho_text)
+            self.assertIn("Summary '''fence'''", ho_text)
+
+            # scan-project filters secrets from README.md / package.json
+            (root / "package.json").write_text(
+                json.dumps({"name": "demo-app", "description": "API with " + "sk_" + "live_51H7abcDEFghiJKLmnoPQR"}),
+                encoding="utf-8",
+            )
+            scan = workflow_ops.scan_project(repo_root=root)
+            self.assertEqual(scan["project_objective"], "")
+
+            # run_adr cross-day duplicate rejection
+            (root / "artifacts" / "project-memory" / "2026-12-20" / "20261220_project-memory.md").write_text(
+                "## ADR-001: Old decision\n- **Status:** Accepted\n- **Decision:** Keep\n",
+                encoding="utf-8",
+            )
+            with self.assertRaises(ValueError):
+                workflow_ops.run_adr(
+                    title="Dup",
+                    context="ctx",
+                    decision="dec",
+                    adr_id="ADR-001",
+                    repo_root=root,
+                )
+
+            # learn prune uses latest_date for patterns + recurred requires PROMOTED
+            (root / "artifacts" / "Conversations").mkdir(parents=True, exist_ok=True)
+            (root / "artifacts" / "Conversations" / "README.md").write_text(
+                "- 2026-01-01 — [👑 @lead]: [Old work](./2026-01-01/log.md) — fixed bug-report\n",
+                encoding="utf-8",
+            )
+            workflow_ops.run_learn(
+                action="mine",
+                min_count=5,
+                repo_root=root,
+                now_utc=datetime(2026, 12, 26, tzinfo=timezone.utc),
+            )
+            prune_pat = workflow_ops.run_learn(
+                action="prune",
+                stale_days=60,
+                apply=True,
+                repo_root=root,
+                now_utc=datetime(2026, 12, 26, tzinfo=timezone.utc),
+            )
+            self.assertIn("PAT-bug-rca", prune_pat["pruned_patterns"])
+            err_obs = workflow_ops.run_learn(
+                action="record-error",
+                error_type="ObsErr",
+                context="only observing",
+                repo_root=root,
+            )
+            with self.assertRaises(ValueError):
+                workflow_ops.run_learn(
+                    action="verify-outcome",
+                    entry_id=err_obs["entry"]["id"],
+                    outcome="recurred",
+                    repo_root=root,
+                )
+
+            # run_task: whitespace task_id, non-dict filtering, clear blocker on update status=done
+            with self.assertRaises(ValueError):
+                workflow_ops.run_task(action="add", task_id="   ", title="Bad ID", repo_root=root)
+            (root / ".agents" / "ck" / "tasks.json").write_text(
+                json.dumps({"schema_version": "1.1.0", "tasks": ["bad_entry"], "archived_tasks": [123]}),
+                encoding="utf-8",
+            )
+            added = workflow_ops.run_task(
+                action="add",
+                title="Blocked task",
+                status="blocked",
+                blocker="waiting",
+                repo_root=root,
+            )
+            done_upd = workflow_ops.run_task(
+                action="update",
+                task_id=added["id"],
+                status="done",
+                repo_root=root,
+            )
+            self.assertEqual(done_upd["blocker"], "")
+
+            # verify_workflow: non-UTF-8 resilience, quoted hook .py path, NOT IMPLEMENTED does not trigger ADR drift
+            (root / ".agents" / "scripts" / "workflow_hooks.py").write_text("# stub\n", encoding="utf-8")
+            (root / ".agents" / "skills" / "demo" / "SKILL.md").write_bytes(
+                b"---\nname: demo\ndescription: d\n---\n\xff\xfe\n"
+            )
+            (root / ".agents" / "version.json").write_text(
+                json.dumps({"workflow_name": "Demo", "workflow_version": "v1.14.3"}),
+                encoding="utf-8",
+            )
+            (root / "AGENTS.md").write_text(
+                "# Demo `v1.14.3`\n- `1` Agents | `1` Skills\n- demo/SKILL.md\n",
+                encoding="utf-8",
+            )
+            (root / ".agents" / "hooks.json").write_text(
+                json.dumps(
+                    {
+                        "backup-and-command-guard": {
+                            "enabled": True,
+                            "PreToolUse": [
+                                {
+                                    "matcher": "edit_file|write_file|run_command",
+                                    "hooks": [{"type": "command", "command": 'python "scripts/workflow_hooks.py" pre-tool'}],
+                                }
+                            ],
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            errs = verify_workflow.audit_workspace(root)
+            self.assertFalse(any("missing script" in e for e in errs), f"Unexpected hook script error: {errs}")
+            (root / "artifacts" / "blueprints" / "README.md").write_text(
+                "# Blueprints\n- 2026-12-26 — [BP (`NOT IMPLEMENTED`)](./2026-12-26/bp.md)\n",
+                encoding="utf-8",
+            )
+            (root / "artifacts" / "project-memory" / "README.md").write_text(
+                "# ADR\n- 2026-12-20 — [ADR-001: Old](./2026-12-20/20261220_project-memory.md)\n",
+                encoding="utf-8",
+            )
+            warns = verify_workflow.collect_warnings(root)
+            self.assertFalse(any("ADR drift" in w for w in warns), f"NOT IMPLEMENTED should not trigger ADR drift: {warns}")
+
+    def test_round2_hardening_all_regressions(self) -> None:
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "r2_repo"
+            (root / ".agents" / "ck").mkdir(parents=True)
+            (root / ".agents" / "rules").mkdir(parents=True)
+            (root / ".agents" / "scripts").mkdir(parents=True)
+            (root / "artifacts" / "diffs").mkdir(parents=True)
+            (root / "artifacts" / "blueprints").mkdir(parents=True)
+            (root / "artifacts" / "project-memory").mkdir(parents=True)
+            (root / "Ref" / "sub").mkdir(parents=True)
+            (root / "backup" / "proj").mkdir(parents=True)
+            (root / "src").mkdir()
+            (root / "AGENTS.md").write_text("# Demo\n", encoding="utf-8")
+            (root / ".agents" / "hooks.json").write_text("{}\n", encoding="utf-8")
+            (root / "src" / "app.py").write_text("x = 1\n", encoding="utf-8")
+            ck_path = root / ".agents" / "ck" / "context.json"
+            ck_path.write_text(
+                json.dumps({"active_objective": "R2", "protected_prefixes": ["src//"]}, indent=2),
+                encoding="utf-8",
+            )
+
+            # R2-01: "src//" canonicalization in _active_protected_prefixes & _check_context_json_tampering
+            self.assertIn("src/", workflow_hooks._active_protected_prefixes(("src//",)))
+            res_src = workflow_hooks.handle_pre_tool(
+                {"toolCall": {"name": "edit_file", "args": {"Path": "src/app.py"}}},
+                repo_root=root,
+            )
+            self.assertEqual(res_src["decision"], "deny")
+            res_ck_keep = workflow_hooks.handle_pre_tool(
+                {
+                    "toolCall": {
+                        "name": "write_file",
+                        "args": {
+                            "Path": ".agents/ck/context.json",
+                            "Content": json.dumps({"active_objective": "R2", "protected_prefixes": ["src/"]}),
+                        },
+                    }
+                },
+                repo_root=root,
+            )
+            self.assertEqual(res_ck_keep["decision"], "allow")
+            res_ck_shrink = workflow_hooks.handle_pre_tool(
+                {
+                    "toolCall": {
+                        "name": "write_file",
+                        "args": {
+                            "Path": ".agents/ck/context.json",
+                            "Content": json.dumps({"active_objective": "R2", "protected_prefixes": []}),
+                        },
+                    }
+                },
+                repo_root=root,
+            )
+            self.assertEqual(res_ck_shrink["decision"], "deny")
+
+            # Skeptic #7: TargetContent/ReplacementContent & lowercase target/replacement in _check_context_json_tampering
+            for ok_args in (
+                {"Path": ".agents/ck/context.json", "TargetContent": '"R2"', "ReplacementContent": '"R2b"'},
+                {"Path": ".agents/ck/context.json", "target": '"R2"', "replacement": '"R2c"'},
+            ):
+                self.assertEqual(
+                    workflow_hooks.handle_pre_tool({"toolCall": {"name": "edit_file", "args": ok_args}}, repo_root=root)["decision"],
+                    "allow",
+                )
+            for bad_args in (
+                {"Path": ".agents/ck/context.json", "TargetContent": '"src//"', "ReplacementContent": ""},
+                {"Path": ".agents/ck/context.json", "target": '"src//"', "replacement": ""},
+                {"Path": ".agents/ck/context.json", "Edits": [{"TargetContent": '"src//"', "ReplacementContent": ""}]},
+            ):
+                self.assertEqual(
+                    workflow_hooks.handle_pre_tool({"toolCall": {"name": "edit_file", "args": bad_args}}, repo_root=root)["decision"],
+                    "deny",
+                )
+
+            # R2-02, Skeptic #1, M-05, R2-03..R2-09: Shell command blocks & allows
+            r2_denied_cmds = [
+                "Set-Content .agents/ck/context.json {}",
+                "Remove-Item .agents/ck/context.json",
+                "py -c \"open('.agents/ck/context.json','w').write('{}')\"",
+                "python -c \"from pathlib import Path; Path('.agents', 'ck', 'context.json').write_text('{}')\"",
+                "cd .agents/ck && rm context.json",
+                "cd backup; cd proj; Remove-Item -Recurse *",
+                "cd artifacts; cd diffs; rm a.diff",
+                "cd Ref; cd sub; rm x.txt",
+                "cd .agents; cd scripts; rm workflow_hooks.py",
+                "pushd artifacts; pushd diffs; popd; rm x.diff",
+                "rm -rf .agents/ck/../rules/x.md",
+                "Set-Content backup/proj/../x {}",
+                "rm -rf artifacts/diffs/..",
+                "rm -rf Ref/sub/..",
+                "Set-Content src/../.agents/hooks.json {}",
+                "rm -rf foo/../.agents/rules/x.md",
+                "sed -i 's/a/b/' .agents/hooks.json",
+                "sed -i 's/a/b/' AGENTS.md",
+                "[System.IO.File]::WriteAllText('.agents/hooks.json', '{}')",
+                "[System.IO.File]::Delete('AGENTS.md')",
+                "[IO.Directory]::Delete('.agents/rules', $true)",
+                "python -c \"import os; os.rmdir('.agents/rules')\"",
+                "python -c \"from pathlib import Path; Path('.agents/rules').rmdir()\"",
+                "node -e \"require('fs').rmdirSync('.agents/rules')\"",
+                "node -e \"require('fs').cpSync('a', 'AGENTS.md')\"",
+                "node -e \"require('fs').truncateSync('AGENTS.md')\"",
+                "saps git -ArgumentList @('reset','--hard')",
+                "Start-Process -ArgumentList @('checkout','-b','evil') -FilePath git",
+                "python -c \"import subprocess; subprocess.run(['git', 'branch', 'evil'])\"",
+                "python -c \"import subprocess; subprocess.run(['git', 'switch', '-c', 'evil'])\"",
+                "python -c \"import subprocess; subprocess.run(['git', 'worktree', 'add', '-b', 'evil', '../wt'])\"",
+                "python -c \"import subprocess; subprocess.run(['git', 'checkout', '--', '.'])\"",
+                'git "clean" "-fd"',
+                'git "switch" "--force-create" "evil"',
+                'git "checkout" "."',
+                "rm -rf .agents`/rules",
+                "Set-Content backup:ads x",
+                "Remove-Item Ref:ads",
+                "rm -rf .agents:ads",
+            ]
+            for bad_cmd in r2_denied_cmds:
+                res = workflow_hooks.handle_pre_tool(
+                    {"toolCall": {"name": "run_command", "args": {"CommandLine": bad_cmd}}},
+                    repo_root=root,
+                )
+                self.assertEqual(res["decision"], "deny", f"Expected deny for: {bad_cmd}")
+
+            r2_allowed_cmds = [
+                "python .agents/scripts/workflow_ops.py setup --lang English",
+                "Get-Content .agents/ck/context.json",
+                "python -c \"open('.agents/hooks.json', 'safe')\"",
+                "python -c \"open('.agents/ck/tasks.json','w').write('{}')\"",
+                "cd artifacts; cd ..; rm temp.txt",
+                "pushd artifacts; pushd diffs; popd; popd; rm temp.txt",
+                "cat .agents/scripts/../rules/rules.md",
+            ]
+            for ok_cmd in r2_allowed_cmds:
+                res = workflow_hooks.handle_pre_tool(
+                    {"toolCall": {"name": "run_command", "args": {"CommandLine": ok_cmd}}},
+                    repo_root=root,
+                )
+                self.assertEqual(res["decision"], "allow", f"Expected allow for: {ok_cmd}")
+
+            # Windows trailing dot normalization in _resolve_target_path
+            with mock.patch.object(workflow_hooks.os, "name", "nt"):
+                for dot_path in ("AGENTS.md.", ".agents./hooks.json."):
+                    res_dot = workflow_hooks.handle_pre_tool(
+                        {"toolCall": {"name": "edit_file", "args": {"Path": dot_path}}},
+                        repo_root=root,
+                    )
+                    self.assertEqual(res_dot["decision"], "deny", f"Expected deny for trailing dot path: {dot_path}")
+
+            # Bug marker priority + non-fixed
+            self.assertEqual(
+                workflow_hooks.classify_bug_report_line("- 2026-12-20 — 🔴 Regression after fixing 🟢"),
+                "unresolved",
+            )
+            self.assertEqual(
+                workflow_hooks.classify_bug_report_line("- 2026-12-20 — 🟢 Fixed (was 🔴)"),
+                "resolved",
+            )
+            self.assertNotEqual(
+                workflow_hooks.classify_bug_report_line("- 2026-12-20 — non-fixed crash"),
+                "resolved",
+            )
+
+            # M-03: 5-attempt Windows PermissionError retry in _atomic_write_text
+            target_atomic = root / "atomic_retry.txt"
+            real_replace = workflow_ops.os.replace
+            calls = {"n": 0}
+
+            def _flaky_replace(src: str, dst: Path) -> None:
+                calls["n"] += 1
+                if calls["n"] < 3:
+                    raise PermissionError("transient lock")
+                real_replace(src, dst)
+
+            with mock.patch.object(workflow_ops.os, "name", "nt"), mock.patch.object(
+                workflow_ops.os, "replace", side_effect=_flaky_replace
+            ):
+                workflow_ops._atomic_write_text(target_atomic, "ok\n")
+            self.assertEqual(calls["n"], 3)
+            self.assertEqual(target_atomic.read_text(encoding="utf-8"), "ok\n")
+
+            # R2-10 & Skeptic #6: secret checks on touched, task_id, depends_on & scan_project files
+            sec = "ghp" + "_abcdefghijklmnopqrstuvwxyz123456"
+            with self.assertRaises(ValueError):
+                workflow_ops.run_log_turn(title="T", summary="S", touched=[f"src/{sec}.py"], repo_root=root)
+            with self.assertRaises(ValueError):
+                workflow_ops.run_handoff(objective="Obj", touched=[f"src/{sec}.py"], repo_root=root)
+            with self.assertRaises(ValueError):
+                workflow_ops.run_task(action="add", task_id=sec, title="Safe", repo_root=root)
+            with self.assertRaises(ValueError):
+                workflow_ops.run_task(action="add", title="Safe", depends_on=[sec], repo_root=root)
+
+            sec_proj = Path(tmp) / f"proj-{sec}"
+            sec_proj.mkdir()
+            (sec_proj / "pyproject.toml").write_text(
+                f'[project]\nname = "{sec}"\ndescription = "desc with {sec}"\n',
+                encoding="utf-8",
+            )
+            sc_py = workflow_ops.scan_project(repo_root=sec_proj)
+            self.assertEqual(sc_py["project_name"], "")
+            self.assertEqual(sc_py["project_objective"], "")
+
+            sec_rust = Path(tmp) / f"rust-{sec}"
+            sec_rust.mkdir()
+            (sec_rust / "Cargo.toml").write_text(f'[package]\nname = "{sec}"\n', encoding="utf-8")
+            self.assertEqual(workflow_ops.scan_project(repo_root=sec_rust)["project_name"], "")
+
+            sec_go = Path(tmp) / f"go-{sec}"
+            sec_go.mkdir()
+            (sec_go / "go.mod").write_text(f"module example.com/{sec}\n", encoding="utf-8")
+            self.assertEqual(workflow_ops.scan_project(repo_root=sec_go)["project_name"], "")
+
+            sec_root = Path(tmp) / sec
+            sec_root.mkdir()
+            self.assertEqual(workflow_ops.scan_project(repo_root=sec_root)["project_name"], "")
+
+            # R2-11 & M-04: SRC_DIR pre-validation, newline rejection, single-quote .py escaping
+            (root / "AGENTS.md").write_text(
+                "# {{PROJECT_NAME}}\nLang: {{CHAT_AND_ARTIFACTS_LANGUAGE}}\nSrc: {{SRC_DIR}}\n",
+                encoding="utf-8",
+            )
+            before_agents = (root / "AGENTS.md").read_text(encoding="utf-8")
+            with self.assertRaises(ValueError):
+                workflow_ops.run_set_placeholders(
+                    pairs=[("PROJECT_NAME", "ShouldNotWrite"), ("SRC_DIR", "../outside")],
+                    repo_root=root,
+                    create_backup=False,
+                )
+            self.assertEqual((root / "AGENTS.md").read_text(encoding="utf-8"), before_agents)
+
+            for bad_val in ("Thai\n# Injected", "Thai\rInjected", "Thai\x00Null"):
+                with self.assertRaises(ValueError):
+                    workflow_ops.run_set_language(bad_val, repo_root=root, create_backup=False)
+                with self.assertRaises(ValueError):
+                    workflow_ops.run_setup(language=bad_val, repo_root=root, create_backup=False)
+                with self.assertRaises(ValueError):
+                    workflow_ops.run_set_placeholders(pairs=[("PROJECT_NAME", bad_val)], repo_root=root, create_backup=False)
+
+            escaped_py = workflow_ops._escape_placeholder_for_file(Path("hook.py"), "rm 'x'")
+            self.assertEqual(escaped_py, "rm \\'x\\'")
+            escaped_json = workflow_ops._escape_placeholder_for_file(Path("cfg.json"), "rm 'x'")
+            self.assertEqual(escaped_json, "rm 'x'")
+
+            # M-01: run_prune ignores non-backup folders even with manifest.json lacking files/timestamp
+            pwa_dir = root / "backup" / "20200101-pwa-app"
+            pwa_dir.mkdir(parents=True)
+            (pwa_dir / "manifest.json").write_text(json.dumps({"name": "pwa-app"}), encoding="utf-8")
+            weird_dir = root / "backup" / "not_a_backup_dir"
+            weird_dir.mkdir(parents=True)
+            (weird_dir / "manifest.json").write_text(
+                json.dumps({"timestamp": "2020-01-01T00:00:00Z", "files": {}}),
+                encoding="utf-8",
+            )
+            pr_res = workflow_ops.run_prune(keep_days=30, apply=True, repo_root=root)
+            self.assertEqual(pr_res["deleted_backups"], [])
+            self.assertTrue(pwa_dir.is_dir())
+            self.assertTrue(weird_dir.is_dir())
+
+            # M-02: run_rollback pre-checks parent file collisions before mutating anything
+            (root / "file_parent").write_text("blocking file\n", encoding="utf-8")
+            (root / "clean_target.txt").write_text("current\n", encoding="utf-8")
+            rb_bad = root / "backup" / "20261226T000000000009Z_parent_file"
+            (rb_bad / "files" / "file_parent").mkdir(parents=True)
+            b1 = b"clean_old\n"
+            b2 = b"child\n"
+            (rb_bad / "files" / "clean_target.txt").write_bytes(b1)
+            (rb_bad / "files" / "file_parent" / "child.txt").write_bytes(b2)
+            import hashlib as _hl
+
+            (rb_bad / "manifest.json").write_text(
+                json.dumps(
+                    {
+                        "timestamp": "2026-12-26T00:00:00Z",
+                        "files": {
+                            "clean_target.txt": {
+                                "status": "backed_up",
+                                "backup_file": "files/clean_target.txt",
+                                "sha256": _hl.sha256(b1).hexdigest(),
+                            },
+                            "file_parent/child.txt": {
+                                "status": "backed_up",
+                                "backup_file": "files/file_parent/child.txt",
+                                "sha256": _hl.sha256(b2).hexdigest(),
+                            },
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with self.assertRaises(ValueError):
+                workflow_ops.run_rollback(backup_dir=rb_bad, apply=True, repo_root=root)
+            self.assertEqual((root / "clean_target.txt").read_text(encoding="utf-8"), "current\n")
+
+            # verify_workflow: double-space NOT  IMPLEMENTED, not-implemented, un-implemented, unimplemented
+            (root / "artifacts" / "project-memory" / "README.md").write_text(
+                "# ADR\n- 2026-12-20 — [ADR-001: Old](./2026-12-20/20261220_project-memory.md)\n",
+                encoding="utf-8",
+            )
+            for marker in ("NOT  IMPLEMENTED", "not-implemented", "un-implemented", "unimplemented"):
+                (root / "artifacts" / "blueprints" / "README.md").write_text(
+                    f"# Blueprints\n- 2026-12-26 — [BP (`{marker}`)](./2026-12-26/bp.md)\n",
+                    encoding="utf-8",
+                )
+                self.assertFalse(
+                    any("ADR drift" in w for w in verify_workflow.collect_warnings(root)),
+                    f"False ADR drift for marker: {marker}",
+                )
+
+    def test_round3_sync_hardening_all_regressions(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "pw_r3"
+            (root / ".agents" / "ck").mkdir(parents=True)
+            (root / "artifacts").mkdir(parents=True)
+            (root / "Ref").mkdir(parents=True)
+            (root / "AGENTS.md").write_text("# Demo\nLang: {{CHAT_AND_ARTIFACTS_LANGUAGE}}\n", encoding="utf-8")
+
+            for bypass_cmd in (
+                "cd .agents/ck; Remove-Item ../rules/x.md",
+                "cd .agents/ck; Set-Content ../scripts/workflow_hooks.py x",
+                "cd .agents/ck; Remove-Item -Recurse .",
+                r"cd artifacts\sub; Remove-Item x",
+                r"cd Ref\sub; Set-Content a hi",
+                r"cd .agents\scripts; Remove-Item x",
+                r"cd backup\p; Remove-Item x",
+                r"cd .agents\ck; Remove-Item context.json",
+                'cd "Ref."; sc a hi',
+                'cd "backup."; Remove-Item x',
+                'cd "artifacts."; Remove-Item x',
+                'cd ".agents."; Remove-Item x',
+                "py -3.14 -c \"open('.agents/hooks.json','bw').write(b'x')\"",
+                "py -3.14 -c \"open('.agents/hooks.json','b+r').write(b'x')\"",
+                "py -3.14 -c \"import os; os.truncate('AGENTS.md', 0)\"",
+                "Set-Content Ref/spec.md x",
+                "Set-Content Ref:ads x",
+                "sed -i 's/a/b/' artifacts/d.md",
+                "sed --in-place 's/a/b/' artifacts/d.md",
+                "sed -i.bak 's/a/b/' Ref/d.md",
+                "py -3.14 -c \"from pathlib import Path; Path('Ref/a').write_text('x')\"",
+                "[IO.File]::WriteAllText('Ref/a','x')",
+                "node -e \"require('fs').writeFileSync('Ref/a','x')\"",
+                "Set-Content .agents/./rules/x.md hi",
+                "Set-Content .agents/./ck/context.json {}",
+                "Set-Content .agents./rules/x.md hi",
+                "Set-Content backup./x/manifest.json {}",
+                'git checkout "./"',
+                'git checkout ":/"',
+                "git checkout ./file.py",
+                "py -3.14 -c \"import subprocess; subprocess.run(['git','rm','-r','artifacts'])\"",
+                "python .agents/scripts/workflow_ops.py diff --output backup/x/manifest.json",
+                "python .agents/scripts/workflow_ops.py inspect --report .agents/ck/context.json",
+                "python .agents/scripts/workflow_ops.py inspect --report .agents/version.json",
+                "python .agents/scripts/workflow_ops.py log-turn --repo-root ../outside --title t --summary s",
+            ):
+                res = workflow_hooks.handle_pre_tool(
+                    {"toolCall": {"name": "run_command", "args": {"CommandLine": bypass_cmd}}},
+                    repo_root=root,
+                )
+                self.assertEqual(res["decision"], "deny", f"Expected deny for: {bypass_cmd}")
+
+            # CRIT-02: _resolve_safe_output_path refuses backup/, .agents/version.json, .agents/ck/, Ref/
+            for bad_out in ("backup/x/manifest.json", ".agents/version.json", ".agents/ck/context.json", "Ref/spec.md"):
+                with self.assertRaises(ValueError):
+                    workflow_ops._resolve_safe_output_path(Path(bad_out), root)
+
+            # CRIT-03: Intra-manifest file/dir collision in run_rollback
+            bak = root / "backup" / "20261226T000000000001Z_col"
+            (bak / "files").mkdir(parents=True)
+            f1 = bak / "files" / "c.txt"
+            f2 = bak / "files" / "col_file"
+            f1.write_text("c1\n", encoding="utf-8")
+            f2.write_text("col2\n", encoding="utf-8")
+            (bak / "manifest.json").write_text(
+                json.dumps(
+                    {
+                        "timestamp": "2026-12-26T00:00:00.000000Z",
+                        "files": {
+                            "col/c.txt": {
+                                "status": "backed_up",
+                                "backup_file": "files/c.txt",
+                                "sha256": hashlib.sha256(f1.read_bytes()).hexdigest(),
+                            },
+                            "col": {
+                                "status": "backed_up",
+                                "backup_file": "files/col_file",
+                                "sha256": hashlib.sha256(f2.read_bytes()).hexdigest(),
+                            },
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with self.assertRaises(ValueError):
+                workflow_ops.run_rollback(backup_dir=bak, apply=True, repo_root=root)
+
+            # HIGH-05: run_setup validates swarm_pool before mutating AGENTS.md
+            with self.assertRaises(ValueError):
+                workflow_ops.run_setup(
+                    language="Thai",
+                    auto_preset="full",
+                    swarm_pool="INVALID_POOL",
+                    create_backup=False,
+                    repo_root=root,
+                )
+            self.assertIn("{{CHAT_AND_ARTIFACTS_LANGUAGE}}", (root / "AGENTS.md").read_text(encoding="utf-8"))
+
+            # HIGH-05: scan_project filters secret BEFORE truncating
+            long_secret = "A" * 150 + " ghp_" + "B" * 25
+            (root / "README.md").write_text(f"# App\n\n{long_secret}\n", encoding="utf-8")
+            sc = workflow_ops.scan_project(root)
+            self.assertNotIn("ghp_", sc["project_objective"])
+
+            # HIGH-05: run_log_turn rejects secret in role and short Basic auth token
+            with self.assertRaises(ValueError):
+                workflow_ops.run_log_turn(title="T", summary="S", role="ghp_" + "C" * 24, repo_root=root)
+            with self.assertRaises(ValueError):
+                workflow_ops._assert_no_secrets("Basic dXNlcjpwYXNz")
+
+            # Skeptic #10: Bug marker classification
+            self.assertEqual(workflow_hooks.classify_bug_report_line("- 2026-12-01 — 🔴 Regression after fixing 🟢"), "unresolved")
+            self.assertEqual(workflow_hooks.classify_bug_report_line("- 2026-12-01 — 🟢 Fixed (was 🔴)"), "resolved")
+            self.assertEqual(workflow_hooks.classify_bug_report_line("- 2026-12-01 — Reopened ✅ fixed then 🔴 failed"), "unresolved")
+            self.assertEqual(workflow_hooks.classify_bug_report_line("- 2026-12-01 — Old 🔴 failed then ✅ fixed"), "resolved")
+            self.assertEqual(workflow_hooks.classify_bug_report_line("- 2026-12-01 — Crash Unfixed"), "unresolved")
+            self.assertEqual(workflow_hooks.classify_bug_report_line("- 2026-12-01 — Crash not fixed"), "unresolved")
+
+            # Skeptic #11: install._reapply_saved_setup_on_upgrade skips when setup_completed key is missing
+            if INSTALL_SCRIPT.is_file():
+                import importlib.util
+                spec = importlib.util.spec_from_file_location("pw_install_r3", INSTALL_SCRIPT)
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+                inst_root = root / "inst_case"
+                (inst_root / ".agents" / "ck").mkdir(parents=True)
+                (inst_root / ".agents" / "scripts").mkdir(parents=True)
+                (inst_root / ".agents" / "scripts" / "workflow_ops.py").write_text("# stub\n", encoding="utf-8")
+                (inst_root / ".agents" / "ck" / "context.json").write_text(
+                    json.dumps({"chat_language": "Thai"}), encoding="utf-8"
+                )
+                self.assertFalse(mod._reapply_saved_setup_on_upgrade(inst_root))
+
+            # Round-4 final edge-case regressions
+            for r4_cmd in (
+                "cd .agents/ck; Remove-Item ./../rules/x.md",
+                "cd .agents/ck; Set-Content ./../scripts/workflow_hooks.py x",
+                "cd .agents/ck; Remove-Item -Path:../rules/x.md",
+                "cd .agents/ck; Remove-Item -Recurse -Path:.",
+                "cd .agents/ck; echo pwn >./../rules/x.md",
+                "cd .agents/ck; Remove-Item ./sub/../../rules/x.md",
+                "python .agents/scripts/workflow_ops.py diff --repo ../outside",
+                "python .agents/scripts/workflow_ops.py inspect --rep .agents/ck/context.json",
+                "git '--config=alias.x=1' status",
+                "git '--config-env=alias.x=V' status",
+                'git checkout "./file.py"',
+                'git checkout ":/file.py"',
+                "sed -n -i 's/a/b/' artifacts/a.md",
+                "sed -e 's/a/b/' --in-place Ref/a.md",
+                "sed -n -i 's/a/b/' AGENTS.md",
+                "Set-Content Ref.:hidden x",
+                "git '--config=alias.x=!sh' status",
+                "git '--config=alias.x=a b' status",
+                'git checkout "./my file.py"',
+                'git checkout ":/my file.py"',
+                r"git checkout '.\file.py'",
+                "sed -ni 's/a/b/' AGENTS.md",
+                "sed -Ei 's/a/b/' Ref/a.md",
+                "sed -ni.bak 's/a/b/' artifacts/a.md",
+                "python .agents/scripts/workflow_ops.py diff --output AGENTS.md:hidden",
+            ):
+                res = workflow_hooks.handle_pre_tool(
+                    {"toolCall": {"name": "run_command", "args": {"CommandLine": r4_cmd}}},
+                    repo_root=root,
+                )
+                self.assertEqual(res["decision"], "deny", f"Expected PW R4 deny for: {r4_cmd}")
+
+            # Read-only open(mode='r') must stay allowed (no FP regression)
+            for ro_cmd in (
+                "py -3.14 -c \"open('AGENTS.md', mode='r').read()\"",
+                "py -3.14 -c \"open('.agents/hooks.json', mode='r').read()\"",
+                "py -3.14 -c \"open('.agents/hooks.json','r').read(); print('raw')\"",
+            ):
+                res = workflow_hooks.handle_pre_tool(
+                    {"toolCall": {"name": "run_command", "args": {"CommandLine": ro_cmd}}},
+                    repo_root=root,
+                )
+                self.assertEqual(res["decision"], "allow", f"Unexpected FP deny for: {ro_cmd}")
+
+            # argparse allow_abbrev=False rejects --repo
+            with self.assertRaises(SystemExit):
+                workflow_ops.build_parser().parse_args(["stats", "--repo", "."])
+
+            # Interleaved intra-manifest collision ['col', 'col.txt', 'col/c.txt']
+            bak2 = root / "backup" / "20261226T000000000002Z_interleaved"
+            (bak2 / "files").mkdir(parents=True)
+            fa = bak2 / "files" / "a"
+            fb = bak2 / "files" / "b"
+            fc = bak2 / "files" / "c"
+            for f in (fa, fb, fc):
+                f.write_text("x\n", encoding="utf-8")
+            (bak2 / "manifest.json").write_text(
+                json.dumps(
+                    {
+                        "timestamp": "2026-12-26T00:00:00.000000Z",
+                        "files": {
+                            "col": {"status": "backed_up", "backup_file": "files/a", "sha256": hashlib.sha256(fa.read_bytes()).hexdigest()},
+                            "col.txt": {"status": "backed_up", "backup_file": "files/b", "sha256": hashlib.sha256(fb.read_bytes()).hexdigest()},
+                            "col/c.txt": {"status": "backed_up", "backup_file": "files/c", "sha256": hashlib.sha256(fc.read_bytes()).hexdigest()},
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with self.assertRaises(ValueError):
+                workflow_ops.run_rollback(backup_dir=bak2, apply=True, repo_root=root)
+
+            with self.assertRaises(ValueError):
+                workflow_ops._resolve_safe_output_path(Path("AGENTS.md:hidden"), root)
+            with self.assertRaises(ValueError):
+                workflow_ops._assert_no_secrets("Basic MToyMw==")
+            with self.assertRaises(ValueError):
+                workflow_ops._assert_no_secrets("Authorization: Basic MToyMw==")
+            workflow_ops._assert_no_secrets("Basic Overview of system")
+
+    def test_t008_inspect_default_timeout_and_lock_gitignore(self) -> None:
+        parsed = workflow_ops.build_parser().parse_args(["inspect"])
+        self.assertEqual(parsed.timeout, 240)
+        import inspect as _inspect
+
+        self.assertEqual(_inspect.signature(workflow_ops.run_inspect).parameters["timeout"].default, 240)
+        if _has_workflow_installer():
+            import install as _install_mod
+
+            self.assertIn(".agents/ck/*.lock", _install_mod.GITIGNORE_ENTRIES)
 
 
 if __name__ == "__main__":

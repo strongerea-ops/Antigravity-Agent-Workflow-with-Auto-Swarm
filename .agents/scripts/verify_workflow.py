@@ -164,7 +164,7 @@ def audit_workspace(root: Path) -> List[str]:
 
     # Validate skills
     for skill_file in sorted(skills_dir.glob("*/SKILL.md")) if skills_dir.is_dir() else []:
-        text = skill_file.read_text(encoding="utf-8")
+        text = skill_file.read_text(encoding="utf-8", errors="replace")
         fm = _parse_frontmatter(text)
         rel = skill_file.relative_to(root).as_posix()
         skill_name = str(fm.get("name", ""))
@@ -184,7 +184,7 @@ def audit_workspace(root: Path) -> List[str]:
     agent_files = sorted(agents_dir.glob("*.md")) if agents_dir.is_dir() else []
     referenced_skills: Set[str] = set()
     for agent_file in agent_files:
-        text = agent_file.read_text(encoding="utf-8")
+        text = agent_file.read_text(encoding="utf-8", errors="replace")
         fm = _parse_frontmatter(text)
         rel = agent_file.relative_to(root).as_posix()
         required_keys = (
@@ -292,7 +292,7 @@ def audit_workspace(root: Path) -> List[str]:
                     if not isinstance(pre_entries, list) or not pre_entries:
                         errors.append(".agents/hooks.json: 'backup-and-command-guard' missing non-empty PreToolUse list")
                     else:
-                        pre_tool_cmd_re = re.compile(r"scripts[/\\]workflow_hooks\.py\s+pre-tool(?:\s|$)")
+                        pre_tool_cmd_re = re.compile(r"""['"]?[^'"]*scripts[/\\]workflow_hooks\.py['"]?\s+pre-tool(?:\s|$)""")
                         covered_tools: Set[str] = set()
                         for grp in pre_entries:
                             if not isinstance(grp, dict) or grp.get("enabled", True) is not True:
@@ -339,8 +339,9 @@ def audit_workspace(root: Path) -> List[str]:
                                 if not isinstance(handler, dict):
                                     continue
                                 cmd = str(handler.get("command", ""))
-                                for sm in re.finditer(r"(\S+\.py)\b", cmd):
-                                    rel_script = sm.group(1).replace("\\", "/")
+                                for sm in re.finditer(r'(?:"([^"]+\.py)"|\'([^\']+\.py)\'|([^\s"\']+\.py))(?=\s|$|["\'])', cmd):
+                                    raw_script = sm.group(1) or sm.group(2) or sm.group(3)
+                                    rel_script = raw_script.strip("\"'").replace("\\", "/")
                                     script_resolved = (hooks_json.parent / rel_script).resolve()
                                     try:
                                         script_resolved.relative_to(root.resolve())
@@ -463,7 +464,7 @@ def audit_workspace(root: Path) -> List[str]:
     # Validate artifacts catalog parity
     if artifacts_dir.is_dir():
         root_readme = artifacts_dir / "README.md"
-        root_readme_text = root_readme.read_text(encoding="utf-8") if root_readme.is_file() else ""
+        root_readme_text = root_readme.read_text(encoding="utf-8", errors="replace") if root_readme.is_file() else ""
         for cat_dir in sorted(artifacts_dir.iterdir()):
             if not cat_dir.is_dir() or cat_dir.name == "scratch":
                 continue
@@ -476,7 +477,7 @@ def audit_workspace(root: Path) -> List[str]:
             if not cat_readme.is_file():
                 errors.append(f"artifacts/{cat_dir.name}: missing README.md catalog")
             else:
-                cat_text = cat_readme.read_text(encoding="utf-8")
+                cat_text = cat_readme.read_text(encoding="utf-8", errors="replace")
                 for item in cat_files:
                     rel_item = item.relative_to(cat_dir).as_posix()
                     if rel_item not in cat_text and item.name not in cat_text:
@@ -488,6 +489,9 @@ def audit_workspace(root: Path) -> List[str]:
     drive_example_re = re.compile(r"`[A-Za-z]:[\\/]`")
     inline_code_re = re.compile(r"`[^`]*`")
     trunc_example_re = re.compile(r"`[^`]*(//|#)\s*\.\.\.\s*(existing code|rest of)[^`]*`", re.IGNORECASE)
+    agents_heading_re = re.compile(r"^##\s+[^\d\r\n]*?(\d+)\.", re.M)
+    agents_sec_ref_re = re.compile(r"AGENTS\.md(?:\]\([^)]+\))?`?\s*§\s*(\d+(?:\.\d+)?)")
+    valid_agents_sections: Set[str] = set(agents_heading_re.findall(agents_md_text)) if agents_md_text else set()
 
     root_resolved = root.resolve()
     for f in md_files:
@@ -496,6 +500,9 @@ def audit_workspace(root: Path) -> List[str]:
         if raw.startswith(b"\xef\xbb\xbf"):
             errors.append(f"{rel}: contains UTF-8 BOM")
         text = raw.decode("utf-8", errors="replace")
+        check_agents_sec = bool(valid_agents_sections) and (
+            rel.startswith((".agents/rules/", ".agents/agents/", ".agents/skills/")) or rel == "artifacts/README.md"
+        )
         in_fence = False
         for idx, line in enumerate(text.splitlines(), 1):
             stripped_line = line.strip()
@@ -518,6 +525,14 @@ def audit_workspace(root: Path) -> List[str]:
                         link_exists = False
                     if not link_exists:
                         errors.append(f"{rel}:{idx}: broken relative link (or outside root) -> {target}")
+                if check_agents_sec:
+                    for sm in agents_sec_ref_re.finditer(line):
+                        sec_ref = sm.group(1)
+                        if sec_ref not in valid_agents_sections:
+                            errors.append(
+                                f"{rel}:{idx}: stale or non-existent AGENTS.md section reference '§{sec_ref}' "
+                                f"(valid: {', '.join(sorted(valid_agents_sections, key=int))})"
+                            )
             sanitized_drive = drive_example_re.sub("", line)
             if drive_re.search(sanitized_drive):
                 errors.append(f"{rel}:{idx}: hardcoded drive letter detected")
@@ -536,7 +551,7 @@ def _read_version_label(root: Path) -> str:
     if not vf.is_file():
         return ""
     try:
-        data = json.loads(vf.read_text(encoding="utf-8"))
+        data = json.loads(vf.read_text(encoding="utf-8", errors="replace"))
         if isinstance(data, dict):
             name = str(data.get("workflow_name") or "").strip()
             ver = str(data.get("workflow_version") or "").strip()
@@ -547,12 +562,78 @@ def _read_version_label(root: Path) -> str:
     return ""
 
 
+def _extract_latest_bullet_date(
+    readme_path: Path,
+    require_substr: str = "",
+    require_regex: Optional[re.Pattern[str]] = None,
+    exclude_regex: Optional[re.Pattern[str]] = None,
+) -> str:
+    if not readme_path.is_file():
+        return ""
+    latest = ""
+    try:
+        lines = readme_path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return ""
+    for raw_line in lines:
+        m = re.match(r"^\s*-\s*(\d{4}-\d{2}-\d{2})\b", raw_line)
+        if not m:
+            continue
+        check_line = exclude_regex.sub("", raw_line) if exclude_regex else raw_line
+        if require_substr and require_substr.lower() not in check_line.lower():
+            continue
+        if require_regex and not require_regex.search(check_line):
+            continue
+        d = m.group(1)
+        if d > latest:
+            latest = d
+    return latest
+
+
+IMPLEMENTED_MARKER_RE = re.compile(r"\bimplemented\b", re.IGNORECASE)
+NEGATED_IMPLEMENTED_RE = re.compile(r"\b(?:not|non|un|never)[\s_-]+implemented\b|\bunimplemented\b", re.IGNORECASE)
+
+
+def collect_warnings(root: Path) -> List[str]:
+    """Returns non-blocking hygiene warnings (leftover artifacts/scratch files and ADR drift)."""
+    warnings: List[str] = []
+    scratch_dir = root / "artifacts" / "scratch"
+    if scratch_dir.is_dir():
+        leftovers = [p for p in sorted(scratch_dir.rglob("*")) if p.is_file()]
+        if leftovers:
+            warnings.append(
+                f"artifacts/scratch: {len(leftovers)} leftover file(s) found "
+                "(use Antigravity session scratch/ for temporary files)"
+            )
+
+    adr_readme = root / "artifacts" / "project-memory" / "README.md"
+    if adr_readme.is_file():
+        latest_adr = _extract_latest_bullet_date(adr_readme)
+        latest_impl_bp = _extract_latest_bullet_date(
+            root / "artifacts" / "blueprints" / "README.md",
+            require_regex=IMPLEMENTED_MARKER_RE,
+            exclude_regex=NEGATED_IMPLEMENTED_RE,
+        )
+        latest_diff = _extract_latest_bullet_date(root / "artifacts" / "diffs" / "README.md")
+        latest_change = max(latest_impl_bp, latest_diff)
+        if latest_change and (not latest_adr or latest_adr < latest_change):
+            warnings.append(
+                f"artifacts/project-memory: ADR drift detected "
+                f"(latest ADR {latest_adr or 'none'} < latest implemented blueprint/diff {latest_change}) "
+                "— record ADR via `workflow_ops.py adr`"
+            )
+    return warnings
+
+
 def main(argv: List[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Audit Portable Agent Workflow integrity")
     parser.add_argument("--root", default=None, help="Target project root (default: workspace root)")
     args = parser.parse_args(argv)
     root = Path(args.root).resolve() if args.root else Path(__file__).resolve().parents[2]
     errors = audit_workspace(root)
+    warnings = collect_warnings(root)
+    for warn in warnings:
+        print(f"[WARN] {warn}")
     if errors:
         print(f"[FAIL] {len(errors)} workflow issue(s) in {root.name}:")
         for err in errors:

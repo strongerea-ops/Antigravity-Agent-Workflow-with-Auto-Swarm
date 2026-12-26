@@ -22,11 +22,11 @@ description: "End-to-end planning, approval, implementation, simplification, and
   4. **Stable Implementation Units (`U1, U2...`) & Rollback:** Explicit Input/Output per step and Allowed Files; never renumber existing `U-IDs`.
   5. **Acceptance Criteria & Test Cases:** Measurable checks mapped to `U-IDs` for `@verifier`.
 
-## 3. Supreme Approval Gate (`/approve`)
+## 3. Supreme Approval Gate (`/approve`) & Working-Example Proposals
 Before editing source code or workflow architecture, `@lead` presents:
 1. Atomic steps (`U-IDs`), exact Allowed Files, and clear **Acceptance Criteria** bullets.
 2. Conflict/Redundancy audit results (halt immediately if found).
-3. Pros/Cons **only** for divergent architectural options (bundle compatible items) and proactively proposes any better approach with merit & feasibility evaluation.
+3. Pros/Cons **only** for divergent architectural options (bundle compatible items) and proactively proposes any better approach with merit & feasibility evaluation; for complex or visual proposals, offer an opt-in **working-example demonstration** (`generative_ui` or session `scratch/`, zero project mutations, with an explicit higher-token-usage warning and text-only recommendation when Context `≥60%`).
 4. A clickable `ask_question` menu (`Approve (/approve)` / `Cancel`, or all proposed options) and awaits explicit `/approve` (respecting `session-settled:` user choices). On any agent mistake, propose a preventive rule for `AGENTS.md`/`.agents/` and obtain `/approve` first.
 
 ## 4. Build & Simplify (`/code`, `/simplify`)
@@ -39,6 +39,7 @@ Before editing source code or workflow architecture, `@lead` presents:
 ## 5. Post-Approval Auto-Fix & Closure (`/finalize`)
 - **Post-Approval Auto-Fix:** When `auto_features.auto_fix` is enabled and `@verifier` reports a defect strictly inside approved scope with zero Conflict/Redundancy, `@lead` may dispatch `@builder` again without re-asking `/approve` (respecting Circuit Breaker $N \ge 3$); if `auto_fix=false`, report the failure and request a fresh `/approve` before every retry.
 - **Optional Similar Root-Cause / Sibling Re-check (`ask_question`):** When `auto_features.auto_sibling_recheck` is enabled, before closing if the modified work is complex (e.g., cross-module bug/refactor, schema/contract/security change, or `auto-boost`/multi-round fix) **or** `>= 11` actual files were edited (excluding `artifacts/`/`.agents/ck/` — `workflow_ops.py diff` emits a `[SiblingRecheck]` hint on `stderr` only when enabled), offer a clickable `ask_question` option asking whether the user wants a Read-Only **Similar Root-Cause / Sibling Re-check** in other areas (per [verify-and-debug](../verify-and-debug/SKILL.md) §4; any out-of-scope `Sibling Risks` require a fresh `/approve` before editing).
+- **4-Pillar ADR Check:** For architectural, schema, hook, or workflow changes, record an ADR via `python .agents/scripts/workflow_ops.py adr --title "<t>" --context "<c>" --decision "<d>"` before or alongside closure (`log-turn` emits `[ADR Reminder]` and `verify_workflow.py` warns on ADR drift if omitted).
 - **Acceptance Evidence Closure (`/finalize`):** Verify every criterion (`Verified / Not Verified / N/A`), attach modified file links + `.diff` (`workflow_ops.py diff` — **only when `save_diff` is enabled**, skipped when `save_diff=false`), follow the **Version Numbering Policy** (`commands-and-tools.md` §4: non-functional tweaks increment `Z`, new features or critical bug fixes increment `Y`, breaking changes increment `X`) when cutting releases, suggest **[auto-learn](../auto-learn/SKILL.md)** when `auto_features.auto_learn` is enabled and recurring errors were fixed or rules were adjusted (manual `/auto-learn` still works anytime), and run `workflow_ops.py log-turn`.
 
 ## Default Coding Stack & Foundational Skills (`rules.md` §5)

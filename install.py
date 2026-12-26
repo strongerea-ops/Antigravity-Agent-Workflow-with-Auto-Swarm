@@ -20,17 +20,17 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, List, Optional, Sequence, Tuple
 
-REPO_VERSION = "v1.14.3"
+REPO_VERSION = "v1.15.0"
 REPO_ZIP_URL = (
     "https://github.com/strongerea-ops/"
     f"Antigravity-Agent-Workflow-with-Auto-Swarm/archive/refs/tags/{REPO_VERSION}.zip"
 )
-WORKFLOW_ITEMS = ("AGENTS.md", ".agents", "artifacts", "QUICK_GUIDE_EN.md", "QUICK_GUIDE_TH.md", "MANUAL_EN.md", "MANUAL_TH.md")
-MERGE_ONLY_ITEMS = ("artifacts",)
+WORKFLOW_ITEMS = ("AGENTS.md", ".agents", "artifacts", "Ref", "QUICK_GUIDE_EN.md", "QUICK_GUIDE_TH.md", "MANUAL_EN.md", "MANUAL_TH.md")
+MERGE_ONLY_ITEMS = ("artifacts", "Ref")
 PROTECTED_EXISTING = ("AGENTS.md", ".agents", "QUICK_GUIDE_EN.md", "QUICK_GUIDE_TH.md", "MANUAL_EN.md", "MANUAL_TH.md")
 UPGRADE_PRESERVE_AGENTS_DIRS = ("ck",)
 UPGRADE_PRESERVE_AGENTS_FILES = ("skills/project-tasks/SKILL.md",)
-GITIGNORE_ENTRIES = ("backup/", ".agents/ck/last_alert.log", ".env")
+GITIGNORE_ENTRIES = ("backup/", ".agents/ck/last_alert.log", ".agents/ck/*.lock", ".env")
 MAX_DOWNLOAD_BYTES = 25 * 1024 * 1024
 MAX_ZIP_FILES = 500
 MAX_EXTRACTED_BYTES = 50 * 1024 * 1024
@@ -130,16 +130,49 @@ def _merge_directory_missing(src_dir: Path, dst_dir: Path, expected_root: Option
         shutil.copy2(src_item, dst_item)
 
 
+def _unlink_or_rmdir_link(link_path: Path) -> None:
+    if link_path.is_dir() and not link_path.is_symlink():
+        link_path.rmdir()
+    else:
+        link_path.unlink()
+
+
 def _remove_path_safe(path: Path) -> None:
     if _is_link_or_junction(path):
-        if path.is_dir() and not path.is_symlink():
-            path.rmdir()
-        else:
+        _unlink_or_rmdir_link(path)
+        return
+    if not path.is_dir():
+        try:
             path.unlink()
-    elif not path.is_dir():
-        path.unlink()
-    else:
-        shutil.rmtree(path)
+        except PermissionError:
+            if _is_link_or_junction(path):
+                raise
+            os.chmod(path, stat.S_IWRITE)
+            path.unlink()
+        return
+    with os.scandir(path) as it:
+        entries = list(it)
+    for entry in entries:
+        entry_path = Path(entry.path)
+        if _is_link_or_junction(entry_path):
+            _unlink_or_rmdir_link(entry_path)
+        elif entry.is_dir(follow_symlinks=False):
+            _remove_path_safe(entry_path)
+        else:
+            try:
+                entry_path.unlink()
+            except PermissionError:
+                if _is_link_or_junction(entry_path):
+                    raise
+                os.chmod(entry_path, stat.S_IWRITE)
+                entry_path.unlink()
+    try:
+        path.rmdir()
+    except PermissionError:
+        if _is_link_or_junction(path):
+            raise
+        os.chmod(path, stat.S_IWRITE)
+        path.rmdir()
 
 
 def _find_extracted_root(extract_dir: Path) -> Path:
@@ -177,6 +210,8 @@ def _command_meets_min_version(cmd_argv: List[str], min_version: Tuple[int, int]
             [exe, *cmd_argv[1:], "-c", "import sys; print(f'{sys.version_info[0]}.{sys.version_info[1]}')"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=5,
             check=False,
         )
@@ -268,7 +303,7 @@ def _read_workflow_metadata(root: Path) -> Tuple[Optional[str], Optional[str]]:
         return None, None
     try:
         data = json.loads(vpath.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return None, None
     if not isinstance(data, dict):
         return None, None
@@ -304,18 +339,18 @@ def _preflight_upgrade_target(target_dir: Path, source_root: Optional[Path] = No
             raise ValueError(f"Refusing symlink/junction path during upgrade: {dst}")
         if not dst.exists():
             continue
-        if item in (".agents", "artifacts"):
+        if item in (".agents", "artifacts", "Ref"):
             if not dst.is_dir():
                 raise ValueError(f"Existing non-directory path conflicts with {item}/: {dst}")
-            if item == "artifacts":
+            if item in ("artifacts", "Ref"):
                 for dirpath, dirnames, filenames in os.walk(dst, followlinks=False):
                     cur_dir = Path(dirpath)
                     if _is_link_or_junction(cur_dir, target_root):
-                        raise ValueError(f"Refusing symlink/junction directory inside artifacts/: {cur_dir}")
+                        raise ValueError(f"Refusing symlink/junction directory inside {item}/: {cur_dir}")
                     for dname in dirnames:
                         cand = cur_dir / dname
                         if _is_link_or_junction(cand, target_root):
-                            raise ValueError(f"Refusing symlink/junction directory inside artifacts/: {cand}")
+                            raise ValueError(f"Refusing symlink/junction directory inside {item}/: {cand}")
             if item == ".agents":
                 for dirpath, dirnames, filenames in os.walk(dst, followlinks=False):
                     cur_dir = Path(dirpath)
@@ -397,14 +432,14 @@ def _create_upgrade_backup(target_dir: Path, source_root: Path) -> Optional[Path
     manifest_files: dict[str, dict[str, object]] = {}
     for rel_path in _collect_upgrade_tracked_rel_paths(target_dir, source_root):
         src_path = target_dir / rel_path
-        if src_path.is_symlink():
-            raise ValueError(f"Refusing to back up symlink path: {rel_path}")
+        if _is_link_or_junction(src_path, target_root):
+            raise ValueError(f"Refusing to back up symlink or junction path: {rel_path}")
         if src_path.is_file():
             backup_rel = f"files/{rel_path}"
             dest_path = backup_root / "files" / Path(rel_path)
             dest_path.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src_path, dest_path)
-            data = src_path.read_bytes()
+            data = dest_path.read_bytes()
             manifest_files[rel_path] = {
                 "status": "backed_up",
                 "backup_file": backup_rel,
@@ -429,24 +464,28 @@ def _create_upgrade_backup(target_dir: Path, source_root: Path) -> Optional[Path
 def _restore_upgrade_backup(target_dir: Path, backup_dir: Path) -> None:
     manifest_path = backup_dir / "manifest.json"
     if not manifest_path.is_file():
-        return
+        raise RuntimeError(f"Backup manifest missing for rollback: {manifest_path}")
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    files_map = manifest.get("files")
+    files_map = manifest.get("files") if isinstance(manifest, dict) else None
     if not isinstance(files_map, dict):
-        return
+        raise RuntimeError(f"Invalid backup manifest format for rollback: {manifest_path}")
     target_root = target_dir.resolve()
     backup_root = backup_dir.resolve()
+    failures: List[str] = []
     for raw_rel, entry in files_map.items():
         if not isinstance(entry, dict):
+            failures.append(f"{raw_rel}: invalid manifest entry")
             continue
         rel_path = str(raw_rel).replace("\\", "/")
         rel_obj = Path(rel_path)
         if not rel_path or rel_obj.is_absolute() or ".." in rel_obj.parts:
+            failures.append(f"{raw_rel}: unsafe relative path")
             continue
         dest = target_dir / rel_obj
         try:
             dest.parent.resolve().relative_to(target_root)
         except ValueError:
+            failures.append(f"{rel_path}: destination outside target root")
             continue
         status = entry.get("status")
         if status == "backed_up":
@@ -455,19 +494,40 @@ def _restore_upgrade_backup(target_dir: Path, backup_dir: Path) -> None:
             try:
                 src.relative_to(backup_root)
             except ValueError:
+                failures.append(f"{rel_path}: backup path outside backup root")
                 continue
             expected_sha = str(entry.get("sha256") or "").strip()
             if not src.is_file() or not SHA256_HEX_RE.match(expected_sha):
+                failures.append(f"{rel_path}: missing backup file or invalid sha256")
                 continue
             if hashlib.sha256(src.read_bytes()).hexdigest().lower() != expected_sha.lower():
+                failures.append(f"{rel_path}: backup sha256 mismatch")
                 continue
-            if dest.is_symlink():
+            if _is_link_or_junction(dest):
+                failures.append(f"{rel_path}: destination is symlink or junction")
                 continue
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src, dest)
+            try:
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, dest)
+            except OSError as exc:
+                failures.append(f"{rel_path}: restore failed ({exc})")
         elif status == "absent":
-            if dest.is_file() and not dest.is_symlink():
-                dest.unlink(missing_ok=True)
+            if _is_link_or_junction(dest):
+                failures.append(f"{rel_path}: absent path is symlink or junction")
+                continue
+            if dest.is_file():
+                try:
+                    dest.unlink(missing_ok=True)
+                except OSError as exc:
+                    failures.append(f"{rel_path}: cleanup failed ({exc})")
+        else:
+            failures.append(f"{rel_path}: unsupported backup status {status!r}")
+    if failures:
+        sample = "; ".join(failures[:5])
+        extra = f" (+{len(failures) - 5} more)" if len(failures) > 5 else ""
+        raise RuntimeError(
+            f"Incomplete rollback from {backup_dir}: {len(failures)} entry/entries failed ({sample}{extra})"
+        )
 
 
 def _extract_hook_customizations(hooks_py_path: Path) -> Tuple[List[str], List[Tuple[str, str]], List[str]]:
@@ -588,12 +648,50 @@ def _find_alert_stop_gate(node: Any) -> Optional[dict]:
     return None
 
 
-def _read_alert_stop_gate_enabled(hooks_path: Path) -> Optional[bool]:
+def _read_hooks_json_dict(hooks_path: Path) -> Optional[dict]:
     if not hooks_path.is_file() or hooks_path.is_symlink():
         return None
     try:
         data = json.loads(hooks_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _preserve_hooks_json_customizations(
+    prev_hooks: Optional[dict],
+    prev_stop_gate: Optional[bool],
+    hooks_path: Path,
+) -> List[str]:
+    new_hooks = _read_hooks_json_dict(hooks_path)
+    if new_hooks is None:
+        return []
+    preserved_items: List[str] = []
+    changed = False
+    if isinstance(prev_hooks, dict):
+        for group_name, group_spec in prev_hooks.items():
+            if not isinstance(group_name, str) or not group_name.strip():
+                continue
+            if group_name in new_hooks or not isinstance(group_spec, dict):
+                continue
+            new_hooks[group_name] = group_spec
+            preserved_items.append(f".agents/hooks.json[{group_name}]")
+            changed = True
+    if prev_stop_gate is not None:
+        gate = _find_alert_stop_gate(new_hooks)
+        if gate is not None:
+            if gate.get("enabled") != prev_stop_gate:
+                gate["enabled"] = prev_stop_gate
+                changed = True
+            preserved_items.append(f".agents/hooks.json[alert-stop-gate={str(prev_stop_gate).lower()}]")
+    if changed:
+        hooks_path.write_text(json.dumps(new_hooks, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return preserved_items
+
+
+def _read_alert_stop_gate_enabled(hooks_path: Path) -> Optional[bool]:
+    data = _read_hooks_json_dict(hooks_path)
+    if data is None:
         return None
     gate = _find_alert_stop_gate(data)
     if gate is not None and isinstance(gate.get("enabled"), bool):
@@ -602,11 +700,8 @@ def _read_alert_stop_gate_enabled(hooks_path: Path) -> Optional[bool]:
 
 
 def _apply_alert_stop_gate_enabled(hooks_path: Path, enabled: bool) -> bool:
-    if not hooks_path.is_file() or hooks_path.is_symlink():
-        return False
-    try:
-        data = json.loads(hooks_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    data = _read_hooks_json_dict(hooks_path)
+    if data is None:
         return False
     gate = _find_alert_stop_gate(data)
     if gate is None or gate.get("enabled") == enabled:
@@ -645,10 +740,29 @@ def _sync_agents_md_on_upgrade(
     badge_line = f"> **Workflow:** `{wf_label}` `{new_version}` ([.agents/version.json](./.agents/version.json))"
     newline = "\r\n" if "\r\n" in raw else "\n"
     lines = raw.splitlines(keepends=True)
-    if lines and lines[0].lstrip().startswith("#"):
-        first = lines[0] if lines[0].endswith(("\n", "\r")) else f"{lines[0]}{newline}"
-        rest = "".join(lines[1:])
-        patched = f"{first}{badge_line}{newline}{rest}"
+    insert_idx = 0
+    if lines and lines[0].strip() == "---":
+        fm_end: Optional[int] = None
+        for idx in range(1, len(lines)):
+            if lines[idx].strip() in ("---", "..."):
+                fm_end = idx
+                break
+        if fm_end is not None:
+            insert_idx = fm_end + 1
+            scan = insert_idx
+            while scan < len(lines) and not lines[scan].strip():
+                scan += 1
+            if scan < len(lines) and lines[scan].lstrip().startswith("#"):
+                insert_idx = scan + 1
+    elif lines and lines[0].lstrip().startswith("#"):
+        insert_idx = 1
+
+    if insert_idx > 0:
+        prefix = "".join(lines[:insert_idx])
+        if not prefix.endswith(("\n", "\r")):
+            prefix += newline
+        suffix = "".join(lines[insert_idx:])
+        patched = f"{prefix}{badge_line}{newline}{suffix}"
     else:
         patched = f"{badge_line}{newline}{raw}"
     dst_agents_md.write_text(patched, encoding="utf-8")
@@ -660,6 +774,7 @@ def _upgrade_agents_directory(src_agents: Path, dst_agents: Path) -> Tuple[List[
         raise ValueError(f"Refusing to upgrade symlinked .agents/ directory: {dst_agents}")
     if dst_agents.exists() and not dst_agents.is_dir():
         raise ValueError(f"Existing non-directory path conflicts with .agents/: {dst_agents}")
+    prev_hooks_data = _read_hooks_json_dict(dst_agents / "hooks.json")
     prev_stop_gate = _read_alert_stop_gate_enabled(dst_agents / "hooks.json")
     prev_custom_prefixes, prev_custom_patterns, skipped_dynamic = _extract_hook_customizations(
         dst_agents / "scripts" / "workflow_hooks.py"
@@ -693,9 +808,9 @@ def _upgrade_agents_directory(src_agents: Path, dst_agents: Path) -> Tuple[List[
             raise ValueError(f"Refusing upgrade write outside .agents root: {dst_item}")
         shutil.copy2(src_item, dst_item)
         updated.append(f".agents/{rel_posix}")
-    if prev_stop_gate is True:
-        _apply_alert_stop_gate_enabled(dst_agents / "hooks.json", True)
-        preserved.append(".agents/hooks.json[alert-stop-gate=true]")
+    preserved.extend(
+        _preserve_hooks_json_customizations(prev_hooks_data, prev_stop_gate, dst_agents / "hooks.json")
+    )
     spliced_hooks = _splice_hook_customizations(
         dst_agents / "scripts" / "workflow_hooks.py",
         prev_custom_prefixes,
@@ -706,6 +821,22 @@ def _upgrade_agents_directory(src_agents: Path, dst_agents: Path) -> Tuple[List[
     return updated, preserved, skipped_dynamic
 
 
+def _valid_rel_src_dir(raw_val: Any, target_root: Path) -> Optional[str]:
+    if not isinstance(raw_val, str):
+        return None
+    cleaned = raw_val.strip().replace("\\", "/").strip("/")
+    if not cleaned or "{{" in cleaned or "}}" in cleaned:
+        return None
+    cand = Path(cleaned)
+    if cand.is_absolute() or ".." in cand.parts:
+        return None
+    try:
+        (target_root / cand).resolve().relative_to(target_root)
+    except ValueError:
+        return None
+    return f"{cleaned}/"
+
+
 def _reapply_saved_setup_on_upgrade(target_dir: Path) -> bool:
     ck_path = target_dir / ".agents" / "ck" / "context.json"
     ops_script = target_dir / ".agents" / "scripts" / "workflow_ops.py"
@@ -713,9 +844,11 @@ def _reapply_saved_setup_on_upgrade(target_dir: Path) -> bool:
         return False
     try:
         ck = json.loads(ck_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return False
     if not isinstance(ck, dict):
+        return False
+    if ck.get("setup_completed") is not True:
         return False
     lang = ck.get("chat_language")
     profile = ck.get("workflow_profile")
@@ -724,21 +857,17 @@ def _reapply_saved_setup_on_upgrade(target_dir: Path) -> bool:
     valid_profile = isinstance(profile, str) and profile.strip().lower() in ("coding", "visual-video", "docs-data", "all-in-one")
     target_root = target_dir.resolve()
     first_src_dir: Optional[str] = None
-    for raw_p in (raw_prefixes if isinstance(raw_prefixes, list) else []):
-        if not isinstance(raw_p, str):
-            continue
-        cleaned = raw_p.strip().replace("\\", "/").strip("/")
-        if not cleaned or "{{" in cleaned or "}}" in cleaned:
-            continue
-        cand = Path(cleaned)
-        if cand.is_absolute() or ".." in cand.parts:
-            continue
-        try:
-            (target_root / cand).resolve().relative_to(target_root)
-        except ValueError:
-            continue
-        first_src_dir = f"{cleaned}/"
-        break
+    saved_ph = ck.get("placeholder_values")
+    if isinstance(saved_ph, dict):
+        first_src_dir = _valid_rel_src_dir(
+            saved_ph.get("SRC_DIR") if "SRC_DIR" in saved_ph else saved_ph.get("{{SRC_DIR}}"),
+            target_root,
+        )
+    if not first_src_dir:
+        for raw_p in (raw_prefixes if isinstance(raw_prefixes, list) else []):
+            first_src_dir = _valid_rel_src_dir(raw_p, target_root)
+            if first_src_dir:
+                break
     if not valid_lang and not valid_profile and not first_src_dir:
         return False
     cmd = [sys.executable, str(ops_script), "setup", "--no-backup", "--repo-root", str(target_dir)]
@@ -748,7 +877,15 @@ def _reapply_saved_setup_on_upgrade(target_dir: Path) -> bool:
         cmd.extend(["--profile", profile.strip().lower()])
     if first_src_dir:
         cmd.extend(["--src-dir", first_src_dir])
-    proc = subprocess.run(cmd, cwd=str(target_dir), capture_output=True, text=True, check=False)
+    proc = subprocess.run(
+        cmd,
+        cwd=str(target_dir),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
     if proc.returncode != 0:
         print(f"[Upgrade Warning] Could not automatically re-apply saved setup: {proc.stderr.strip() or proc.stdout.strip()}")
         return False
@@ -770,7 +907,7 @@ def _reapply_saved_placeholders_on_upgrade(target_dir: Path) -> int:
         return 0
     try:
         ck = json.loads(ck_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return 0
     if not isinstance(ck, dict):
         return 0
@@ -890,7 +1027,7 @@ def _record_post_upgrade_placeholder_state(
             loaded = json.loads(ck_path.read_text(encoding="utf-8"))
             if isinstance(loaded, dict):
                 ck = loaded
-        except (OSError, json.JSONDecodeError):
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
             return
     ck["post_upgrade_placeholders_pending"] = bool(remaining_tokens)
     ck["post_upgrade_version"] = upgraded_version or REPO_VERSION
@@ -931,7 +1068,7 @@ def install_from_zip_bytes(
         print(
             f"[Install Aborted] Existing workflow files detected ({joined}) in {target_dir}. "
             "Re-run with --upgrade to safely update while preserving your AGENTS.md, .agents/ck/, and customizations "
-            "(or --force for a clean overwrite; files inside artifacts/ are always preserved)."
+            "(or --force for a clean overwrite; files inside artifacts/ and Ref/ are always preserved)."
         )
         return 1
 
@@ -939,6 +1076,7 @@ def install_from_zip_bytes(
     preserved_notes: List[str] = []
     skipped_dynamic_hooks: List[str] = []
     reapplied_setup = False
+    reapplied_placeholders = 0
     added_ignores: List[str] = []
     patched_hooks = False
 
@@ -996,6 +1134,9 @@ def install_from_zip_bytes(
                 copied.append(item)
             added_ignores = update_gitignore(target_dir)
             patched_hooks = adjust_hooks_python(target_dir)
+            if upgrade:
+                reapplied_setup = _reapply_saved_setup_on_upgrade(target_dir)
+                reapplied_placeholders = _reapply_saved_placeholders_on_upgrade(target_dir)
         except Exception:
             if (upgrade or force) and backup_dir is not None:
                 _restore_upgrade_backup(target_dir, backup_dir)
@@ -1006,11 +1147,6 @@ def install_from_zip_bytes(
                 )
             raise
 
-    reapplied_placeholders = 0
-    if upgrade:
-        reapplied_setup = _reapply_saved_setup_on_upgrade(target_dir)
-        reapplied_placeholders = _reapply_saved_placeholders_on_upgrade(target_dir)
-
     tag = "[Upgrade OK]" if upgrade else "[Install OK]"
     print(f"{tag} Updated {target_dir}: {', '.join(copied)}")
     if backup_dir is not None:
@@ -1019,9 +1155,11 @@ def install_from_zip_bytes(
             f"{backup_dir.relative_to(target_dir).as_posix()}"
         )
     if preserved_notes:
+        sample_preserved = ", ".join(preserved_notes[:6])
+        extra_preserved = f" (+{len(preserved_notes) - 6} more)" if len(preserved_notes) > 6 else ""
         print(
             f"[Preserved] Kept user state ({len(preserved_notes)} item(s)): "
-            ".agents/ck/, AGENTS.md, project-tasks, custom rules/agents/hooks"
+            f"{sample_preserved}{extra_preserved}"
         )
     if skipped_dynamic_hooks:
         backup_hint = (
@@ -1140,12 +1278,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     mode_group.add_argument(
         "--upgrade",
         action="store_true",
-        help="Safely upgrade an existing installation: saves SHA-256 rollback-compatible backup to backup/<ts>_workflow_upgrade/, preserves AGENTS.md, .agents/ck/, artifacts/, project-tasks/SKILL.md, custom rules/agents, alert-stop-gate, and custom hook policies",
+        help="Safely upgrade an existing installation: saves SHA-256 rollback-compatible backup to backup/<ts>_workflow_upgrade/, preserves AGENTS.md, .agents/ck/, artifacts/, Ref/, project-tasks/SKILL.md, custom rules/agents, alert-stop-gate, and custom hook policies",
     )
     mode_group.add_argument(
         "--force",
         action="store_true",
-        help="Clean overwrite of existing AGENTS.md, .agents/, QUICK_GUIDE_*.md, and MANUAL_*.md (preserves existing files in artifacts/)",
+        help="Clean overwrite of existing AGENTS.md, .agents/, QUICK_GUIDE_*.md, and MANUAL_*.md (preserves existing files in artifacts/ and Ref/)",
     )
     parser.add_argument("--skip-verify", action="store_true", help="Skip post-install verify_workflow.py check")
     parser.add_argument(

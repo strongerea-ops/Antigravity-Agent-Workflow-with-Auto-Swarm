@@ -2,6 +2,7 @@
 backup/
 .agents/ck/last_alert.log
 .agents/ck/last_invariant_alert.log
+.agents/ck/*.lock
 
 # Temporary Scratch & Logs
 scratch/

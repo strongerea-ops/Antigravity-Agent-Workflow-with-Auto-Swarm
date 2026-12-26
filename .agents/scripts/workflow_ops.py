@@ -17,6 +17,9 @@ Commands:
   check-placeholders  Scan workflow templates for remaining {{PLACEHOLDER}} tokens
   set-placeholders    Safely fill one or more {{PLACEHOLDER}} tokens across workflow files
   task                Add, update, list, or complete cross-session tasks (.agents/ck/tasks.json)
+  learn               Bounded recursive self-improvement CLI (.agents/ck/learning_memory.json)
+  adr                 Record an Architecture Decision Record (ADR-NNN) in artifacts/project-memory/
+  stats               Show quantitative workflow telemetry (tasks, bugs, confessions, backups, ADR, learning, context)
   context-usage       Report 4-level context memory usage from transcript.jsonl
   install-context-plugin  Install bundled sidecar context-meter UI plugin
   version             Display current workflow name and version metadata
@@ -25,6 +28,7 @@ Commands:
 import argparse
 import ast
 from collections import deque
+import contextlib
 import difflib
 import hashlib
 import json
@@ -34,10 +38,12 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
+import threading
 import time
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MAX_CHECKPOINTS = 15
@@ -255,6 +261,7 @@ IGNORED_SCAN_DIRS = {
     ".agents",
     "artifacts",
     "backup",
+    "Ref",
     "node_modules",
     ".venv",
     "venv",
@@ -313,7 +320,7 @@ AUTO_FEATURE_PRESETS: Dict[str, Dict[str, bool]] = {
 }
 SHA256_HEX_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 CONVERSATION_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
-PROTECTED_OUTPUT_EXACT = {"AGENTS.md", ".agents/hooks.json"}
+PROTECTED_OUTPUT_EXACT = {"AGENTS.md", ".agents/hooks.json", ".agents/version.json"}
 PROTECTED_OUTPUT_PREFIXES: Tuple[str, ...] = (
     ".agents/rules/",
     ".agents/agents/",
@@ -321,18 +328,137 @@ PROTECTED_OUTPUT_PREFIXES: Tuple[str, ...] = (
     ".agents/scripts/",
     ".agents/workflows/",
     ".agents/templates/",
+    ".agents/ck/",
+    "backup/",
+    "Ref/",
 )
 SRC_DIR_PLACEHOLDER = "{{SRC_DIR}}"
 
 
-def _load_context_json(root: Path) -> Dict[str, Any]:
+_PROCESS_LOCK_GUARD = threading.Lock()
+_PROCESS_LOCKS: Dict[str, threading.Lock] = {}
+
+
+def _get_thread_lock(lock_path: Path) -> threading.Lock:
+    key = str(lock_path.resolve())
+    with _PROCESS_LOCK_GUARD:
+        lock = _PROCESS_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _PROCESS_LOCKS[key] = lock
+        return lock
+
+
+@contextlib.contextmanager
+def _file_lock(lock_path: Path, timeout_sec: float = 10.0) -> Iterator[None]:
+    if _is_junction_or_symlink(lock_path.parent) or _is_junction_or_symlink(lock_path):
+        raise ValueError(f"Refusing file lock through symlink/junction: {lock_path}")
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    thread_lock = _get_thread_lock(lock_path)
+    with thread_lock:
+        fh = None
+        for attempt in range(5):
+            try:
+                fh = lock_path.open("a+b")
+                break
+            except PermissionError:
+                if os.name != "nt" or attempt >= 4:
+                    raise
+                time.sleep(0.02 * (attempt + 1))
+        assert fh is not None
+        with fh:
+            locked = False
+            deadline = time.monotonic() + timeout_sec
+            if os.name == "nt":
+                import msvcrt
+
+                while True:
+                    try:
+                        fh.seek(0)
+                        msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+                        locked = True
+                        break
+                    except OSError:
+                        if time.monotonic() >= deadline:
+                            raise
+                        time.sleep(0.01)
+            else:
+                import fcntl
+
+                while True:
+                    try:
+                        fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        locked = True
+                        break
+                    except OSError:
+                        if time.monotonic() >= deadline:
+                            raise
+                        time.sleep(0.01)
+            try:
+                yield
+            finally:
+                if locked:
+                    try:
+                        if os.name == "nt":
+                            import msvcrt
+
+                            fh.seek(0)
+                            msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+                        else:
+                            import fcntl
+
+                            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+                    except OSError:
+                        pass
+
+
+def _atomic_write_text(path: Path, content: str) -> None:
+    if _is_junction_or_symlink(path.parent) or _is_junction_or_symlink(path):
+        raise ValueError(f"Refusing atomic write through symlink/junction: {path}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(content)
+            fh.flush()
+            try:
+                os.fsync(fh.fileno())
+            except OSError:
+                pass
+        for attempt in range(5):
+            try:
+                os.replace(tmp_name, path)
+                break
+            except PermissionError:
+                if os.name != "nt" or attempt >= 4:
+                    raise
+                time.sleep(0.02 * (attempt + 1))
+    except BaseException:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
+def _load_context_json(root: Path, strict: bool = False) -> Dict[str, Any]:
     ck_path = root / ".agents" / "ck" / "context.json"
+    if _is_junction_or_symlink(ck_path) or _is_junction_or_symlink(ck_path.parent):
+        if strict:
+            raise ValueError(f"Refusing to access context.json through symlink/junction: {ck_path}")
+        return {}
     if not ck_path.is_file():
         return {}
     try:
         loaded = json.loads(ck_path.read_text(encoding="utf-8"))
-        return loaded if isinstance(loaded, dict) else {}
-    except (OSError, json.JSONDecodeError):
+        if not isinstance(loaded, dict):
+            if strict:
+                raise ValueError(f"Invalid context.json schema in {ck_path}: expected JSON object.")
+            return {}
+        return loaded
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        if strict:
+            raise ValueError(f"Corrupted or unreadable context.json ({ck_path}): {exc}") from exc
         return {}
 
 
@@ -516,9 +642,13 @@ def _normalize_rel_path(file_path: str, target_root: Path) -> str:
 
 def _validate_conversation_id(conversation_id: Optional[str]) -> str:
     conv_id = (conversation_id or "").strip()
-    if conv_id and not CONVERSATION_ID_RE.match(conv_id):
+    if conv_id and (
+        conv_id in (".", "..")
+        or ".." in conv_id
+        or not CONVERSATION_ID_RE.match(conv_id)
+    ):
         raise ValueError(
-            f"Invalid conversation_id '{conv_id}': expected 1-128 characters matching [A-Za-z0-9._-]."
+            f"Invalid conversation_id '{conv_id}': expected 1-128 characters matching [A-Za-z0-9._-] without '..'."
         )
     return conv_id
 
@@ -530,15 +660,21 @@ def _norm_case_path(path_str: str) -> str:
 
 
 def _resolve_safe_output_path(raw_path: Path, repo_root: Path) -> Path:
+    raw_str = str(raw_path).strip()
+    after_drive = raw_str[2:] if re.match(r"^[A-Za-z]:", raw_str) else raw_str
+    if ":" in after_drive or "\x00" in raw_str:
+        raise ValueError(f"Refusing unsafe output path: {raw_path}")
     root = repo_root.resolve()
     candidate = raw_path if raw_path.is_absolute() else root / raw_path
-    if candidate.is_symlink():
+    if _is_junction_or_symlink(candidate):
         raise ValueError(f"Refusing symlink output path: {raw_path}")
     resolved = candidate.resolve()
     try:
         rel = resolved.relative_to(root).as_posix()
     except ValueError as exc:
         raise ValueError(f"Refusing output path outside repo root: {raw_path}") from exc
+    if os.name == "nt":
+        rel = "/".join(p if p in (".", "..") else p.rstrip(". ") for p in rel.split("/"))
     rel_cmp = _norm_case_path(rel)
     if rel_cmp in {_norm_case_path(p) for p in PROTECTED_OUTPUT_EXACT} or any(
         rel_cmp.startswith(_norm_case_path(p)) for p in PROTECTED_OUTPUT_PREFIXES
@@ -552,7 +688,7 @@ def _resolve_contained_backup_file(bdir: Path, backup_name: str, rel_path: str) 
         raise ValueError(f"Invalid backup_file for {rel_path}: {backup_name}")
     bdir_resolved = bdir.resolve()
     raw_src = bdir / Path(backup_name)
-    if raw_src.is_symlink():
+    if _is_junction_or_symlink(raw_src):
         raise ValueError(f"Refusing symlink backup_file for {rel_path}: {backup_name}")
     src = raw_src.resolve()
     try:
@@ -591,6 +727,8 @@ def run_backup(
     ts_iso = _format_rfc3339_utc(now)
     slug = _sanitize_slug(topic)
     backup_base = root / "backup"
+    if _is_junction_or_symlink(backup_base):
+        raise ValueError(f"Refusing backup directory through symlink/junction: {backup_base}")
     backup_base.mkdir(parents=True, exist_ok=True)
     backup_dir = backup_base / f"{ts_basic}_{slug}"
     seq = 1
@@ -605,8 +743,8 @@ def run_backup(
         raw_cand = Path(raw_path)
         if not raw_cand.is_absolute():
             raw_cand = root / raw_cand
-        if raw_cand.is_symlink():
-            raise ValueError(f"Refusing to back up symlink path: {raw_path}")
+        if _is_junction_or_symlink(raw_cand):
+            raise ValueError(f"Refusing to back up symlink/junction path: {raw_path}")
         rel_path = _normalize_rel_path(raw_path, root)
         src_path = root / rel_path
         if src_path.is_dir():
@@ -616,7 +754,7 @@ def run_backup(
             dest_path = backup_dir / "files" / Path(rel_path)
             dest_path.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src_path, dest_path)
-            data = src_path.read_bytes()
+            data = dest_path.read_bytes()
             manifest_files[rel_path] = {
                 "status": "backed_up",
                 "backup_file": backup_rel,
@@ -680,13 +818,17 @@ def run_diff(
     skip_write = output is not None and not force and not _is_save_diff_enabled(root)
     if skip_write:
         print("[Diff] Skipped saving .diff file (save_diff=false in .agents/ck/context.json; pass --force to override).")
-    backup_base = (root / "backup").resolve()
+    backup_base_raw = root / "backup"
+    if not allow_external_backup and _is_junction_or_symlink(backup_base_raw):
+        if skip_write:
+            return ""
+        raise ValueError(f"Refusing backup directory through symlink/junction: {backup_base_raw}")
+    backup_base = backup_base_raw.resolve()
     try:
-        bdir = (
-            (backup_dir if backup_dir.is_absolute() else root / backup_dir).resolve()
-            if backup_dir
-            else _find_latest_backup(root)
-        )
+        raw_bdir = (backup_dir if backup_dir.is_absolute() else root / backup_dir) if backup_dir else None
+        if raw_bdir is not None and _is_junction_or_symlink(raw_bdir):
+            raise ValueError(f"Refusing symlink/junction backup directory: {raw_bdir}")
+        bdir = raw_bdir.resolve() if raw_bdir is not None else _find_latest_backup(root)
     except FileNotFoundError:
         if skip_write:
             return ""
@@ -696,7 +838,12 @@ def run_diff(
             bdir.relative_to(backup_base)
         except ValueError as exc:
             raise ValueError(f"Refusing backup directory outside {backup_base}: {bdir}") from exc
-    manifest = json.loads((bdir / "manifest.json").read_text(encoding="utf-8"))
+    manifest_path = bdir / "manifest.json"
+    if _is_junction_or_symlink(manifest_path) or not manifest_path.is_file():
+        raise FileNotFoundError(f"Backup manifest not found: {manifest_path}")
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if not isinstance(manifest, dict) or not isinstance(manifest.get("files"), dict):
+        raise ValueError(f"Invalid manifest structure in {manifest_path}")
 
     diff_lines: List[str] = []
     changed_paths: List[str] = []
@@ -706,8 +853,8 @@ def run_diff(
         if not rel_path or rel_obj.is_absolute() or ".." in rel_obj.parts:
             raise ValueError(f"Refusing manifest path outside repo root: {rel_path}")
         raw_cur = root / rel_obj
-        if raw_cur.is_symlink():
-            raise ValueError(f"Refusing symlink target during diff: {rel_path}")
+        if _is_junction_or_symlink(raw_cur):
+            raise ValueError(f"Refusing symlink/junction target during diff: {rel_path}")
         cur_file = raw_cur.resolve()
         try:
             cur_file.relative_to(root)
@@ -720,10 +867,12 @@ def run_diff(
         from_label = f"a/{rel_path}"
         if status == "backed_up":
             backup_name = str(entry.get("backup_file") or "")
-            if backup_name:
-                bf = _resolve_contained_backup_file(bdir, backup_name, rel_path)
-                if bf.is_file():
-                    old_lines = bf.read_text(encoding="utf-8", errors="replace").splitlines()
+            if not backup_name:
+                raise FileNotFoundError(f"Missing backup_file entry for {rel_path}")
+            bf = _resolve_contained_backup_file(bdir, backup_name, rel_path)
+            if not bf.is_file():
+                raise FileNotFoundError(f"Missing backup file for {rel_path}: {bf}")
+            old_lines = bf.read_text(encoding="utf-8", errors="replace").splitlines()
         elif status == "absent":
             from_label = "/dev/null"
 
@@ -766,6 +915,13 @@ def run_diff(
         out_path = _resolve_safe_output_path(output, root)
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(diff_text, encoding="utf-8")
+        _register_diff_in_readme(
+            out_path=out_path,
+            root=root,
+            diff_line_count=len(diff_lines),
+            changed_count=len(changed_paths),
+            backup_name=bdir.name,
+        )
         display_out = out_path.relative_to(root).as_posix()
         print(f"[Diff] Wrote {len(diff_lines)} lines to {display_out}")
     elif diff_text:
@@ -783,7 +939,42 @@ def run_diff(
     return diff_text
 
 
-def _render_context_markdown(history_items: List[Dict[str, Any]], updated_at: str) -> str:
+def _summarize_tasks_for_context(root: Path) -> Optional[str]:
+    tasks_path = root / ".agents" / "ck" / "tasks.json"
+    if not tasks_path.is_file() or _is_junction_or_symlink(tasks_path):
+        return None
+    try:
+        data = json.loads(tasks_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    items = data.get("tasks") if isinstance(data, dict) else None
+    if not isinstance(items, list) or not items:
+        return None
+    counts = {"in_progress": 0, "blocked": 0, "pending": 0, "done": 0}
+    active_ids: List[str] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        st = str(item.get("status") or "").strip()
+        if st in counts:
+            counts[st] += 1
+        if st in ("in_progress", "blocked"):
+            tid = " ".join(str(item.get("id") or "T-?").splitlines()).replace("`", "'")
+            active_ids.append(f"`{tid}` ({st})")
+    summary = (
+        f"in_progress={counts['in_progress']} | blocked={counts['blocked']} | "
+        f"pending={counts['pending']} | done={counts['done']}"
+    )
+    if active_ids:
+        summary += f" — active: {', '.join(active_ids[:5])}"
+    return summary
+
+
+def _render_context_markdown(
+    history_items: List[Dict[str, Any]],
+    updated_at: str,
+    task_summary: Optional[str] = None,
+) -> str:
     lines = [
         "# Durable Context Checkpoints (Rolling 15 Snapshots)",
         "",
@@ -791,6 +982,10 @@ def _render_context_markdown(history_items: List[Dict[str, Any]], updated_at: st
         f"- **Architecture:** Rolling FIFO Ring Buffer (max {MAX_CHECKPOINTS} checkpoints)",
         "- **Active Pointer:** `.agents/ck/context.json` (always reflects $t_0$)",
         "- **History:** `.agents/ck/history/` (O(1) context rollback)",
+    ]
+    if task_summary:
+        lines.append(f"- **Active Tasks (`tasks.json`):** {task_summary}")
+    lines.extend([
         "",
         "---",
         "",
@@ -798,19 +993,26 @@ def _render_context_markdown(history_items: List[Dict[str, Any]], updated_at: st
         "",
         "| Checkpoint | Time (UTC) | Active Objective | Files | Status |",
         "|---|---|---|---|---|",
-    ]
+    ])
+    def _clean_cell(val: Any) -> str:
+        return " ".join(str(val).splitlines()).replace("|", "\\|").replace("`", "'")
+
     for idx, item in enumerate(history_items):
+        if not isinstance(item, dict):
+            continue
         label = "**$t_0$ (Current)**" if idx == 0 else f"**$t_{{-{idx}}}$**"
-        ts_raw = str(item.get("saved_at", ""))
+        ts_raw = _clean_cell(item.get("saved_at", ""))
         time_part = ts_raw.split("T", 1)[1] if "T" in ts_raw else ts_raw
-        obj = str(item.get("active_objective", "-")).replace("|", "\\|")
-        touched = item.get("touched_files") or []
+        obj = _clean_cell(item.get("active_objective", "-"))
+        raw_touched = item.get("touched_files")
+        touched = raw_touched if isinstance(raw_touched, list) else []
         if touched:
+            first = f"`{_clean_cell(touched[0])}`"
             extra = f" (+{len(touched) - 1} more)" if len(touched) > 1 else ""
-            files_col = f"`{touched[0]}`{extra}"
+            files_col = f"{first}{extra}"
         else:
             files_col = "-"
-        status = str(item.get("status", "-")).replace("|", "\\|")
+        status = _clean_cell(item.get("status", "-"))
         lines.append(f"| {label} | `{time_part}` | {obj} | {files_col} | {status} |")
     lines.append("")
     return "\n".join(lines)
@@ -832,59 +1034,62 @@ def save_checkpoint(
     history_dir = ck_dir / "history"
     history_dir.mkdir(parents=True, exist_ok=True)
 
-    now = _utc_now()
-    saved_at = _format_rfc3339_utc(now)
-    stamp = _format_basic_utc(now)
+    with _file_lock(ck_dir / ".context.lock"):
+        now = _utc_now()
+        saved_at = _format_rfc3339_utc(now)
+        stamp = _format_basic_utc(now)
 
-    existing_ck = _load_context_json(root)
-    payload: Dict[str, Any] = {
-        "schema_version": "1.2.0",
-        "saved_at": saved_at,
-        "project": root.name,
-        "active_objective": objective,
-        "status": status,
-        "key_decisions": key_decisions or [],
-        "touched_files": touched_files or [],
-        "pending_next_steps": pending_next_steps or [],
-    }
-    for pref_key in PERSISTENT_CONTEXT_KEYS:
-        if pref_key in existing_ck:
-            payload[pref_key] = existing_ck[pref_key]
-    if active_handoff:
-        payload["active_handoff"] = active_handoff
-    if source_conversation_id:
-        payload["source_conversation_id"] = source_conversation_id.strip()
+        existing_ck = _load_context_json(root, strict=True)
+        payload: Dict[str, Any] = {
+            "schema_version": "1.2.0",
+            "saved_at": saved_at,
+            "project": root.name,
+            "active_objective": objective,
+            "status": status,
+            "key_decisions": key_decisions or [],
+            "touched_files": touched_files or [],
+            "pending_next_steps": pending_next_steps or [],
+        }
+        for pref_key in PERSISTENT_CONTEXT_KEYS:
+            if pref_key in existing_ck:
+                payload[pref_key] = existing_ck[pref_key]
+        if active_handoff:
+            payload["active_handoff"] = active_handoff
+        if source_conversation_id:
+            payload["source_conversation_id"] = source_conversation_id.strip()
 
-    # Monotonic ISO 8601 UTC microsecond + 4-digit sequence prevents collisions and FIFO self-deletion.
-    prefix = f"context_{stamp}_"
-    same_tick = sorted(history_dir.glob(f"{prefix}*.json"))
-    next_seq = 0
-    if same_tick:
-        tail = same_tick[-1].stem.rsplit("_", 1)[-1]
-        if tail.isdigit():
-            next_seq = int(tail) + 1
-    history_file = history_dir / f"{prefix}{next_seq:04d}.json"
+        # Monotonic ISO 8601 UTC microsecond + 4-digit sequence prevents collisions and FIFO self-deletion.
+        prefix = f"context_{stamp}_"
+        same_tick = sorted(history_dir.glob(f"{prefix}*.json"))
+        next_seq = 0
+        if same_tick:
+            tail = same_tick[-1].stem.rsplit("_", 1)[-1]
+            if tail.isdigit():
+                next_seq = int(tail) + 1
+        history_file = history_dir / f"{prefix}{next_seq:04d}.json"
 
-    history_file.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        serialized_payload = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
+        _atomic_write_text(history_file, serialized_payload)
 
-    all_history = sorted(history_dir.glob("context_*.json"))
-    while len(all_history) > MAX_CHECKPOINTS:
-        drop_idx = 1 if all_history[0] == history_file else 0
-        all_history.pop(drop_idx).unlink(missing_ok=True)
+        all_history = sorted(history_dir.glob("context_*.json"))
+        while len(all_history) > MAX_CHECKPOINTS:
+            drop_idx = 1 if all_history[0] == history_file else 0
+            all_history.pop(drop_idx).unlink(missing_ok=True)
 
-    shutil.copy2(history_file, ck_dir / "context.json")
+        _atomic_write_text(ck_dir / "context.json", serialized_payload)
 
-    recent_items: List[Dict[str, Any]] = []
-    for path in reversed(all_history):
-        try:
-            recent_items.append(json.loads(path.read_text(encoding="utf-8")))
-        except (OSError, json.JSONDecodeError):
-            continue
+        recent_items: List[Dict[str, Any]] = []
+        for path in reversed(all_history):
+            try:
+                recent_items.append(json.loads(path.read_text(encoding="utf-8")))
+            except (OSError, json.JSONDecodeError):
+                continue
 
-    (ck_dir / "CONTEXT.md").write_text(
-        _render_context_markdown(recent_items, saved_at), encoding="utf-8"
-    )
-    return history_file
+        _atomic_write_text(
+            ck_dir / "CONTEXT.md",
+            _render_context_markdown(recent_items, saved_at, task_summary=_summarize_tasks_for_context(root)),
+        )
+        return history_file
 
 
 def _insert_readme_bullet(readme_path: Path, bullet: str, default_heading: str = "# Conversations Vault") -> None:
@@ -917,6 +1122,7 @@ def run_log_turn(
     test_status: Optional[str] = None,
     role: str = "[👑 @lead]",
     conversation_id: Optional[str] = None,
+    criteria: Optional[List[str]] = None,
     repo_root: Optional[Path] = None,
 ) -> Dict[str, str]:
     """Appends a turn record, updates Conversations/README.md, and saves a checkpoint."""
@@ -933,6 +1139,19 @@ def run_log_turn(
     touched_list = touched or []
     decisions_list = decisions or []
     next_list = next_steps or []
+    criteria_list = [str(c).strip() for c in (criteria or []) if str(c).strip()]
+    _assert_no_secrets(
+        title,
+        summary,
+        objective,
+        status,
+        role,
+        test_status,
+        *touched_list,
+        *decisions_list,
+        *next_list,
+        *criteria_list,
+    )
     effective_test_status = test_status or "No tests executed in this turn"
 
     entry_lines = [
@@ -945,6 +1164,10 @@ def run_log_turn(
         for item in touched_list:
             entry_lines.append(f"  - `{item}`")
     entry_lines.extend(["", "### Summary", summary])
+    if criteria_list:
+        entry_lines.extend(["", "### Acceptance Criteria"])
+        for crit in criteria_list:
+            entry_lines.append(f"- {crit}")
     if decisions_list:
         entry_lines.extend(["", "### Key Decisions"])
         for dec in decisions_list:
@@ -977,6 +1200,16 @@ def run_log_turn(
         source_conversation_id=conv_id or None,
         repo_root=root,
     )
+    adr_reminder = False
+    if _touched_triggers_adr_reminder(touched_list):
+        adr_summary = _summarize_adr_catalog(root)
+        if adr_summary["latest_date"] != date_str:
+            adr_reminder = True
+            _safe_print(
+                "[ADR Reminder] Workflow/architectural files changed without a same-day ADR in artifacts/project-memory/. "
+                'Run: python .agents/scripts/workflow_ops.py adr --title "<title>" --context "<why>" --decision "<what>"'
+            )
+
     print(
         f"[LogTurn] Updated {conv_file.relative_to(root).as_posix()} "
         f"and {readme_path.relative_to(root).as_posix()}"
@@ -985,7 +1218,17 @@ def run_log_turn(
         "conversation_file": str(conv_file),
         "readme_file": str(readme_path),
         "checkpoint_file": str(history_file),
+        "adr_reminder": "true" if adr_reminder else "false",
     }
+
+
+def _clean_handoff_inline(value: Any) -> str:
+    cleaned = re.sub(r"[\r\n]+", " ", str(value or "")).strip()
+    return cleaned.replace("```", "'''")
+
+
+def _clean_handoff_block(value: Any) -> str:
+    return str(value or "").replace("```", "'''")
 
 
 def run_handoff(
@@ -997,6 +1240,7 @@ def run_handoff(
     blockers: Optional[List[str]] = None,
     touched: Optional[List[str]] = None,
     conversation_id: Optional[str] = None,
+    criteria: Optional[List[str]] = None,
     repo_root: Optional[Path] = None,
 ) -> Dict[str, str]:
     """Generates a new-window handoff packet (.agents/ck/HANDOFF.md + artifacts/handoffs/) and marks HANDOFF_READY."""
@@ -1006,6 +1250,32 @@ def run_handoff(
     ts_basic = _format_basic_utc(now)
     date_str = now.strftime("%Y-%m-%d")
 
+    completed_raw = completed or []
+    settled_raw = settled or []
+    next_raw = next_steps or ["Continue from the active objective after verifying disk state"]
+    blockers_raw = blockers or []
+    touched_raw = touched or []
+    criteria_raw = [str(c).strip() for c in (criteria or []) if str(c).strip()]
+    _assert_no_secrets(
+        objective,
+        summary,
+        *completed_raw,
+        *settled_raw,
+        *next_raw,
+        *blockers_raw,
+        *touched_raw,
+        *criteria_raw,
+    )
+
+    safe_objective = _clean_handoff_inline(objective)
+    safe_summary = _clean_handoff_block(summary) if summary else None
+    completed_list = [_clean_handoff_inline(item) for item in completed_raw]
+    settled_list = [_clean_handoff_inline(item) for item in settled_raw]
+    next_list = [_clean_handoff_inline(item) for item in next_raw]
+    blockers_list = [_clean_handoff_inline(item) for item in blockers_raw]
+    touched_list = [_clean_handoff_inline(item).replace("`", "'") for item in touched_raw]
+    criteria_list = [_clean_handoff_inline(item) for item in criteria_raw]
+
     handoff_dir = root / "artifacts" / "handoffs" / date_str
     handoff_dir.mkdir(parents=True, exist_ok=True)
     handoff_file = handoff_dir / f"{ts_basic}_handoff.md"
@@ -1014,19 +1284,13 @@ def run_handoff(
         handoff_file = handoff_dir / f"{ts_basic}_{seq:02d}_handoff.md"
         seq += 1
 
-    completed_list = completed or []
-    settled_list = settled or []
-    next_list = next_steps or ["Continue from the active objective after verifying disk state"]
-    blockers_list = blockers or []
-    touched_list = touched or []
-
     conv_id = _validate_conversation_id(conversation_id)
     lines: List[str] = [
         "# Session Handoff Packet",
         "",
         f"- **Generated (UTC):** `{ts_iso}`",
         f"- **Project:** `{root.name}`",
-        f"- **Active Objective:** {objective}",
+        f"- **Active Objective:** {safe_objective}",
         "- **Status:** `HANDOFF_READY` *(verify disk state before editing; handoff never equals `/approve`)*",
     ]
     if conv_id:
@@ -1037,21 +1301,28 @@ def run_handoff(
             ]
         )
     lines.append("")
-    if summary:
-        lines.extend(["## Context Summary", summary, ""])
+    if safe_summary:
+        lines.extend(["## Context Summary", safe_summary, ""])
     lines.append("## Completed & Verified")
     lines.extend([f"- {item}" for item in completed_list] or ["- None recorded"])
+    if criteria_list:
+        lines.extend(["", "## Acceptance Criteria"])
+        lines.extend([f"- {item}" for item in criteria_list])
     lines.extend(["", "## Key Touched Files"])
     lines.extend([f"- `{item}`" for item in touched_list] or ["- None recorded"])
     lines.extend(["", "## Session-Settled Decisions (`session-settled:`)"])
     lines.extend([f"- {item}" for item in settled_list] or ["- None recorded"])
     lines.extend(["", "## Pending Next Steps"])
     lines.extend([f"- {item}" for item in next_list])
+    active_task_lines = _summarize_handoff_tasks(root)
+    if active_task_lines:
+        lines.extend(["", "## Active & Priority Tasks"])
+        lines.extend([f"- {item}" for item in active_task_lines])
     lines.extend(["", "## Open Risks, Blockers & Untested Scope"])
     lines.extend([f"- {item}" for item in blockers_list] or ["- None recorded"])
     starter_lines = [
         "Resume from handoff: read `.agents/ck/HANDOFF.md`, `.agents/ck/context.json`, and the top 3 lines of `artifacts/Conversations/README.md`.",
-        f"Active objective: {objective}",
+        f"Active objective: {safe_objective}",
     ]
     if conv_id:
         starter_lines.append(
@@ -1077,7 +1348,7 @@ def run_handoff(
 
     handoffs_readme = root / "artifacts" / "handoffs" / "README.md"
     rel_from_cat = handoff_file.relative_to(root / "artifacts" / "handoffs").as_posix()
-    safe_obj_label = re.sub(r"[\r\n]+", " ", str(objective)).strip().replace("[", r"\[").replace("]", r"\]")
+    safe_obj_label = safe_objective.replace("[", r"\[").replace("]", r"\]")
     bullet = f"- {date_str} (`{ts_iso}`) — [{safe_obj_label}](./{rel_from_cat})"
     _insert_readme_bullet(handoffs_readme, bullet, default_heading="# Session Handoffs Vault")
 
@@ -1089,7 +1360,7 @@ def run_handoff(
             root_art_readme.write_text(art_text, encoding="utf-8")
 
     history_file = save_checkpoint(
-        objective=objective,
+        objective=safe_objective,
         status="HANDOFF_READY",
         touched_files=touched_list,
         key_decisions=settled_list,
@@ -1153,24 +1424,35 @@ _META_LANG_DOC_RE = re.compile(
 )
 
 
-def _replace_configured_language(text: str, old_lang: Optional[str], new_lang: str) -> str:
+def _replace_configured_language(
+    text: str,
+    old_lang: Optional[str],
+    new_lang: str,
+    target_path: Optional[Path] = None,
+) -> str:
     protected: List[str] = []
 
     def _stash(m: re.Match[str]) -> str:
         protected.append(m.group(0))
         return f"\x00META_LANG_DOC_{len(protected) - 1}\x00"
 
+    effective_new = _escape_placeholder_for_file(target_path, new_lang) if target_path is not None else new_lang
+    effective_old = (
+        _escape_placeholder_for_file(target_path, old_lang)
+        if (old_lang and target_path is not None)
+        else old_lang
+    )
     masked = _META_LANG_DOC_RE.sub(_stash, text)
-    updated = masked.replace(CHAT_LANG_PLACEHOLDER, new_lang)
+    updated = masked.replace(CHAT_LANG_PLACEHOLDER, effective_new)
     for idx, original in enumerate(protected):
         updated = updated.replace(f"\x00META_LANG_DOC_{idx}\x00", original)
-    if old_lang and old_lang != new_lang:
+    if effective_old and effective_old != effective_new:
         pattern = re.compile(
             r"(everyday \*\*`|accessible `|in `|Lang:\s*)"
-            + re.escape(old_lang)
+            + re.escape(effective_old)
             + r"(`(?:\*\*)?|\b)"
         )
-        updated = pattern.sub(lambda m: f"{m.group(1)}{new_lang}{m.group(2)}", updated)
+        updated = pattern.sub(lambda m: f"{m.group(1)}{effective_new}{m.group(2)}", updated)
     return updated
 
 
@@ -1180,12 +1462,10 @@ def run_set_language(
     create_backup: bool = True,
 ) -> Dict[str, Any]:
     """Configures or permanently updates chat/artifacts language across AGENTS.md and workflow files (with Pre-Action Backup)."""
-    lang = language.strip()
-    if not lang or "{{" in lang or "}}" in lang:
-        raise ValueError("Language must be a non-empty string without placeholder braces.")
+    lang = _validate_placeholder_value(CHAT_LANG_PLACEHOLDER, language)
 
     root = (repo_root or REPO_ROOT).resolve()
-    existing_ck = _load_context_json(root)
+    existing_ck = _load_context_json(root, strict=True)
     old_lang = (
         existing_ck["chat_language"].strip()
         if isinstance(existing_ck.get("chat_language"), str) and existing_ck["chat_language"].strip()
@@ -1197,8 +1477,9 @@ def run_set_language(
         if p.name == "workflow_hooks.py":
             continue
         raw = p.read_text(encoding="utf-8", errors="replace")
-        replaced = _replace_configured_language(raw, old_lang, lang)
+        replaced = _replace_configured_language(raw, old_lang, lang, target_path=p)
         if replaced != raw:
+            _validate_rendered_file_syntax(p, replaced)
             candidates.append((p, replaced))
 
     updated_rel = [p.relative_to(root).as_posix() for p, _ in candidates]
@@ -1211,21 +1492,20 @@ def run_set_language(
             repo_root=root,
         )
 
-    for path, new_text in candidates:
-        path.write_text(new_text, encoding="utf-8")
-
     ck_path = root / ".agents" / "ck" / "context.json"
-    ck: Dict[str, Any] = {}
-    if ck_path.is_file():
-        try:
-            loaded_ck = json.loads(ck_path.read_text(encoding="utf-8"))
-            if isinstance(loaded_ck, dict):
-                ck = loaded_ck
-        except (OSError, json.JSONDecodeError):
-            ck = {}
-    ck["chat_language"] = lang
-    ck_path.parent.mkdir(parents=True, exist_ok=True)
-    ck_path.write_text(json.dumps(ck, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    ck_pending_text: Optional[str] = None
+    for path, new_text in candidates:
+        if path == ck_path:
+            ck_pending_text = new_text
+            continue
+        _atomic_write_text(path, new_text)
+
+    with _file_lock(ck_path.parent / ".context.lock"):
+        if ck_pending_text is not None:
+            _atomic_write_text(ck_path, ck_pending_text)
+        ck = _load_context_json(root, strict=True)
+        ck["chat_language"] = lang
+        _atomic_write_text(ck_path, json.dumps(ck, indent=2, ensure_ascii=False) + "\n")
 
     print(f"[Language] Set chat/artifacts language to '{lang}' across {len(updated_rel)} file(s).")
     return {
@@ -1261,7 +1541,7 @@ def run_setup(
 ) -> Dict[str, Any]:
     """Runs first-time or reconfiguration setup: language, workflow profile, optional .diff, auto-feature toggles, gated Tier 2 swarm pool/criteria, and protected source dir."""
     root = (repo_root or REPO_ROOT).resolve()
-    existing_ck = _load_context_json(root)
+    existing_ck = _load_context_json(root, strict=True)
     old_lang = (
         existing_ck["chat_language"].strip()
         if isinstance(existing_ck.get("chat_language"), str) and existing_ck["chat_language"].strip()
@@ -1270,9 +1550,7 @@ def run_setup(
 
     lang: Optional[str] = None
     if language is not None:
-        lang = language.strip()
-        if not lang or "{{" in lang or "}}" in lang:
-            raise ValueError("Language must be a non-empty string without placeholder braces.")
+        lang = _validate_placeholder_value(CHAT_LANG_PLACEHOLDER, language)
     elif old_lang:
         lang = old_lang
 
@@ -1333,11 +1611,25 @@ def run_setup(
         if p.name == "workflow_hooks.py":
             continue
         raw = p.read_text(encoding="utf-8", errors="replace")
-        updated_text = _replace_configured_language(raw, old_lang, lang) if lang else raw
+        updated_text = _replace_configured_language(raw, old_lang, lang, target_path=p) if lang else raw
         if configured_src_prefix and SRC_DIR_PLACEHOLDER in updated_text:
-            updated_text = updated_text.replace(SRC_DIR_PLACEHOLDER, configured_src_prefix)
+            updated_text = updated_text.replace(
+                SRC_DIR_PLACEHOLDER, _escape_placeholder_for_file(p, configured_src_prefix)
+            )
         if updated_text != raw:
+            _validate_rendered_file_syntax(p, updated_text)
             lang_updates.append((p, updated_text))
+
+    rendered_profile_files: Dict[str, str] = {}
+    for rel_key, content in profile_files_map.items():
+        dest = root / rel_key
+        rendered = _replace_configured_language(content, old_lang, lang, target_path=dest) if lang else content
+        if configured_src_prefix and SRC_DIR_PLACEHOLDER in rendered:
+            rendered = rendered.replace(
+                SRC_DIR_PLACEHOLDER, _escape_placeholder_for_file(dest, configured_src_prefix)
+            )
+        _validate_rendered_file_syntax(dest, rendered)
+        rendered_profile_files[rel_key] = rendered
 
     touched_rel_set = set(profile_files_map.keys())
     touched_rel_set.update(p.relative_to(root).as_posix() for p, _ in lang_updates)
@@ -1345,6 +1637,21 @@ def run_setup(
     if ck_path.is_file():
         touched_rel_set.add(ck_path.relative_to(root).as_posix())
     touched_rel = sorted(touched_rel_set)
+
+    pre_auto_features = _resolve_auto_features(
+        existing_ck,
+        auto_preset=auto_preset,
+        auto_overrides=auto_features,
+    )
+    if pre_auto_features.get("auto_swarm"):
+        _resolve_swarm_pool(existing_ck, swarm_pool=swarm_pool)
+        _resolve_swarm_criteria(
+            existing_ck,
+            swarm_trigger=swarm_trigger,
+            min_files=swarm_min_files,
+            min_streams=swarm_min_streams,
+            min_quota=swarm_min_quota,
+        )
 
     backup_dir: Optional[Path] = None
     if touched_rel and create_backup:
@@ -1355,57 +1662,63 @@ def run_setup(
             repo_root=root,
         )
 
-    for rel_key, content in profile_files_map.items():
+    ck_pending_text: Optional[str] = None
+    for rel_key, rendered in rendered_profile_files.items():
         dest = root / rel_key
+        if dest == ck_path:
+            ck_pending_text = rendered
+            continue
         dest.parent.mkdir(parents=True, exist_ok=True)
-        rendered = _replace_configured_language(content, old_lang, lang) if lang else content
-        if configured_src_prefix and SRC_DIR_PLACEHOLDER in rendered:
-            rendered = rendered.replace(SRC_DIR_PLACEHOLDER, configured_src_prefix)
-        dest.write_text(rendered, encoding="utf-8")
+        _atomic_write_text(dest, rendered)
 
     for path, new_text in lang_updates:
         rel_key = path.relative_to(root).as_posix()
         if rel_key in profile_files_map:
             continue
-        path.write_text(new_text, encoding="utf-8")
+        if path == ck_path:
+            ck_pending_text = new_text
+            continue
+        _atomic_write_text(path, new_text)
 
-    ck = dict(existing_ck)
-    if lang:
-        ck["chat_language"] = lang
-    if profile_id:
-        ck["workflow_profile"] = profile_id
-    elif "workflow_profile" not in ck:
-        ck["workflow_profile"] = "coding"
-    if existing_prefixes:
-        ck["protected_prefixes"] = existing_prefixes
-    effective_auto_features = _resolve_auto_features(
-        existing_ck,
-        auto_preset=auto_preset,
-        auto_overrides=auto_features,
-    )
-    swarm_enabled = bool(effective_auto_features.get("auto_swarm"))
-    effective_swarm_pool: Optional[str] = None
-    effective_swarm_criteria: Optional[Dict[str, Any]] = None
-    if swarm_enabled:
-        effective_swarm_pool = _resolve_swarm_pool(existing_ck, swarm_pool=swarm_pool)
-        effective_swarm_criteria = _resolve_swarm_criteria(
-            existing_ck,
-            swarm_trigger=swarm_trigger,
-            min_files=swarm_min_files,
-            min_streams=swarm_min_streams,
-            min_quota=swarm_min_quota,
+    with _file_lock(ck_path.parent / ".context.lock"):
+        if ck_pending_text is not None:
+            _atomic_write_text(ck_path, ck_pending_text)
+        ck = _load_context_json(root, strict=True)
+        if lang:
+            ck["chat_language"] = lang
+        if profile_id:
+            ck["workflow_profile"] = profile_id
+        elif "workflow_profile" not in ck:
+            ck["workflow_profile"] = "coding"
+        if existing_prefixes:
+            ck["protected_prefixes"] = existing_prefixes
+        effective_auto_features = _resolve_auto_features(
+            ck,
+            auto_preset=auto_preset,
+            auto_overrides=auto_features,
         )
-        ck["swarm_pool"] = effective_swarm_pool
-        ck["swarm_criteria"] = effective_swarm_criteria
-    else:
-        ck.pop("swarm_pool", None)
-        ck.pop("swarm_criteria", None)
+        swarm_enabled = bool(effective_auto_features.get("auto_swarm"))
+        effective_swarm_pool: Optional[str] = None
+        effective_swarm_criteria: Optional[Dict[str, Any]] = None
+        if swarm_enabled:
+            effective_swarm_pool = _resolve_swarm_pool(ck, swarm_pool=swarm_pool)
+            effective_swarm_criteria = _resolve_swarm_criteria(
+                ck,
+                swarm_trigger=swarm_trigger,
+                min_files=swarm_min_files,
+                min_streams=swarm_min_streams,
+                min_quota=swarm_min_quota,
+            )
+            ck["swarm_pool"] = effective_swarm_pool
+            ck["swarm_criteria"] = effective_swarm_criteria
+        else:
+            ck.pop("swarm_pool", None)
+            ck.pop("swarm_criteria", None)
 
-    ck["save_diff"] = effective_save_diff
-    ck["auto_features"] = effective_auto_features
-    ck["setup_completed"] = True
-    ck_path.parent.mkdir(parents=True, exist_ok=True)
-    ck_path.write_text(json.dumps(ck, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        ck["save_diff"] = effective_save_diff
+        ck["auto_features"] = effective_auto_features
+        ck["setup_completed"] = True
+        _atomic_write_text(ck_path, json.dumps(ck, indent=2, ensure_ascii=False) + "\n")
 
     enabled_auto = [k for k in AUTO_FEATURE_KEYS if effective_auto_features.get(k)]
     auto_summary = ",".join(enabled_auto) if enabled_auto else "none"
@@ -1441,11 +1754,21 @@ def run_setup(
 
 def _sanitize_scanned_value(text: Any, max_len: int = 160) -> str:
     cleaned = re.sub(r"[\x00-\x1f\x7f-\x9f]+", " ", str(text or ""))
-    cleaned = cleaned.replace("{{", "(").replace("}}", ")")
+    cleaned = cleaned.replace("{{", "(").replace("}}", ")").replace("<", "(").replace(">", ")").replace("```", "'''")
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
     if len(cleaned) > max_len:
         return cleaned[: max(1, max_len - 3)].rstrip() + "..."
     return cleaned
+
+
+def _filter_scanned_secret(val: str) -> str:
+    if not val:
+        return ""
+    try:
+        _assert_no_secrets(val)
+    except ValueError:
+        return ""
+    return val
 
 
 def _parse_pyproject_basic(pyproject_path: Path) -> Tuple[str, str, List[str]]:
@@ -1511,7 +1834,7 @@ def _extract_readme_summary(readme_path: Path) -> str:
             continue
         if line.startswith(("#", ">", "![", "[![", "<", "|", "---", "***", "- ", "* ")):
             continue
-        return _sanitize_scanned_value(line, max_len=160)
+        return _sanitize_scanned_value(_filter_scanned_secret(line), max_len=160)
     return ""
 
 
@@ -1587,9 +1910,9 @@ def scan_project(repo_root: Optional[Path] = None) -> Dict[str, Any]:
             pkg = {}
         if isinstance(pkg, dict):
             if isinstance(pkg.get("name"), str) and pkg["name"].strip():
-                project_name = _sanitize_scanned_value(pkg["name"], max_len=80)
+                project_name = _sanitize_scanned_value(_filter_scanned_secret(pkg["name"]), max_len=80)
             if isinstance(pkg.get("description"), str) and pkg["description"].strip():
-                project_objective = _sanitize_scanned_value(pkg["description"], max_len=160)
+                project_objective = _sanitize_scanned_value(_filter_scanned_secret(pkg["description"]), max_len=160)
             all_deps = {}
             for dk in ("dependencies", "devDependencies", "peerDependencies"):
                 if isinstance(pkg.get(dk), dict):
@@ -1647,9 +1970,9 @@ def scan_project(repo_root: Optional[Path] = None) -> Dict[str, Any]:
         _add_tech("Python")
         p_name, p_desc, p_deps = _parse_pyproject_basic(pyproject)
         if not project_name and p_name:
-            project_name = _sanitize_scanned_value(p_name, max_len=80)
+            project_name = _sanitize_scanned_value(_filter_scanned_secret(p_name), max_len=80)
         if not project_objective and p_desc:
-            project_objective = _sanitize_scanned_value(p_desc, max_len=160)
+            project_objective = _sanitize_scanned_value(_filter_scanned_secret(p_desc), max_len=160)
         py_deps_blob += " " + " ".join(p_deps)
         if (root / "uv.lock").is_file():
             commands.setdefault("install", "uv sync")
@@ -1697,7 +2020,7 @@ def scan_project(repo_root: Optional[Path] = None) -> Dict[str, Any]:
         raw_cargo = cargo_toml.read_text(encoding="utf-8", errors="replace")
         m_cname = re.search(r'(?m)^\s*name\s*=\s*"([^"]+)"', raw_cargo)
         if not project_name and m_cname:
-            project_name = _sanitize_scanned_value(m_cname.group(1), max_len=80)
+            project_name = _sanitize_scanned_value(_filter_scanned_secret(m_cname.group(1)), max_len=80)
         commands.setdefault("build", "cargo build")
         commands.setdefault("test", "cargo test")
         commands.setdefault("lint", "cargo clippy")
@@ -1709,7 +2032,7 @@ def scan_project(repo_root: Optional[Path] = None) -> Dict[str, Any]:
         raw_go = go_mod.read_text(encoding="utf-8", errors="replace")
         m_mod = re.search(r"(?m)^module\s+(\S+)", raw_go)
         if not project_name and m_mod:
-            project_name = _sanitize_scanned_value(m_mod.group(1).rstrip("/").split("/")[-1], max_len=80)
+            project_name = _sanitize_scanned_value(_filter_scanned_secret(m_mod.group(1).rstrip("/").split("/")[-1]), max_len=80)
         commands.setdefault("build", "go build ./...")
         commands.setdefault("test", "go test ./...")
 
@@ -1751,7 +2074,7 @@ def scan_project(repo_root: Optional[Path] = None) -> Dict[str, Any]:
         recommended_profile = "coding"
 
     if not project_name:
-        project_name = _sanitize_scanned_value(root.name, max_len=80)
+        project_name = _sanitize_scanned_value(_filter_scanned_secret(root.name), max_len=80)
     if not project_objective:
         project_objective = _extract_readme_summary(root / "README.md")
 
@@ -1829,8 +2152,10 @@ def scan_project(repo_root: Optional[Path] = None) -> Dict[str, Any]:
 
 
 def _escape_placeholder_for_file(path: Path, value: str) -> str:
-    if path.suffix.lower() in (".json", ".py"):
+    if path.suffix.lower() == ".json":
         return json.dumps(value, ensure_ascii=False)[1:-1]
+    if path.suffix.lower() == ".py":
+        return json.dumps(value, ensure_ascii=False)[1:-1].replace("'", "\\'")
     return value
 
 
@@ -1842,6 +2167,15 @@ def _validate_python_syntax_if_py(path: Path, content: str) -> None:
         compile(content, str(path), "exec", flags=flags)
     except (SyntaxError, ValueError) as exc:
         raise ValueError(f"Refusing to write invalid Python syntax to {path.name}: {exc}") from exc
+
+
+def _validate_rendered_file_syntax(path: Path, content: str) -> None:
+    if path.suffix.lower() == ".json":
+        try:
+            json.loads(content)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"Refusing to write invalid JSON syntax to {path.name}: {exc}") from exc
+    _validate_python_syntax_if_py(path, content)
 
 
 def run_scan_project(
@@ -1874,7 +2208,7 @@ def run_scan_project(
                     replacement = _escape_placeholder_for_file(p, value)
                     updated = updated.replace(token, replacement)
             if updated != raw:
-                _validate_python_syntax_if_py(p, updated)
+                _validate_rendered_file_syntax(p, updated)
                 candidates.append((p, updated))
 
         touched_rel = [p.relative_to(root).as_posix() for p, _ in candidates]
@@ -1898,45 +2232,51 @@ def run_scan_project(
                 repo_root=root,
             )
 
+        ck_pending_text: Optional[str] = None
         for p, updated in candidates:
-            p.write_text(updated, encoding="utf-8")
             applied_files.append(p.relative_to(root).as_posix())
+            if p == ck_path:
+                ck_pending_text = updated
+                continue
+            _atomic_write_text(p, updated)
 
-        ck = _load_context_json(root)
-        ck_changed = False
-        saved_values = ck.get("placeholder_values")
-        if not isinstance(saved_values, dict):
-            saved_values = {}
-        else:
-            saved_values = dict(saved_values)
-        for token, value in validated_placeholders.items():
-            if token not in OPTIONAL_PLACEHOLDERS and isinstance(value, str) and value.strip():
-                bare_key = token[2:-2] if token.startswith("{{") and token.endswith("}}") else token
-                if saved_values.get(bare_key) != value:
-                    saved_values[bare_key] = value
+        with _file_lock(ck_path.parent / ".context.lock"):
+            if ck_pending_text is not None:
+                _atomic_write_text(ck_path, ck_pending_text)
+            ck = _load_context_json(root, strict=True)
+            ck_changed = False
+            saved_values = ck.get("placeholder_values")
+            if not isinstance(saved_values, dict):
+                saved_values = {}
+            else:
+                saved_values = dict(saved_values)
+            for token, value in validated_placeholders.items():
+                if token not in OPTIONAL_PLACEHOLDERS and isinstance(value, str) and value.strip():
+                    bare_key = token[2:-2] if token.startswith("{{") and token.endswith("}}") else token
+                    if saved_values.get(bare_key) != value:
+                        saved_values[bare_key] = value
+                        ck_changed = True
+            if saved_values:
+                ck["placeholder_values"] = saved_values
+
+            if update_ck:
+                existing_prefixes = [
+                    str(x)
+                    for x in ck.get("protected_prefixes", [])
+                    if isinstance(x, str) and x.strip() and "{{" not in x
+                ] if isinstance(ck.get("protected_prefixes"), list) else []
+                norm_src = _normalize_protected_prefix(src_dir, root)
+                if norm_src not in existing_prefixes:
+                    existing_prefixes.append(norm_src)
+                    ck["protected_prefixes"] = existing_prefixes
                     ck_changed = True
-        if saved_values:
-            ck["placeholder_values"] = saved_values
 
-        if update_ck:
-            existing_prefixes = [
-                str(x)
-                for x in ck.get("protected_prefixes", [])
-                if isinstance(x, str) and x.strip() and "{{" not in x
-            ] if isinstance(ck.get("protected_prefixes"), list) else []
-            norm_src = _normalize_protected_prefix(src_dir, root)
-            if norm_src not in existing_prefixes:
-                existing_prefixes.append(norm_src)
-                ck["protected_prefixes"] = existing_prefixes
+            if ck.get("post_upgrade_placeholders_pending") and not scan_placeholders(repo_root=root, include_optional=False):
+                ck["post_upgrade_placeholders_pending"] = False
                 ck_changed = True
 
-        if ck.get("post_upgrade_placeholders_pending") and not scan_placeholders(repo_root=root, include_optional=False):
-            ck["post_upgrade_placeholders_pending"] = False
-            ck_changed = True
-
-        if ck_changed:
-            ck_path.parent.mkdir(parents=True, exist_ok=True)
-            ck_path.write_text(json.dumps(ck, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+            if ck_changed:
+                _atomic_write_text(ck_path, json.dumps(ck, indent=2, ensure_ascii=False) + "\n")
 
     result = {
         **report,
@@ -1990,6 +2330,8 @@ def _normalize_placeholder_token(raw_key: str) -> str:
 
 
 def _validate_placeholder_value(token: str, raw_value: str) -> str:
+    if any(ch in raw_value for ch in ("\r", "\n", "\x00")):
+        raise ValueError(f"Value for {token} must not contain newlines or NUL bytes.")
     value = raw_value.strip()
     if not value:
         raise ValueError(f"Value for {token} must be non-empty.")
@@ -1999,6 +2341,7 @@ def _validate_placeholder_value(token: str, raw_value: str) -> str:
         raise ValueError(f"Value for {token} must not contain a hardcoded drive letter path.")
     if PLACEHOLDER_SECRET_RE.search(value):
         raise ValueError(f"Refusing to write potential secret/credential into {token}.")
+    _assert_no_secrets(value)
     if token == "{{FORBIDDEN_COMMAND_REGEX}}":
         try:
             re.compile(value)
@@ -2090,6 +2433,8 @@ def run_set_placeholders(
     for raw_k, raw_v in pairs:
         token = _normalize_placeholder_token(raw_k)
         normalized[token] = _validate_placeholder_value(token, raw_v)
+    if SRC_DIR_PLACEHOLDER in normalized:
+        normalized[SRC_DIR_PLACEHOLDER] = _normalize_protected_prefix(normalized[SRC_DIR_PLACEHOLDER], root)
 
     if not normalized and not dismiss_upgrade_notice:
         raise ValueError("Provide at least one --set KEY=VALUE pair or --dismiss-upgrade-notice.")
@@ -2106,12 +2451,12 @@ def run_set_placeholders(
                 if token not in updated:
                     continue
                 if token == CHAT_LANG_PLACEHOLDER:
-                    updated = _replace_configured_language(updated, None, value)
+                    updated = _replace_configured_language(updated, None, value, target_path=path)
                 else:
                     replacement = _escape_placeholder_for_file(path, value)
                     updated = updated.replace(token, replacement)
             if updated != raw:
-                _validate_python_syntax_if_py(path, updated)
+                _validate_rendered_file_syntax(path, updated)
                 candidates.append((path, updated))
 
     ck_path = root / ".agents" / "ck" / "context.json"
@@ -2131,45 +2476,51 @@ def run_set_placeholders(
         )
 
     applied_files: List[str] = []
+    ck_pending_text: Optional[str] = None
     for path, updated in candidates:
-        path.write_text(updated, encoding="utf-8")
         applied_files.append(path.relative_to(root).as_posix())
+        if path == ck_path:
+            ck_pending_text = updated
+            continue
+        _atomic_write_text(path, updated)
 
-    ck = _load_context_json(root)
-    saved_values = ck.get("placeholder_values")
-    if not isinstance(saved_values, dict):
-        saved_values = {}
-    else:
-        saved_values = dict(saved_values)
-    for token, value in normalized.items():
-        if token not in OPTIONAL_PLACEHOLDERS:
-            bare_key = token[2:-2] if token.startswith("{{") and token.endswith("}}") else token
-            saved_values[bare_key] = value
-    if saved_values:
-        ck["placeholder_values"] = saved_values
+    with _file_lock(ck_path.parent / ".context.lock"):
+        if ck_pending_text is not None:
+            _atomic_write_text(ck_path, ck_pending_text)
+        ck = _load_context_json(root, strict=True)
+        saved_values = ck.get("placeholder_values")
+        if not isinstance(saved_values, dict):
+            saved_values = {}
+        else:
+            saved_values = dict(saved_values)
+        for token, value in normalized.items():
+            if token not in OPTIONAL_PLACEHOLDERS:
+                bare_key = token[2:-2] if token.startswith("{{") and token.endswith("}}") else token
+                saved_values[bare_key] = value
+        if saved_values:
+            ck["placeholder_values"] = saved_values
 
-    if CHAT_LANG_PLACEHOLDER in normalized:
-        ck["chat_language"] = normalized[CHAT_LANG_PLACEHOLDER]
-    if SRC_DIR_PLACEHOLDER in normalized:
-        existing_prefixes = [
-            str(x)
-            for x in ck.get("protected_prefixes", [])
-            if isinstance(x, str) and x.strip() and "{{" not in x
-        ] if isinstance(ck.get("protected_prefixes"), list) else []
-        norm_src = _normalize_protected_prefix(normalized[SRC_DIR_PLACEHOLDER], root)
-        if norm_src not in existing_prefixes:
-            existing_prefixes.append(norm_src)
-        ck["protected_prefixes"] = existing_prefixes
+        if CHAT_LANG_PLACEHOLDER in normalized:
+            ck["chat_language"] = normalized[CHAT_LANG_PLACEHOLDER]
+        if SRC_DIR_PLACEHOLDER in normalized:
+            existing_prefixes = [
+                str(x)
+                for x in ck.get("protected_prefixes", [])
+                if isinstance(x, str) and x.strip() and "{{" not in x
+            ] if isinstance(ck.get("protected_prefixes"), list) else []
+            norm_src = _normalize_protected_prefix(normalized[SRC_DIR_PLACEHOLDER], root)
+            if norm_src not in existing_prefixes:
+                existing_prefixes.append(norm_src)
+            ck["protected_prefixes"] = existing_prefixes
 
-    remaining_active = scan_placeholders(repo_root=root, include_optional=False)
-    notice_cleared = False
-    if dismiss_upgrade_notice or not remaining_active:
-        if ck.get("post_upgrade_placeholders_pending"):
-            notice_cleared = True
-        ck["post_upgrade_placeholders_pending"] = False
+        remaining_active = scan_placeholders(repo_root=root, include_optional=False)
+        notice_cleared = False
+        if dismiss_upgrade_notice or not remaining_active:
+            if ck.get("post_upgrade_placeholders_pending"):
+                notice_cleared = True
+            ck["post_upgrade_placeholders_pending"] = False
 
-    ck_path.parent.mkdir(parents=True, exist_ok=True)
-    ck_path.write_text(json.dumps(ck, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        _atomic_write_text(ck_path, json.dumps(ck, indent=2, ensure_ascii=False) + "\n")
 
     result = {
         "applied_tokens": sorted(normalized.keys()),
@@ -2216,13 +2567,22 @@ def _is_junction_or_symlink(path: Path) -> bool:
 
 
 def _is_prunable_backup_entry(item: Path) -> bool:
-    if _is_junction_or_symlink(item):
+    if _is_junction_or_symlink(item) or not item.is_dir():
         return False
-    if re.match(r"^\d{8}T\d{6}\d{6}Z", item.name) or re.match(r"^\d{8}(?:[-_]|$)", item.name):
-        return True
-    if item.is_dir() and (item / "manifest.json").is_file():
-        return True
-    return False
+    if not re.match(r"^\d{8}(?:T\d{12}Z_|-)", item.name):
+        return False
+    manifest_file = item / "manifest.json"
+    if _is_junction_or_symlink(manifest_file) or not manifest_file.is_file():
+        return False
+    try:
+        data = json.loads(manifest_file.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return False
+    return (
+        isinstance(data, dict)
+        and isinstance(data.get("files"), dict)
+        and isinstance(data.get("timestamp"), str)
+    )
 
 
 def _parse_backup_utc(item: Path) -> datetime:
@@ -2276,6 +2636,8 @@ def _dir_size_bytes(path: Path) -> int:
 def _remove_entry_safe(path: Path, retries: int = 3, delay_sec: float = 0.15) -> Optional[str]:
     def _handle_readonly(func: Any, target_path: str, exc: BaseException) -> None:
         if isinstance(exc, PermissionError):
+            if _is_junction_or_symlink(Path(target_path)):
+                raise exc
             try:
                 os.chmod(target_path, stat.S_IWRITE)
                 func(target_path)
@@ -2319,12 +2681,14 @@ def run_rollback(
 ) -> Dict[str, List[str]]:
     """Restores backed_up files (verifying SHA-256) and removes absent files per manifest.json."""
     root = (repo_root or REPO_ROOT).resolve()
-    backup_base = (root / "backup").resolve()
-    bdir = (
-        (backup_dir if backup_dir.is_absolute() else root / backup_dir).resolve()
-        if backup_dir
-        else _find_latest_backup(root)
-    )
+    backup_base_raw = root / "backup"
+    if not allow_external_backup and _is_junction_or_symlink(backup_base_raw):
+        raise ValueError(f"Refusing backup directory through symlink/junction: {backup_base_raw}")
+    backup_base = backup_base_raw.resolve()
+    raw_bdir = (backup_dir if backup_dir.is_absolute() else root / backup_dir) if backup_dir else None
+    if raw_bdir is not None and _is_junction_or_symlink(raw_bdir):
+        raise ValueError(f"Refusing symlink/junction backup directory: {raw_bdir}")
+    bdir = raw_bdir.resolve() if raw_bdir is not None else _find_latest_backup(root)
     if not allow_external_backup:
         try:
             bdir.relative_to(backup_base)
@@ -2332,9 +2696,11 @@ def run_rollback(
             raise ValueError(f"Refusing backup directory outside {backup_base}: {bdir}") from exc
 
     manifest_path = bdir / "manifest.json"
-    if not manifest_path.is_file():
+    if _is_junction_or_symlink(manifest_path) or not manifest_path.is_file():
         raise FileNotFoundError(f"Backup manifest not found: {manifest_path}")
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if not isinstance(manifest, dict):
+        raise ValueError(f"Invalid manifest JSON object in {manifest_path}")
     files_map = manifest.get("files")
     if not isinstance(files_map, dict):
         raise ValueError(f"Invalid manifest files map in {manifest_path}")
@@ -2357,13 +2723,24 @@ def run_rollback(
             continue
         status = entry.get("status")
         if status == "backed_up":
-            if raw_dest.is_symlink():
-                raise ValueError(f"Refusing to overwrite symlink during rollback: {rel_path}")
+            if _is_junction_or_symlink(raw_dest):
+                raise ValueError(f"Refusing to overwrite symlink/junction during rollback: {rel_path}")
+            cur_parent = raw_dest.parent
+            while cur_parent != root and cur_parent != cur_parent.parent:
+                if _is_junction_or_symlink(cur_parent):
+                    raise ValueError(f"Refusing rollback through symlink/junction parent directory: {rel_path}")
+                if cur_parent.exists() and not cur_parent.is_dir():
+                    raise ValueError(
+                        f"Refusing rollback: parent directory path is an existing file ({cur_parent.relative_to(root).as_posix()})"
+                    )
+                cur_parent = cur_parent.parent
             dest = raw_dest.resolve()
             try:
                 dest.relative_to(root)
             except ValueError as exc:
                 raise ValueError(f"Refusing path outside repo root: {rel_path}") from exc
+            if dest.is_dir():
+                raise ValueError(f"Refusing to overwrite directory during rollback: {rel_path}")
             backup_name = str(entry.get("backup_file") or "")
             src = _resolve_contained_backup_file(bdir, backup_name, rel_path)
             if not src.is_file():
@@ -2378,29 +2755,64 @@ def run_rollback(
                 )
             planned_restore.append((rel_path, src, dest))
         elif status == "absent":
-            if raw_dest.is_symlink():
+            norm_rel_cf = Path(rel_path).as_posix().casefold()
+            if (
+                norm_rel_cf in ("artifacts", "ref")
+                or norm_rel_cf.startswith(("artifacts/", "ref/"))
+            ):
+                raise ValueError(f"Refusing rollback removal under protected artifacts/ or Ref/: {rel_path}")
+            if _is_junction_or_symlink(raw_dest):
                 planned_remove.append((rel_path, raw_dest))
             else:
                 dest = raw_dest.resolve()
                 try:
-                    dest.relative_to(root)
+                    resolved_rel_cf = dest.relative_to(root).as_posix().casefold()
                 except ValueError as exc:
                     raise ValueError(f"Refusing path outside repo root: {rel_path}") from exc
+                if (
+                    resolved_rel_cf in ("artifacts", "ref")
+                    or resolved_rel_cf.startswith(("artifacts/", "ref/"))
+                ):
+                    raise ValueError(
+                        f"Refusing rollback removal resolving under protected artifacts/ or Ref/: {rel_path}"
+                    )
                 if dest.is_file():
                     planned_remove.append((rel_path, dest))
                 else:
                     unchanged.append(rel_path)
 
+    restore_norm_map: Dict[str, str] = {}
+    ancestor_dirs: Dict[str, str] = {}
+    for rel_path, _, _ in planned_restore:
+        raw_parts = [p for p in Path(rel_path).as_posix().split("/") if p and p != "."]
+        if os.name == "nt":
+            raw_parts = [p.rstrip(". ") for p in raw_parts]
+        norm_full = _norm_case_path("/".join(raw_parts))
+        restore_norm_map[norm_full] = rel_path
+        for depth in range(1, len(raw_parts)):
+            anc = _norm_case_path("/".join(raw_parts[:depth]))
+            ancestor_dirs.setdefault(anc, rel_path)
+    for norm_full, orig_path in restore_norm_map.items():
+        if norm_full in ancestor_dirs:
+            raise ValueError(
+                f"Refusing rollback: intra-manifest file/directory collision between '{orig_path}' and '{ancestor_dirs[norm_full]}'"
+            )
+
     restored: List[str] = []
     removed: List[str] = []
     for rel_path, src, dest in planned_restore:
         if apply:
+            if dest.is_dir():
+                raise ValueError(f"Refusing to overwrite directory during rollback: {rel_path}")
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, dest)
         restored.append(rel_path)
     for rel_path, dest in planned_remove:
         if apply:
-            dest.unlink(missing_ok=True)
+            if _is_junction_or_symlink(dest) and dest.is_dir() and not dest.is_symlink():
+                dest.rmdir()
+            else:
+                dest.unlink(missing_ok=True)
         removed.append(rel_path)
 
     mode_label = "Applied" if apply else "Dry-Run"
@@ -2528,7 +2940,7 @@ def run_version(json_output: bool = False, repo_root: Optional[Path] = None) -> 
 def run_inspect(
     mode: str = "quick",
     tools: Optional[Sequence[str]] = None,
-    timeout: int = 120,
+    timeout: int = 240,
     fail_fast: bool = False,
     json_output: bool = False,
     report: Optional[Path] = None,
@@ -2577,6 +2989,8 @@ def run_inspect(
                 cwd=str(root),
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=timeout,
                 check=False,
             )
@@ -2634,9 +3048,15 @@ def run_inspect(
     return summary
 
 
+class _StrictArgumentParser(argparse.ArgumentParser):
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        kwargs.setdefault("allow_abbrev", False)
+        super().__init__(*args, **kwargs)
+
+
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Portable Agent Workflow — Unified Ops CLI")
-    subparsers = parser.add_subparsers(dest="command", required=True)
+    parser = _StrictArgumentParser(description="Portable Agent Workflow — Unified Ops CLI")
+    subparsers = parser.add_subparsers(dest="command", required=True, parser_class=_StrictArgumentParser)
 
     b = subparsers.add_parser("backup", help="Create Pre-Action Backup with SHA-256 manifest.json")
     b.add_argument("--topic", required=True, help="Short slug for backup folder")
@@ -2684,7 +3104,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=[],
         help="Reusable .py tool script under artifacts/tools/ or .agents/scripts/ (repeatable)",
     )
-    ins.add_argument("--timeout", type=int, default=120, help="Per-gate timeout in seconds (default: 120)")
+    ins.add_argument("--timeout", type=int, default=240, help="Per-gate timeout in seconds (default: 240)")
     ins.add_argument("--fail-fast", action="store_true", help="Stop immediately on first failing gate")
     ins.add_argument("--json", action="store_true", dest="json_output", help="Output JSON report to stdout")
     ins.add_argument("--report", default=None, help="Optional output path to save JSON report")
@@ -2699,6 +3119,7 @@ def build_parser() -> argparse.ArgumentParser:
     lg.add_argument("--decisions", nargs="*", default=None, help="Key decisions")
     lg.add_argument("--next", nargs="*", default=None, dest="next_steps", help="Pending next steps")
     lg.add_argument("--test-status", default=None, help="Test status summary")
+    lg.add_argument("--criteria", nargs="*", default=None, help="Structured Acceptance Criteria statuses")
     lg.add_argument("--role", default="[👑 @lead]", help="Active role tag")
     lg.add_argument("--conversation-id", default=None, help="Source Antigravity conversation ID")
     lg.add_argument("--repo-root", default=None, help="Override repository root")
@@ -2807,18 +3228,24 @@ def build_parser() -> argparse.ArgumentParser:
     ho.add_argument("--next", nargs="*", default=None, dest="next_steps", help="Pending next steps")
     ho.add_argument("--blockers", nargs="*", default=None, help="Open risks, blockers, or untested scope")
     ho.add_argument("--touched", nargs="*", default=None, help="Key touched relative file paths")
+    ho.add_argument("--criteria", nargs="*", default=None, help="Structured Acceptance Criteria statuses")
     ho.add_argument("--conversation-id", default=None, help="Source Antigravity conversation ID for targeted context lookup")
     ho.add_argument("--repo-root", default=None, help="Override repository root")
 
-    tk = subparsers.add_parser("task", help="Log, track, and update persistent tasks (.agents/ck/tasks.json)")
-    tk.add_argument("action", choices=("add", "update", "list", "done"), help="Task operation")
+    tk = subparsers.add_parser("task", help="Log, track, prioritize, and archive persistent tasks (.agents/ck/tasks.json)")
+    tk.add_argument("action", choices=("add", "update", "list", "done", "archive"), help="Task operation")
     tk.add_argument("--id", dest="task_id", default=None, help="Task ID (e.g., T-001)")
     tk.add_argument("--title", default=None, help="Task title")
     tk.add_argument("--status", choices=TASK_VALID_STATUSES, default=None, help="Task status or list filter")
+    tk.add_argument("--priority", choices=TASK_VALID_PRIORITIES, default=None, help="Task priority (P0-P3) or list filter")
     tk.add_argument("--progress", type=int, default=None, help="Completion percentage (0-100)")
+    tk.add_argument("--owner", default=None, help="Assigned agent role or owner")
+    tk.add_argument("--blueprint", default=None, help="Blueprint path or Stable U-ID reference")
+    tk.add_argument("--depends-on", nargs="*", default=None, dest="depends_on", help="Dependency Task IDs")
     tk.add_argument("--blocker", default=None, help="Current blocker note")
     tk.add_argument("--next", dest="next_step", default=None, help="Next concrete step")
-    tk.add_argument("--json", action="store_true", dest="json_output", help="Output JSON for list")
+    tk.add_argument("--sort", choices=("priority", "id"), default=None, dest="sort_by", help="Sort order for list")
+    tk.add_argument("--json", action="store_true", dest="json_output", help="Output JSON for list/archive")
     tk.add_argument("--repo-root", default=None, help="Override repository root")
 
     ver = subparsers.add_parser("version", help="Print canonical workflow name and version (.agents/version.json)")
@@ -2836,6 +3263,55 @@ def build_parser() -> argparse.ArgumentParser:
     cu.add_argument("--json", action="store_true", dest="json_output", help="Output JSON telemetry")
     cu.add_argument("--repo-root", default=None, help="Override repository root")
 
+    st = subparsers.add_parser(
+        "stats",
+        help="Show quantitative workflow telemetry (tasks, bugs, confessions, backups, ADR, learning, context usage)",
+    )
+    st.add_argument("--transcript", default=None, help="Explicit path to transcript.jsonl")
+    st.add_argument("--conversation-id", default=None, help="Conversation ID to include context usage")
+    st.add_argument("--json", action="store_true", dest="json_output", help="Output JSON telemetry")
+    st.add_argument("--repo-root", default=None, help="Override repository root")
+
+    lrn = subparsers.add_parser(
+        "learn",
+        help="Bounded Recursive Self-Improvement CLI (.agents/ck/learning_memory.json)",
+    )
+    lrn.add_argument("action", choices=LEARNING_VALID_ACTIONS, help="Learning memory action")
+    lrn.add_argument("--type", dest="error_type", default=None, help="Error type/category (for record-error)")
+    lrn.add_argument("--context", default=None, help="Normalized error context (for record-error)")
+    lrn.add_argument("--resolution", default=None, help="Verified resolution or fix note (for record-error)")
+    lrn.add_argument("--category", default=None, help="Correction category (for record-correction)")
+    lrn.add_argument("--mistake", default=None, help="What the agent got wrong (for record-correction)")
+    lrn.add_argument("--preferred", default=None, help="Preferred user behavior/rule (for record-correction)")
+    lrn.add_argument("--id", dest="entry_id", default=None, help="Learning entry ID (COR-*, ERR-*, or PAT-*)")
+    lrn.add_argument("--target", choices=LEARNING_VALID_TARGETS, default=None, help="Promotion target")
+    lrn.add_argument("--result", dest="outcome", choices=LEARNING_VALID_OUTCOMES, default=None, help="Outcome result (for verify-outcome)")
+    lrn.add_argument("--op", dest="profile_op", choices=LEARNING_PROFILE_OPS, default=None, help="Profile op (set|remove|list)")
+    lrn.add_argument("--key", dest="profile_key", default=None, help="User preference key (for profile)")
+    lrn.add_argument("--rule", dest="profile_rule", default=None, help="User preference rule text (for profile --op set)")
+    lrn.add_argument("--note", default=None, help="Optional note for promote/dismiss/verify-outcome")
+    lrn.add_argument("--min-count", type=int, default=3, help="Candidate threshold for learn mine (default: 3)")
+    lrn.add_argument("--candidates-only", action="store_true", help="List only AUTO_LEARN_CANDIDATE entries")
+    lrn.add_argument("--save-solution", action="store_true", help="Write artifacts/solutions/ note on promote")
+    lrn.add_argument("--stale-days", type=int, default=60, help="Stale threshold in days for prune (default: 60)")
+    lrn.add_argument("--apply", action="store_true", help="Apply prune deletions (default is dry-run)")
+    lrn.add_argument("--force", action="store_true", help="Re-evaluate PROMOTED/DISMISSED/RETIRED status")
+    lrn.add_argument("--json", action="store_true", dest="json_output", help="Output JSON")
+    lrn.add_argument("--repo-root", default=None, help="Override repository root")
+
+    adr = subparsers.add_parser(
+        "adr",
+        help="Record an Architecture Decision Record (ADR-NNN) in artifacts/project-memory/ and update README",
+    )
+    adr.add_argument("--title", required=True, help="Concise ADR title")
+    adr.add_argument("--context", default="", help="Why this architectural decision was needed")
+    adr.add_argument("--decision", required=True, help="What was decided and enforced")
+    adr.add_argument("--status", default="Accepted", help="Decision status")
+    adr.add_argument("--refs", nargs="*", default=None, help="Optional reference links/notes")
+    adr.add_argument("--id", dest="adr_id", default=None, help="Optional explicit ADR ID (e.g., ADR-001)")
+    adr.add_argument("--json", action="store_true", dest="json_output", help="Output JSON")
+    adr.add_argument("--repo-root", default=None, help="Override repository root")
+
     icp = subparsers.add_parser(
         "install-context-plugin",
         help="Install the bundled Context & Quota Pie-Chart sidecar plugin into ~/.gemini/config/plugins/context-meter",
@@ -2846,14 +3322,129 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 TASK_VALID_STATUSES = ("pending", "in_progress", "blocked", "done")
+TASK_VALID_PRIORITIES = ("P0", "P1", "P2", "P3")
+TASK_PRIORITY_RANK = {"P0": 0, "P1": 1, "P2": 2, "P3": 3}
+TASK_STATUS_URGENCY = {"blocked": 0, "in_progress": 1, "pending": 2, "done": 3}
+
+
+def _register_diff_in_readme(
+    out_path: Path,
+    root: Path,
+    diff_line_count: int,
+    changed_count: int,
+    backup_name: str,
+) -> None:
+    diffs_dir = (root / "artifacts" / "diffs").resolve()
+    try:
+        rel_from_diffs = out_path.resolve().relative_to(diffs_dir).as_posix()
+    except ValueError:
+        return
+    if out_path.name.lower() == "readme.md":
+        return
+    diffs_readme = diffs_dir / "README.md"
+    if diffs_readme.is_file():
+        existing = diffs_readme.read_text(encoding="utf-8", errors="replace")
+        if f"./{rel_from_diffs})" in existing or f"({rel_from_diffs})" in existing or rel_from_diffs in existing:
+            return
+    date_match = re.match(r"^(\d{4}-\d{2}-\d{2})/", rel_from_diffs)
+    date_label = date_match.group(1) if date_match else _utc_now().strftime("%Y-%m-%d")
+    safe_stem = re.sub(r"[\r\n\[\]]+", " ", out_path.stem).strip()
+    bullet = (
+        f"- {date_label} — [Diff: `{safe_stem}` ({changed_count} file(s), {diff_line_count} lines, "
+        f"backup `{backup_name}`)](./{rel_from_diffs})"
+    )
+    _insert_readme_bullet(
+        diffs_readme,
+        bullet,
+        default_heading="# Unified Diffs Catalog",
+    )
+
+
+def _normalize_priority(raw: Optional[str]) -> Optional[str]:
+    if raw is None:
+        return None
+    val = raw.strip().upper()
+    if val not in TASK_VALID_PRIORITIES:
+        raise ValueError(f"Invalid priority '{raw}'. Expected one of: {', '.join(TASK_VALID_PRIORITIES)}")
+    return val
+
+
+def _normalize_depends_on(items: Optional[List[str]]) -> List[str]:
+    if not items:
+        return []
+    seen: set[str] = set()
+    cleaned: List[str] = []
+    for raw in items:
+        tok = str(raw).strip()
+        if tok and tok not in seen:
+            seen.add(tok)
+            cleaned.append(tok)
+    return cleaned
+
+
+def _summarize_handoff_tasks(repo_root: Path) -> List[str]:
+    tasks_path = repo_root / ".agents" / "ck" / "tasks.json"
+    if not tasks_path.is_file() or _is_junction_or_symlink(tasks_path):
+        return []
+    try:
+        data = json.loads(tasks_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return []
+    items = data.get("tasks") if isinstance(data, dict) else None
+    if not isinstance(items, list):
+        return []
+    selected: List[Dict[str, Any]] = []
+    for t in items:
+        if not isinstance(t, dict):
+            continue
+        st = str(t.get("status") or "").strip()
+        prio = str(t.get("priority") or "P2").strip().upper()
+        if st in ("in_progress", "blocked") or (st == "pending" and prio in ("P0", "P1")):
+            selected.append(t)
+    selected.sort(
+        key=lambda t: (
+            TASK_STATUS_URGENCY.get(str(t.get("status") or ""), 9),
+            TASK_PRIORITY_RANK.get(str(t.get("priority") or "P2").upper(), 9),
+            str(t.get("id") or ""),
+        )
+    )
+    lines: List[str] = []
+    for t in selected[:15]:
+        tid = _clean_handoff_inline(t.get("id") or "T-?").replace("`", "'")
+        st = _clean_handoff_inline(t.get("status") or "pending")
+        prio = _clean_handoff_inline(t.get("priority") or "P2").upper()
+        prog = t.get("progress", 0)
+        prog_num = prog if isinstance(prog, int) and not isinstance(prog, bool) else 0
+        title = _clean_handoff_inline(t.get("title") or "").replace("`", "'")
+        parts = [f"`{tid}` [{prio} {st} {prog_num}%] {title}"]
+        owner = _clean_handoff_inline(t.get("owner") or "")
+        if owner:
+            parts.append(f"owner={owner}")
+        bp = _clean_handoff_inline(t.get("blueprint_ref") or "")
+        if bp:
+            parts.append(f"ref={bp}")
+        deps = t.get("depends_on")
+        if isinstance(deps, list) and deps:
+            parts.append(f"deps={','.join(_clean_handoff_inline(d) for d in deps)}")
+        blocker = _clean_handoff_inline(t.get("blocker") or "")
+        if blocker:
+            parts.append(f"blocker={blocker}")
+        nxt = _clean_handoff_inline(t.get("next_step") or "")
+        if nxt:
+            parts.append(f"next={nxt}")
+        lines.append(" | ".join(parts))
+    return lines
 
 
 def _load_tasks_store(tasks_path: Path) -> Dict[str, Any]:
     if not tasks_path.is_file():
-        return {"schema_version": "1.0.0", "updated_at": "", "tasks": []}
+        return {"schema_version": "1.1.0", "updated_at": "", "tasks": [], "archived_tasks": []}
     try:
         data = json.loads(tasks_path.read_text(encoding="utf-8"))
         if isinstance(data, dict) and isinstance(data.get("tasks"), list):
+            data["tasks"] = [t for t in data["tasks"] if isinstance(t, dict)]
+            raw_arch = data.get("archived_tasks")
+            data["archived_tasks"] = [t for t in raw_arch if isinstance(t, dict)] if isinstance(raw_arch, list) else []
             return data
     except (OSError, json.JSONDecodeError):
         pass
@@ -2862,13 +3453,16 @@ def _load_tasks_store(tasks_path: Path) -> Dict[str, Any]:
 
 def _save_tasks_store(tasks_path: Path, store: Dict[str, Any]) -> None:
     tasks_path.parent.mkdir(parents=True, exist_ok=True)
+    store["schema_version"] = "1.1.0"
     store["updated_at"] = _format_rfc3339_utc(_utc_now())
-    tasks_path.write_text(json.dumps(store, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    _atomic_write_text(tasks_path, json.dumps(store, indent=2, ensure_ascii=False) + "\n")
 
 
-def _next_task_id(tasks: List[Dict[str, Any]]) -> str:
+def _next_task_id(tasks: List[Dict[str, Any]], archived: Optional[List[Dict[str, Any]]] = None) -> str:
     max_num = 0
-    for item in tasks:
+    for item in list(tasks) + list(archived or []):
+        if not isinstance(item, dict):
+            continue
         raw_id = str(item.get("id") or "")
         m = re.match(r"^T-(\d+)$", raw_id)
         if m:
@@ -2884,87 +3478,1300 @@ def run_task(
     progress: Optional[int] = None,
     blocker: Optional[str] = None,
     next_step: Optional[str] = None,
+    priority: Optional[str] = None,
+    depends_on: Optional[List[str]] = None,
+    owner: Optional[str] = None,
+    blueprint: Optional[str] = None,
+    sort_by: Optional[str] = None,
     json_output: bool = False,
     repo_root: Optional[Path] = None,
 ) -> Dict[str, Any]:
     root = (repo_root or REPO_ROOT).resolve()
     tasks_path = root / ".agents" / "ck" / "tasks.json"
-    store = _load_tasks_store(tasks_path)
-    tasks: List[Dict[str, Any]] = store["tasks"]
-    now_iso = _format_rfc3339_utc(_utc_now())
-
+    if _is_junction_or_symlink(tasks_path) or _is_junction_or_symlink(tasks_path.parent):
+        raise ValueError(f"Refusing to access tasks store through symlink/junction: {tasks_path}")
     if progress is not None and not (0 <= progress <= 100):
         raise ValueError("Progress must be between 0 and 100")
     if status is not None and status not in TASK_VALID_STATUSES:
         raise ValueError(f"Invalid status '{status}'. Expected one of: {', '.join(TASK_VALID_STATUSES)}")
+    norm_priority = _normalize_priority(priority)
+    _assert_no_secrets(task_id, title, owner, blueprint, blocker, next_step, *(depends_on or []))
+    if task_id is not None and not task_id.strip():
+        raise ValueError("Task --id must not be empty or whitespace-only.")
 
-    if action == "add":
-        if not title or not title.strip():
-            raise ValueError("Task 'add' requires --title")
-        new_id = (task_id or _next_task_id(tasks)).strip()
-        if any(str(t.get("id")) == new_id for t in tasks):
-            raise ValueError(f"Task ID '{new_id}' already exists")
-        item: Dict[str, Any] = {
-            "id": new_id,
-            "title": title.strip(),
-            "status": status or "pending",
-            "progress": 100 if (status == "done") else (progress if progress is not None else 0),
-            "blocker": (blocker or "").strip(),
-            "next_step": (next_step or "").strip(),
-            "updated_at": now_iso,
+    with _file_lock(tasks_path.parent / ".tasks.lock"):
+        store = _load_tasks_store(tasks_path)
+        tasks: List[Dict[str, Any]] = store["tasks"]
+        archived: List[Dict[str, Any]] = store["archived_tasks"]
+        now_iso = _format_rfc3339_utc(_utc_now())
+
+        if action == "add":
+            if not title or not title.strip():
+                raise ValueError("Task 'add' requires --title")
+            new_id = (task_id.strip() if task_id is not None else _next_task_id(tasks, archived))
+            if any(str(t.get("id")) == new_id for t in tasks + archived):
+                raise ValueError(f"Task ID '{new_id}' already exists")
+            item: Dict[str, Any] = {
+                "id": new_id,
+                "title": title.strip(),
+                "status": status or "pending",
+                "priority": norm_priority or "P2",
+                "progress": 100 if (status == "done") else (progress if progress is not None else 0),
+                "owner": (owner or "").strip(),
+                "blueprint_ref": (blueprint or "").strip(),
+                "depends_on": _normalize_depends_on(depends_on),
+                "blocker": (blocker or "").strip(),
+                "next_step": (next_step or "").strip(),
+                "updated_at": now_iso,
+            }
+            tasks.append(item)
+            _save_tasks_store(tasks_path, store)
+            print(f"[Task Added] {item['id']} [{item['priority']} {item['status']} {item['progress']}%] {item['title']}")
+            return item
+
+        if action in ("update", "done"):
+            if not task_id or not task_id.strip():
+                raise ValueError(f"Task '{action}' requires --id")
+            target = next((t for t in tasks if str(t.get("id")) == task_id.strip()), None)
+            if target is None:
+                raise KeyError(f"Task ID '{task_id}' not found")
+            if action == "done":
+                target["status"] = "done"
+                target["progress"] = 100
+                target["blocker"] = ""
+                if next_step is not None:
+                    target["next_step"] = next_step.strip()
+            else:
+                if title is not None and title.strip():
+                    target["title"] = title.strip()
+                if status is not None:
+                    target["status"] = status
+                    if status == "done":
+                        if progress is None:
+                            target["progress"] = 100
+                        if blocker is None:
+                            target["blocker"] = ""
+                if progress is not None:
+                    target["progress"] = progress
+                if blocker is not None:
+                    target["blocker"] = blocker.strip()
+                if next_step is not None:
+                    target["next_step"] = next_step.strip()
+            if norm_priority is not None:
+                target["priority"] = norm_priority
+            if owner is not None:
+                target["owner"] = owner.strip()
+            if blueprint is not None:
+                target["blueprint_ref"] = blueprint.strip()
+            if depends_on is not None:
+                target["depends_on"] = _normalize_depends_on(depends_on)
+            target["updated_at"] = now_iso
+            _save_tasks_store(tasks_path, store)
+            tag = "Task Done" if action == "done" else "Task Updated"
+            print(f"[{tag}] {target['id']} [{target['status']} {target['progress']}%] {target['title']}")
+            return target
+
+        if action == "archive":
+            moved: List[Dict[str, Any]] = []
+            if task_id is not None:
+                target = next((t for t in tasks if str(t.get("id")) == task_id.strip()), None)
+                if target is None:
+                    raise KeyError(f"Task ID '{task_id}' not found")
+                if str(target.get("status")) != "done":
+                    raise ValueError(f"Only 'done' tasks can be archived (got status='{target.get('status')}')")
+                tasks.remove(target)
+                target["archived_at"] = now_iso
+                archived.append(target)
+                moved.append(target)
+            else:
+                remaining: List[Dict[str, Any]] = []
+                for t in tasks:
+                    if str(t.get("status")) == "done":
+                        t["archived_at"] = now_iso
+                        archived.append(t)
+                        moved.append(t)
+                    else:
+                        remaining.append(t)
+                store["tasks"] = remaining
+            _save_tasks_store(tasks_path, store)
+            res = {"archived": [t.get("id") for t in moved], "remaining": len(store["tasks"])}
+            if json_output:
+                print(json.dumps(res, indent=2, ensure_ascii=False))
+            else:
+                print(f"[Task Archived] count={len(moved)} remaining={len(store['tasks'])}")
+            return res
+
+        if action == "list":
+            filtered = [
+                t
+                for t in tasks
+                if (not status or t.get("status") == status)
+                and (not norm_priority or str(t.get("priority") or "P2").upper() == norm_priority)
+            ]
+            if sort_by == "priority":
+                filtered.sort(
+                    key=lambda t: (
+                        TASK_PRIORITY_RANK.get(str(t.get("priority") or "P2").upper(), 9),
+                        TASK_STATUS_URGENCY.get(str(t.get("status") or ""), 9),
+                        str(t.get("id") or ""),
+                    )
+                )
+            elif sort_by == "id":
+                filtered.sort(key=lambda t: str(t.get("id") or ""))
+            result = {"total": len(filtered), "archived_total": len(archived), "tasks": filtered}
+            if json_output:
+                print(json.dumps(result, indent=2, ensure_ascii=False))
+            elif not filtered:
+                print("[Tasks] No matching tasks.")
+            else:
+                print(f"[Tasks] total={len(filtered)} (archived={len(archived)})")
+                for t in filtered:
+                    prio_tag = f"{str(t.get('priority') or 'P2').upper()} " if t.get("priority") else ""
+                    meta: List[str] = []
+                    if t.get("owner"):
+                        meta.append(f"owner={t['owner']}")
+                    if t.get("blueprint_ref"):
+                        meta.append(f"ref={t['blueprint_ref']}")
+                    if isinstance(t.get("depends_on"), list) and t["depends_on"]:
+                        meta.append(f"deps={','.join(str(d) for d in t['depends_on'])}")
+                    if t.get("blocker"):
+                        meta.append(f"blocker={t['blocker']}")
+                    if t.get("next_step"):
+                        meta.append(f"next={t['next_step']}")
+                    suffix = (" | " + " | ".join(meta)) if meta else ""
+                    print(f"  - {t['id']} [{prio_tag}{t['status']} {t['progress']}%] {t['title']}{suffix}")
+            return result
+
+        raise ValueError(f"Unsupported task action: {action}")
+
+
+LEARNING_MEMORY_SCHEMA_VERSION = "1.1.0"
+LEARNING_VALID_TARGETS: Tuple[str, ...] = ("test", "hook", "rule", "skill", "cli", "solution")
+LEARNING_VALID_ACTIONS: Tuple[str, ...] = (
+    "record-error",
+    "record-correction",
+    "mine",
+    "list",
+    "promote",
+    "dismiss",
+    "verify-outcome",
+    "profile",
+    "prune",
+)
+LEARNING_VALID_OUTCOMES: Tuple[str, ...] = ("effective", "recurred", "obsolete")
+LEARNING_PROFILE_OPS: Tuple[str, ...] = ("set", "remove", "list")
+LEARNING_PROFILE_MAX_ITEMS = 10
+LEARNING_SECRET_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = (
+    ("github_token", re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b")),
+    ("github_pat", re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b")),
+    ("gitlab_pat", re.compile(r"\bglpat-[A-Za-z0-9_-]{16,}\b")),
+    ("huggingface_token", re.compile(r"\bhf_[A-Za-z0-9]{20,}\b")),
+    ("google_oauth_token", re.compile(r"\bya29\.[0-9A-Za-z_-]{20,}\b")),
+    ("slack_token", re.compile(r"\bxox[baprs]-[0-9A-Za-z-]{10,}\b")),
+    ("stripe_key", re.compile(r"\b(?:sk|rk|pk)_(?:live|test)_[0-9A-Za-z]{16,}\b")),
+    ("openai_or_api_key", re.compile(r"\bsk-[A-Za-z0-9_-]{16,}\b")),
+    ("google_api_key", re.compile(r"\bAIza[0-9A-Za-z_-]{20,}\b")),
+    ("aws_access_key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
+    ("jwt_token", re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b")),
+    ("url_credentials", re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^/\s:@]+:[^/\s@]+@[^\s]+")),
+    ("private_key_block", re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")),
+    (
+        "credential_assignment",
+        re.compile(
+            r"(?i)\b[A-Za-z0-9_]*(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|client[_-]?secret|private[_-]?key|token)['\"]?\s*[:=]\s*['\"]?[^\s'\",;}{]{4,}"
+        ),
+    ),
+    ("bearer_token", re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._-]{16,}\b")),
+    (
+        "basic_auth_token",
+        re.compile(r"\b(?i:basic)\s+(?=[A-Za-z0-9+/=]{8,}(?=$|[\s'\",;)|&]))(?:(?=[A-Za-z0-9+/=]*[a-z][A-Z])|(?=[A-Za-z0-9+/=]*[0-9+/=]))[A-Za-z0-9+/=]{8,}(?=$|[\s'\",;)|&])"),
+    ),
+    ("basic_auth_header", re.compile(r"(?i)Authorization:\s*Basic\s+[A-Za-z0-9+/=]{8,}")),
+)
+LEARNING_MINE_RULES: Tuple[Tuple[str, str, re.Pattern[str], str, str], ...] = (
+    (
+        "PAT-hook-guardrail",
+        "PreToolUse hooks and security guardrails",
+        re.compile(r"(?:pretooluse|hooks?\.json|workflow_hooks|guard|security)", re.IGNORECASE),
+        "hook",
+        "Consolidate recurring guard conditions into PreToolUse or add regression tests (0 token/turn).",
+    ),
+    (
+        "PAT-verifier-gate",
+        "Workflow audit and regression test gates",
+        re.compile(r"(?:verify_workflow|inspect|unittest|pytest|regression|audit)", re.IGNORECASE),
+        "test",
+        "Convert recurring manual checks into deterministic assertions in verify_workflow.py or tests.",
+    ),
+    (
+        "PAT-handoff-context",
+        "Context management, handoff, and checkpoints",
+        re.compile(r"(?:handoff|checkpoint|context-usage|context_meter|rehydration)", re.IGNORECASE),
+        "cli",
+        "Refine checkpoint/handoff CLI automation to keep cross-window recovery O(1).",
+    ),
+    (
+        "PAT-backup-rollback",
+        "Backup, unified diff, and rollback operations",
+        re.compile(r"(?:backup|rollback|unified diff|\.diff|pre-action)", re.IGNORECASE),
+        "cli",
+        "Harden backup/diff/rollback scripts and cover edge cases with deterministic unit tests.",
+    ),
+    (
+        "PAT-bug-rca",
+        "Root-cause debugging and bug reports",
+        re.compile(r"(?:\brca\b|bug-report|sibling risk|confession|regression)", re.IGNORECASE),
+        "solution",
+        "Archive verified fixes in artifacts/solutions/ and add a regression test to prevent recurrence.",
+    ),
+)
+ADR_ARCH_EXACT = {"AGENTS.md", ".agents/hooks.json", ".agents/version.json"}
+ADR_ARCH_PREFIXES: Tuple[str, ...] = (
+    ".agents/rules/",
+    ".agents/agents/",
+    ".agents/skills/",
+    ".agents/scripts/",
+    ".agents/workflows/",
+    ".agents/templates/",
+)
+
+
+def _assert_no_secrets(*values: Optional[str]) -> None:
+    for val in values:
+        if not val:
+            continue
+        text = str(val)
+        for label, pat in LEARNING_SECRET_PATTERNS:
+            if pat.search(text):
+                raise ValueError(
+                    f"Refused to store entry: potential secret detected ({label})."
+                )
+
+
+def _learning_memory_path(repo_root: Path) -> Path:
+    return repo_root / ".agents" / "ck" / "learning_memory.json"
+
+
+def _load_learning_memory(mem_path: Path) -> Dict[str, Any]:
+    if _is_junction_or_symlink(mem_path) or _is_junction_or_symlink(mem_path.parent):
+        raise ValueError(f"Refused to read learning memory through symlink/junction: {mem_path}")
+    if not mem_path.exists():
+        return {
+            "schema_version": LEARNING_MEMORY_SCHEMA_VERSION,
+            "updated_at": _format_rfc3339_utc(_utc_now()),
+            "errors": {},
+            "patterns": {},
+            "corrections": {},
+            "user_profile": {},
+            "guardrail_blocks": {},
         }
-        tasks.append(item)
-        _save_tasks_store(tasks_path, store)
-        print(f"[Task Added] {item['id']} [{item['status']} {item['progress']}%] {item['title']}")
-        return item
+    try:
+        data = json.loads(mem_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError(f"Corrupted learning memory file ({mem_path}): {exc}") from exc
+    if not isinstance(data, dict) or not isinstance(data.get("errors"), dict) or not isinstance(data.get("patterns"), dict):
+        raise ValueError(f"Invalid learning memory schema in {mem_path}: expected object with 'errors' and 'patterns'.")
+    for extra_key in ("corrections", "user_profile", "guardrail_blocks"):
+        if extra_key not in data:
+            data[extra_key] = {}
+        elif not isinstance(data[extra_key], dict):
+            raise ValueError(f"Invalid learning memory schema in {mem_path}: '{extra_key}' must be an object.")
+    data.setdefault("schema_version", LEARNING_MEMORY_SCHEMA_VERSION)
+    return data
 
-    if action in ("update", "done"):
-        if not task_id:
-            raise ValueError(f"Task '{action}' requires --id")
-        target = next((t for t in tasks if str(t.get("id")) == task_id.strip()), None)
-        if target is None:
-            raise KeyError(f"Task ID '{task_id}' not found")
-        if action == "done":
-            target["status"] = "done"
-            target["progress"] = 100
-            target["blocker"] = ""
-            if next_step is not None:
-                target["next_step"] = next_step.strip()
+
+def _save_learning_memory(mem_path: Path, store: Dict[str, Any]) -> None:
+    mem_path.parent.mkdir(parents=True, exist_ok=True)
+    if _is_junction_or_symlink(mem_path) or _is_junction_or_symlink(mem_path.parent):
+        raise ValueError(f"Refused to write learning memory through symlink/junction: {mem_path}")
+    store["schema_version"] = LEARNING_MEMORY_SCHEMA_VERSION
+    store["updated_at"] = _format_rfc3339_utc(_utc_now())
+    _atomic_write_text(mem_path, json.dumps(store, indent=2, ensure_ascii=False) + "\n")
+
+
+def _compute_error_signature(error_type: str, context: str) -> str:
+    norm_type = re.sub(r"\s+", " ", error_type.strip().lower())
+    norm_ctx = re.sub(r"\s+", " ", context.strip().lower())
+    return hashlib.sha256(f"{norm_type}::{norm_ctx}".encode("utf-8")).hexdigest()[:12]
+
+
+def _parse_iso_timestamp(raw: str) -> Optional[datetime]:
+    val = str(raw or "").strip()
+    if not val:
+        return None
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", val):
+        try:
+            d = date.fromisoformat(val)
+            return datetime(d.year, d.month, d.day, tzinfo=timezone.utc)
+        except ValueError:
+            return None
+    try:
+        dt = datetime.fromisoformat(val.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except ValueError:
+        return None
+
+
+def _ensure_solutions_linked_in_artifacts_readme(root: Path) -> None:
+    artifacts_readme = root / "artifacts" / "README.md"
+    if not artifacts_readme.is_file() or _is_junction_or_symlink(artifacts_readme):
+        return
+    text = artifacts_readme.read_text(encoding="utf-8", errors="replace")
+    if "./solutions/README.md" in text:
+        return
+    bullet = "- [solutions](./solutions/README.md) — Verified fixes for recurring problems and promoted lessons"
+    lines = text.splitlines()
+    lines.append(bullet)
+    artifacts_readme.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
+
+
+def _save_promoted_solution(
+    root: Path,
+    entry_kind: str,
+    entry: Dict[str, Any],
+    target: str,
+    note: str,
+) -> Path:
+    now = _utc_now()
+    date_str = now.strftime("%Y-%m-%d")
+    date_compact = now.strftime("%Y%m%d")
+    entry_id = str(entry.get("id") or "item")
+    label = str(entry.get("error_type") or entry.get("category") or entry.get("label") or entry_id)
+    slug = _sanitize_slug(f"{date_compact}_{entry_id}_{label}")
+    sol_dir = root / "artifacts" / "solutions" / date_str
+    sol_dir.mkdir(parents=True, exist_ok=True)
+    sol_path = sol_dir / f"{slug}.md"
+
+    context_text = str(entry.get("context") or entry.get("mistake") or entry.get("proposal") or "-")
+    resolution_text = str(entry.get("resolution") or entry.get("preferred") or note or entry.get("proposal") or "-")
+    count = int(entry.get("count") or 0)
+    content = (
+        f"# Solution: {label} (`{entry_id}`)\n\n"
+        f"- **Date:** `{date_str}`\n"
+        f"- **Kind:** `{entry_kind}`\n"
+        f"- **Occurrences:** `{count}`\n"
+        f"- **Promoted To:** `{target}`\n\n"
+        f"## Context / Recurring Cause\n"
+        f"{context_text}\n\n"
+        f"## Resolution & Guardrail\n"
+        f"{resolution_text}\n"
+    )
+    if note and note != resolution_text:
+        content += f"\n## Additional Notes\n{note}\n"
+    sol_path.write_text(content, encoding="utf-8")
+
+    rel_from_solutions = f"{date_str}/{sol_path.name}"
+    sol_readme = root / "artifacts" / "solutions" / "README.md"
+    already_listed = False
+    if sol_readme.is_file():
+        existing = sol_readme.read_text(encoding="utf-8", errors="replace")
+        already_listed = f"./{rel_from_solutions})" in existing or rel_from_solutions in existing
+    if not already_listed:
+        safe_label = re.sub(r"[\r\n\[\]]+", " ", label).strip()
+        bullet = f"- {date_str} — [`{entry_id}` {safe_label} (`{target}`)](./{rel_from_solutions})"
+        _insert_readme_bullet(
+            sol_readme,
+            bullet,
+            default_heading="# Solutions Vault",
+        )
+    _ensure_solutions_linked_in_artifacts_readme(root)
+    return sol_path
+
+
+def _collect_mine_records(root: Path) -> List[Tuple[str, str]]:
+    records: List[Tuple[str, str]] = []
+    for sub in ("Conversations", "bug-reports"):
+        readme = root / "artifacts" / sub / "README.md"
+        if readme.is_file() and not _is_junction_or_symlink(readme):
+            for raw_line in readme.read_text(encoding="utf-8", errors="replace").splitlines():
+                m = re.match(r"^\s*-\s*(\d{4}-\d{2}-\d{2})\b(.*)$", raw_line)
+                if m:
+                    records.append((m.group(1), m.group(2).strip()))
+
+    tasks_path = root / ".agents" / "ck" / "tasks.json"
+    if tasks_path.is_file() and not _is_junction_or_symlink(tasks_path):
+        try:
+            tdata = _load_tasks_store(tasks_path)
+            for bucket in ("tasks", "archived_tasks"):
+                for item in tdata.get(bucket, []):
+                    if not isinstance(item, dict):
+                        continue
+                    dt_raw = str(item.get("updated_at") or "")[:10]
+                    date_str = dt_raw if re.fullmatch(r"\d{4}-\d{2}-\d{2}", dt_raw) else ""
+                    text = " ".join(
+                        str(item.get(k) or "") for k in ("title", "blocker", "next_step", "blueprint_ref")
+                    ).strip()
+                    if text:
+                        records.append((date_str, text))
+        except ValueError:
+            pass
+    return records
+
+
+def _summarize_learning_counts(root: Path) -> Dict[str, Any]:
+    mem_path = _learning_memory_path(root)
+    summary: Dict[str, Any] = {
+        "candidates": 0,
+        "promoted": 0,
+        "dismissed": 0,
+        "retired": 0,
+        "recurring_promotions": 0,
+        "corrections_tracked": 0,
+        "errors_tracked": 0,
+        "patterns_tracked": 0,
+        "user_profile_count": 0,
+        "guardrail_blocks_total": 0,
+        "guardrail_blocks": {},
+    }
+    if not mem_path.is_file() or _is_junction_or_symlink(mem_path):
+        return summary
+    try:
+        store = _load_learning_memory(mem_path)
+    except ValueError:
+        return summary
+    corrections = store.get("corrections", {})
+    errors = store.get("errors", {})
+    patterns = store.get("patterns", {})
+    user_profile = store.get("user_profile", {})
+    guardrail_blocks = store.get("guardrail_blocks", {})
+    summary["corrections_tracked"] = len(corrections)
+    summary["errors_tracked"] = len(errors)
+    summary["patterns_tracked"] = len(patterns)
+    summary["user_profile_count"] = len(user_profile)
+    block_counts: Dict[str, int] = {}
+    for code, info in guardrail_blocks.items():
+        if isinstance(info, dict):
+            cnt = int(info.get("count") or 0)
+            if cnt > 0:
+                block_counts[str(code)] = cnt
+    summary["guardrail_blocks"] = block_counts
+    summary["guardrail_blocks_total"] = sum(block_counts.values())
+    for bucket in (corrections, errors, patterns):
+        for item in bucket.values():
+            if not isinstance(item, dict):
+                continue
+            st = str(item.get("status") or "").strip()
+            if st == "AUTO_LEARN_CANDIDATE":
+                summary["candidates"] += 1
+            elif st == "PROMOTED":
+                summary["promoted"] += 1
+                if int(item.get("recurred_after_promotion") or 0) >= 2:
+                    summary["recurring_promotions"] += 1
+            elif st == "DISMISSED":
+                summary["dismissed"] += 1
+            elif st == "RETIRED":
+                summary["retired"] += 1
+    return summary
+
+
+def _find_learning_entry(store: Dict[str, Any], raw_id: str) -> Tuple[str, str]:
+    for kind, bucket_name in (("correction", "corrections"), ("error", "errors"), ("pattern", "patterns")):
+        bucket = store[bucket_name]
+        if raw_id in bucket:
+            return kind, raw_id
+        for key in bucket.keys():
+            if key.casefold() == raw_id.casefold():
+                return kind, key
+    return "", ""
+
+
+def run_learn(
+    action: str,
+    error_type: Optional[str] = None,
+    context: Optional[str] = None,
+    resolution: Optional[str] = None,
+    category: Optional[str] = None,
+    mistake: Optional[str] = None,
+    preferred: Optional[str] = None,
+    entry_id: Optional[str] = None,
+    target: Optional[str] = None,
+    outcome: Optional[str] = None,
+    profile_op: Optional[str] = None,
+    profile_key: Optional[str] = None,
+    profile_rule: Optional[str] = None,
+    note: Optional[str] = None,
+    min_count: int = 3,
+    candidates_only: bool = False,
+    save_solution: bool = False,
+    stale_days: int = 60,
+    apply: bool = False,
+    force: bool = False,
+    json_output: bool = False,
+    repo_root: Optional[Path] = None,
+    now_utc: Optional[datetime] = None,
+) -> Dict[str, Any]:
+    """Bounded Recursive Self-Improvement CLI: record-error, record-correction, mine, list, promote, dismiss, verify-outcome, profile, prune."""
+    if action not in LEARNING_VALID_ACTIONS:
+        raise ValueError(f"Unsupported learn action: {action}")
+    root = (repo_root or REPO_ROOT).resolve()
+    mem_path = _learning_memory_path(root)
+    if _is_junction_or_symlink(mem_path) or _is_junction_or_symlink(mem_path.parent):
+        raise ValueError(f"Refused to access learning memory through symlink/junction: {mem_path}")
+    with _file_lock(mem_path.parent / ".learning_memory.lock"):
+        return _run_learn_locked(
+            action=action,
+            error_type=error_type,
+            context=context,
+            resolution=resolution,
+            category=category,
+            mistake=mistake,
+            preferred=preferred,
+            entry_id=entry_id,
+            target=target,
+            outcome=outcome,
+            profile_op=profile_op,
+            profile_key=profile_key,
+            profile_rule=profile_rule,
+            note=note,
+            min_count=min_count,
+            candidates_only=candidates_only,
+            save_solution=save_solution,
+            stale_days=stale_days,
+            apply=apply,
+            force=force,
+            json_output=json_output,
+            root=root,
+            mem_path=mem_path,
+            now_utc=now_utc,
+        )
+
+
+def _run_learn_locked(
+    *,
+    action: str,
+    error_type: Optional[str],
+    context: Optional[str],
+    resolution: Optional[str],
+    category: Optional[str],
+    mistake: Optional[str],
+    preferred: Optional[str],
+    entry_id: Optional[str],
+    target: Optional[str],
+    outcome: Optional[str],
+    profile_op: Optional[str],
+    profile_key: Optional[str],
+    profile_rule: Optional[str],
+    note: Optional[str],
+    min_count: int,
+    candidates_only: bool,
+    save_solution: bool,
+    stale_days: int,
+    apply: bool,
+    force: bool,
+    json_output: bool,
+    root: Path,
+    mem_path: Path,
+    now_utc: Optional[datetime],
+) -> Dict[str, Any]:
+    now = (now_utc or _utc_now()).astimezone(timezone.utc)
+    now_iso = _format_rfc3339_utc(now)
+
+    if action == "record-error":
+        et = (error_type or "").strip()
+        ctx = (context or "").strip()
+        res = (resolution or "").strip()
+        if not et or not ctx:
+            raise ValueError("learn record-error requires non-empty --type and --context.")
+        _assert_no_secrets(et, ctx, res)
+        store = _load_learning_memory(mem_path)
+        sig = _compute_error_signature(et, ctx)
+        eid = f"ERR-{sig}"
+        existing = store["errors"].get(eid)
+        if isinstance(existing, dict):
+            existing["count"] = int(existing.get("count") or 0) + 1
+            existing["last_seen"] = now_iso
+            if res:
+                existing["resolution"] = res
+            prev_status = str(existing.get("status") or "OBSERVING")
+            if prev_status == "PROMOTED" and not force:
+                existing["status"] = "PROMOTED"
+                existing["recurred_after_promotion"] = int(existing.get("recurred_after_promotion") or 0) + 1
+            elif prev_status in ("DISMISSED", "RETIRED") and not force:
+                existing["status"] = prev_status
+            else:
+                existing["status"] = "AUTO_LEARN_CANDIDATE" if existing["count"] >= 2 else "OBSERVING"
+            entry = existing
         else:
-            if title is not None and title.strip():
-                target["title"] = title.strip()
-            if status is not None:
-                target["status"] = status
-                if status == "done" and progress is None:
-                    target["progress"] = 100
-            if progress is not None:
-                target["progress"] = progress
-            if blocker is not None:
-                target["blocker"] = blocker.strip()
-            if next_step is not None:
-                target["next_step"] = next_step.strip()
-        target["updated_at"] = now_iso
-        _save_tasks_store(tasks_path, store)
-        tag = "Task Done" if action == "done" else "Task Updated"
-        print(f"[{tag}] {target['id']} [{target['status']} {target['progress']}%] {target['title']}")
-        return target
-
-    if action == "list":
-        filtered = [t for t in tasks if not status or t.get("status") == status]
-        result = {"total": len(filtered), "tasks": filtered}
+            entry = {
+                "id": eid,
+                "signature": sig,
+                "error_type": et,
+                "context": ctx,
+                "resolution": res,
+                "count": 1,
+                "first_seen": now_iso,
+                "last_seen": now_iso,
+                "status": "OBSERVING",
+                "promoted_to": "",
+                "promoted_at": "",
+                "recurred_after_promotion": 0,
+                "verified_useful_count": 0,
+                "last_verified_useful_at": "",
+                "note": "",
+            }
+            store["errors"][eid] = entry
+        _save_learning_memory(mem_path, store)
+        result: Dict[str, Any] = {"action": "record-error", "entry": entry}
         if json_output:
-            print(json.dumps(result, indent=2, ensure_ascii=False))
-        elif not filtered:
-            print("[Tasks] No matching tasks.")
+            _safe_print(json.dumps(result, indent=2, ensure_ascii=False))
         else:
-            print(f"[Tasks] total={len(filtered)}")
-            for t in filtered:
-                extra = f" | blocker={t['blocker']}" if t.get("blocker") else ""
-                nxt = f" | next={t['next_step']}" if t.get("next_step") else ""
-                print(f"  - {t['id']} [{t['status']} {t['progress']}%] {t['title']}{extra}{nxt}")
+            rec_suffix = (
+                f" recurred_after_promotion={entry.get('recurred_after_promotion', 0)}"
+                if entry.get("status") == "PROMOTED" and int(entry.get("recurred_after_promotion") or 0) > 0
+                else ""
+            )
+            _safe_print(
+                f"[Learn] {eid} ({entry['error_type']}) count={entry['count']} status={entry['status']}{rec_suffix}"
+            )
         return result
 
-    raise ValueError(f"Unsupported task action: {action}")
+    if action == "record-correction":
+        cat = (category or "workflow").strip()
+        mst = (mistake or "").strip()
+        pref = (preferred or "").strip()
+        if not mst or not pref:
+            raise ValueError("learn record-correction requires non-empty --mistake and --preferred.")
+        _assert_no_secrets(cat, mst, pref)
+        store = _load_learning_memory(mem_path)
+        sig = _compute_error_signature(cat, mst)
+        cid = f"COR-{sig}"
+        existing = store["corrections"].get(cid)
+        if isinstance(existing, dict):
+            existing["count"] = int(existing.get("count") or 0) + 1
+            existing["last_seen"] = now_iso
+            existing["preferred"] = pref
+            prev_status = str(existing.get("status") or "OBSERVING")
+            if prev_status == "PROMOTED" and not force:
+                existing["status"] = "PROMOTED"
+                existing["recurred_after_promotion"] = int(existing.get("recurred_after_promotion") or 0) + 1
+            elif prev_status in ("DISMISSED", "RETIRED") and not force:
+                existing["status"] = prev_status
+            else:
+                existing["status"] = "AUTO_LEARN_CANDIDATE" if existing["count"] >= 2 else "OBSERVING"
+            entry = existing
+        else:
+            entry = {
+                "id": cid,
+                "signature": sig,
+                "category": cat,
+                "mistake": mst,
+                "preferred": pref,
+                "count": 1,
+                "first_seen": now_iso,
+                "last_seen": now_iso,
+                "status": "OBSERVING",
+                "promoted_to": "",
+                "promoted_at": "",
+                "recurred_after_promotion": 0,
+                "verified_useful_count": 0,
+                "last_verified_useful_at": "",
+                "note": "",
+            }
+            store["corrections"][cid] = entry
+        _save_learning_memory(mem_path, store)
+        result = {"action": "record-correction", "entry": entry}
+        if json_output:
+            _safe_print(json.dumps(result, indent=2, ensure_ascii=False))
+        else:
+            _safe_print(
+                f"[Learn Correction] {cid} ({entry['category']}) count={entry['count']} status={entry['status']}"
+            )
+        return result
+
+    if action == "mine":
+        if min_count < 1:
+            raise ValueError("--min-count must be >= 1.")
+        store = _load_learning_memory(mem_path)
+        records = _collect_mine_records(root)
+        mined_list: List[Dict[str, Any]] = []
+        for pat_id, label, regex, rec_tier, proposal in LEARNING_MINE_RULES:
+            matches = [d for d, txt in records if regex.search(txt)]
+            if not matches:
+                continue
+            count = len(matches)
+            dated = [d for d in matches if d]
+            latest_date = max(dated) if dated else now.strftime("%Y-%m-%d")
+            existing = store["patterns"].get(pat_id)
+            prev_status = str(existing.get("status") or "") if isinstance(existing, dict) else ""
+            if prev_status in ("PROMOTED", "DISMISSED", "RETIRED") and not force:
+                status = prev_status
+                promoted_to = str(existing.get("promoted_to") or "")
+                promoted_at = str(existing.get("promoted_at") or "")
+                prev_note = str(existing.get("note") or "")
+            else:
+                status = "AUTO_LEARN_CANDIDATE" if count >= min_count else "OBSERVING"
+                promoted_to = ""
+                promoted_at = ""
+                prev_note = str(existing.get("note") or "") if isinstance(existing, dict) else ""
+            entry = {
+                "id": pat_id,
+                "label": label,
+                "count": count,
+                "latest_date": latest_date,
+                "recommended_tier": rec_tier,
+                "proposal": proposal,
+                "status": status,
+                "promoted_to": promoted_to,
+                "promoted_at": promoted_at,
+                "recurred_after_promotion": int(existing.get("recurred_after_promotion") or 0) if isinstance(existing, dict) else 0,
+                "verified_useful_count": int(existing.get("verified_useful_count") or 0) if isinstance(existing, dict) else 0,
+                "last_verified_useful_at": str(existing.get("last_verified_useful_at") or "") if isinstance(existing, dict) else "",
+                "note": prev_note,
+                "updated_at": now_iso,
+            }
+            store["patterns"][pat_id] = entry
+            mined_list.append(entry)
+        mined_list.sort(key=lambda x: (-int(x["count"]), str(x["id"])))
+        _save_learning_memory(mem_path, store)
+        candidates = [p for p in mined_list if p["status"] == "AUTO_LEARN_CANDIDATE"]
+        result = {
+            "action": "mine",
+            "records_scanned": len(records),
+            "min_count": min_count,
+            "patterns": mined_list,
+            "candidates": len(candidates),
+        }
+        if json_output:
+            _safe_print(json.dumps(result, indent=2, ensure_ascii=False))
+        else:
+            _safe_print(
+                f"[Learn Mine] Scanned {len(records)} records -> {len(mined_list)} patterns ({len(candidates)} candidates)"
+            )
+            for item in mined_list:
+                _safe_print(
+                    f"  - {item['id']} [{item['status']}] count={item['count']} tier={item['recommended_tier']} | {item['label']}"
+                )
+        return result
+
+    if action == "list":
+        store = _load_learning_memory(mem_path)
+        kind_order = {"correction": 0, "error": 1, "pattern": 2}
+        items: List[Dict[str, Any]] = []
+        for kind, bucket in (
+            ("correction", store["corrections"]),
+            ("error", store["errors"]),
+            ("pattern", store["patterns"]),
+        ):
+            for item in bucket.values():
+                if not isinstance(item, dict):
+                    continue
+                if candidates_only and item.get("status") != "AUTO_LEARN_CANDIDATE":
+                    continue
+                row = dict(item)
+                row["kind"] = kind
+                items.append(row)
+        items.sort(key=lambda x: (kind_order.get(x["kind"], 9), -int(x.get("count") or 0), str(x.get("id") or "")))
+        result = {
+            "action": "list",
+            "candidates_only": candidates_only,
+            "count": len(items),
+            "items": items,
+            "user_profile": store.get("user_profile", {}),
+            "guardrail_blocks": store.get("guardrail_blocks", {}),
+        }
+        if json_output:
+            _safe_print(json.dumps(result, indent=2, ensure_ascii=False))
+        else:
+            if not items:
+                _safe_print("[Learn] No matching learning memory entries.")
+            else:
+                _safe_print(f"[Learn] {len(items)} entry(s):")
+                for item in items:
+                    title = (
+                        f"{item.get('category')}: {item.get('mistake')}"
+                        if item["kind"] == "correction"
+                        else (item.get("error_type") or item.get("label") or item.get("id"))
+                    )
+                    rec = int(item.get("recurred_after_promotion") or 0)
+                    rec_tag = f" [RECURRED x{rec}]" if item.get("status") == "PROMOTED" and rec > 0 else ""
+                    _safe_print(
+                        f"  - {item['id']} ({item['kind']}) [{item.get('status')}]{rec_tag} count={item.get('count', 0)} | {title}"
+                    )
+            if not candidates_only:
+                prof = store.get("user_profile", {})
+                blocks = store.get("guardrail_blocks", {})
+                if prof:
+                    _safe_print(f"  User profile preferences: {len(prof)}/{LEARNING_PROFILE_MAX_ITEMS}")
+                if blocks:
+                    block_summary = ", ".join(
+                        f"{k}={int(v.get('count') or 0)}"
+                        for k, v in sorted(blocks.items(), key=lambda kv: -int((kv[1] or {}).get("count") or 0))
+                        if isinstance(v, dict)
+                    )
+                    if block_summary:
+                        _safe_print(f"  Guardrail blocks: {block_summary}")
+        return result
+
+    if action in ("promote", "dismiss"):
+        eid_raw = (entry_id or "").strip()
+        if not eid_raw:
+            raise ValueError(f"learn {action} requires --id.")
+        clean_note = (note or "").strip()
+        _assert_no_secrets(clean_note)
+        store = _load_learning_memory(mem_path)
+        found_kind, found_key = _find_learning_entry(store, eid_raw)
+        if not found_key:
+            raise ValueError(f"Learning memory entry not found: {eid_raw}")
+        bucket_map = {"correction": "corrections", "error": "errors", "pattern": "patterns"}
+        entry = store[bucket_map[found_kind]][found_key]
+
+        solution_rel: Optional[str] = None
+        if action == "promote":
+            tgt = (target or "").strip().lower()
+            if tgt not in LEARNING_VALID_TARGETS:
+                raise ValueError(f"learn promote requires --target in {LEARNING_VALID_TARGETS}.")
+            entry["status"] = "PROMOTED"
+            entry["promoted_to"] = tgt
+            entry["promoted_at"] = now_iso
+            entry["recurred_after_promotion"] = 0
+            entry.setdefault("verified_useful_count", 0)
+            entry.setdefault("last_verified_useful_at", "")
+            if clean_note:
+                entry["note"] = clean_note
+            if save_solution:
+                sol_path = _save_promoted_solution(root, found_kind, entry, tgt, clean_note)
+                solution_rel = sol_path.relative_to(root).as_posix()
+        else:
+            entry["status"] = "DISMISSED"
+            if clean_note:
+                entry["note"] = clean_note
+
+        _save_learning_memory(mem_path, store)
+        result = {"action": action, "kind": found_kind, "entry": entry}
+        if solution_rel:
+            result["solution_file"] = solution_rel
+        if json_output:
+            _safe_print(json.dumps(result, indent=2, ensure_ascii=False))
+        else:
+            suffix = f" | solution={solution_rel}" if solution_rel else ""
+            _safe_print(f"[Learn {action.title()}] {found_key} -> {entry['status']}{suffix}")
+        return result
+
+    if action == "verify-outcome":
+        eid_raw = (entry_id or "").strip()
+        res_val = (outcome or "").strip().lower()
+        if not eid_raw:
+            raise ValueError("learn verify-outcome requires --id.")
+        if res_val not in LEARNING_VALID_OUTCOMES:
+            raise ValueError(f"learn verify-outcome requires --result in {LEARNING_VALID_OUTCOMES}.")
+        clean_note = (note or "").strip()
+        _assert_no_secrets(clean_note)
+        store = _load_learning_memory(mem_path)
+        found_kind, found_key = _find_learning_entry(store, eid_raw)
+        if not found_key:
+            raise ValueError(f"Learning memory entry not found: {eid_raw}")
+        bucket_map = {"correction": "corrections", "error": "errors", "pattern": "patterns"}
+        entry = store[bucket_map[found_kind]][found_key]
+        if res_val == "effective":
+            entry["verified_useful_count"] = int(entry.get("verified_useful_count") or 0) + 1
+            entry["last_verified_useful_at"] = now_iso
+        elif res_val == "recurred":
+            if str(entry.get("status") or "") != "PROMOTED":
+                raise ValueError(
+                    f"Cannot record 'recurred' outcome for {found_key} with status='{entry.get('status')}' (must be PROMOTED)."
+                )
+            entry["recurred_after_promotion"] = int(entry.get("recurred_after_promotion") or 0) + 1
+            if found_kind == "pattern":
+                entry["updated_at"] = now_iso
+            else:
+                entry["last_seen"] = now_iso
+        elif res_val == "obsolete":
+            entry["status"] = "RETIRED"
+            entry["retired_at"] = now_iso
+        if clean_note:
+            entry["note"] = clean_note
+        _save_learning_memory(mem_path, store)
+        result = {"action": "verify-outcome", "kind": found_kind, "outcome": res_val, "entry": entry}
+        if json_output:
+            _safe_print(json.dumps(result, indent=2, ensure_ascii=False))
+        else:
+            _safe_print(
+                f"[Learn Outcome] {found_key} result={res_val} status={entry.get('status')} "
+                f"(useful={entry.get('verified_useful_count', 0)}, recurred={entry.get('recurred_after_promotion', 0)})"
+            )
+        return result
+
+    if action == "profile":
+        op = (profile_op or "list").strip().lower()
+        if op not in LEARNING_PROFILE_OPS:
+            raise ValueError(f"learn profile requires --op in {LEARNING_PROFILE_OPS}.")
+        store = _load_learning_memory(mem_path)
+        prof = store["user_profile"]
+        if op == "list":
+            ordered = [prof[k] for k in sorted(prof.keys()) if isinstance(prof[k], dict)]
+            result = {"action": "profile", "op": "list", "count": len(ordered), "preferences": ordered}
+            if json_output:
+                _safe_print(json.dumps(result, indent=2, ensure_ascii=False))
+            else:
+                if not ordered:
+                    _safe_print("[Learn Profile] No user working preferences saved.")
+                else:
+                    _safe_print(f"[Learn Profile] {len(ordered)}/{LEARNING_PROFILE_MAX_ITEMS} preference(s):")
+                    for p in ordered:
+                        _safe_print(f"  - {p['key']}: {p['rule']}")
+            return result
+
+        raw_key = (profile_key or "").strip()
+        clean_key = re.sub(r"[^a-zA-Z0-9._-]+", "-", raw_key).strip("-").lower()
+        if not clean_key:
+            raise ValueError(f"learn profile --op {op} requires a valid --key.")
+        if op == "set":
+            rule_text = (profile_rule or "").strip()
+            if not rule_text:
+                raise ValueError("learn profile --op set requires non-empty --rule.")
+            _assert_no_secrets(clean_key, rule_text)
+            if clean_key not in prof and len(prof) >= LEARNING_PROFILE_MAX_ITEMS:
+                raise ValueError(
+                    f"User profile limit reached (max {LEARNING_PROFILE_MAX_ITEMS} preferences). Remove an existing key first."
+                )
+            pref_entry = {"key": clean_key, "rule": rule_text, "updated_at": now_iso}
+            prof[clean_key] = pref_entry
+            _save_learning_memory(mem_path, store)
+            result = {"action": "profile", "op": "set", "preference": pref_entry, "count": len(prof)}
+            if json_output:
+                _safe_print(json.dumps(result, indent=2, ensure_ascii=False))
+            else:
+                _safe_print(f"[Learn Profile] Saved {clean_key} ({len(prof)}/{LEARNING_PROFILE_MAX_ITEMS})")
+            return result
+
+        if clean_key not in prof:
+            raise ValueError(f"User profile preference not found: {clean_key}")
+        removed = prof.pop(clean_key)
+        _save_learning_memory(mem_path, store)
+        result = {"action": "profile", "op": "remove", "removed": removed, "count": len(prof)}
+        if json_output:
+            _safe_print(json.dumps(result, indent=2, ensure_ascii=False))
+        else:
+            _safe_print(f"[Learn Profile] Removed {clean_key} ({len(prof)}/{LEARNING_PROFILE_MAX_ITEMS})")
+        return result
+
+    if action == "prune":
+        if stale_days < 1:
+            raise ValueError("--stale-days must be >= 1.")
+        store = _load_learning_memory(mem_path)
+        cutoff = now - timedelta(days=stale_days)
+        stale_corrections: List[str] = []
+        stale_errors: List[str] = []
+        stale_patterns: List[str] = []
+        for cid, item in list(store["corrections"].items()):
+            if not isinstance(item, dict) or item.get("status") != "OBSERVING":
+                continue
+            ts = _parse_iso_timestamp(str(item.get("last_seen") or item.get("first_seen") or ""))
+            if ts and ts < cutoff:
+                stale_corrections.append(cid)
+        for eid, item in list(store["errors"].items()):
+            if not isinstance(item, dict) or item.get("status") != "OBSERVING":
+                continue
+            ts = _parse_iso_timestamp(str(item.get("last_seen") or item.get("first_seen") or ""))
+            if ts and ts < cutoff:
+                stale_errors.append(eid)
+        for pid, item in list(store["patterns"].items()):
+            if not isinstance(item, dict) or item.get("status") != "OBSERVING":
+                continue
+            ts = _parse_iso_timestamp(str(item.get("latest_date") or item.get("updated_at") or ""))
+            if ts and ts < cutoff:
+                stale_patterns.append(pid)
+
+        if apply and (stale_corrections or stale_errors or stale_patterns):
+            for cid in stale_corrections:
+                store["corrections"].pop(cid, None)
+            for eid in stale_errors:
+                store["errors"].pop(eid, None)
+            for pid in stale_patterns:
+                store["patterns"].pop(pid, None)
+            _save_learning_memory(mem_path, store)
+
+        result = {
+            "action": "prune",
+            "mode": "apply" if apply else "dry-run",
+            "stale_days": stale_days,
+            "pruned_corrections": stale_corrections,
+            "pruned_errors": stale_errors,
+            "pruned_patterns": stale_patterns,
+            "total": len(stale_corrections) + len(stale_errors) + len(stale_patterns),
+        }
+        if json_output:
+            _safe_print(json.dumps(result, indent=2, ensure_ascii=False))
+        else:
+            tag = "APPLIED" if apply else "DRY-RUN"
+            _safe_print(
+                f"[Learn Prune {tag}] stale>{stale_days}d OBSERVING entries: {result['total']} "
+                f"(corrections={len(stale_corrections)}, errors={len(stale_errors)}, patterns={len(stale_patterns)})"
+            )
+        return result
+
+    raise ValueError(f"Unhandled learn action: {action}")
+
+
+def _touched_triggers_adr_reminder(touched_files: Sequence[str]) -> bool:
+    has_arch_change = False
+    has_adr_update = False
+    exact_cmp = {_norm_case_path(p) for p in ADR_ARCH_EXACT}
+    prefixes_cmp = tuple(_norm_case_path(p) for p in ADR_ARCH_PREFIXES)
+    for raw in touched_files:
+        norm = str(raw or "").strip().replace("\\", "/")
+        if norm.startswith("./"):
+            norm = norm[2:]
+        cmp_norm = _norm_case_path(norm)
+        low = norm.lower()
+        if low.startswith("artifacts/project-memory/"):
+            has_adr_update = True
+        if (
+            cmp_norm in exact_cmp
+            or any(cmp_norm.startswith(p) for p in prefixes_cmp)
+            or low.endswith(".diff")
+        ):
+            has_arch_change = True
+    return has_arch_change and not has_adr_update
+
+
+def _summarize_adr_catalog(root: Path) -> Dict[str, Any]:
+    pm_dir = root / "artifacts" / "project-memory"
+    readme = pm_dir / "README.md"
+    numbers: set[int] = set()
+    latest_date = ""
+    if readme.is_file() and not _is_junction_or_symlink(readme):
+        for raw_line in readme.read_text(encoding="utf-8", errors="replace").splitlines():
+            dm = re.match(r"^\s*-\s*(\d{4}-\d{2}-\d{2})\b", raw_line)
+            if dm and dm.group(1) > latest_date:
+                latest_date = dm.group(1)
+            for nm in re.finditer(r"\bADR-(\d+)\b", raw_line, re.IGNORECASE):
+                numbers.add(int(nm.group(1)))
+    if pm_dir.is_dir() and not _is_junction_or_symlink(pm_dir):
+        for md in pm_dir.rglob("*.md"):
+            if md.name.lower() == "readme.md" or _is_junction_or_symlink(md):
+                continue
+            try:
+                text = md.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            for nm in re.finditer(r"^##\s+ADR-(\d+)\b", text, re.IGNORECASE | re.MULTILINE):
+                numbers.add(int(nm.group(1)))
+    max_num = max(numbers) if numbers else 0
+    return {
+        "count": len(numbers),
+        "max_number": max_num,
+        "numbers": sorted(numbers),
+        "latest_id": f"ADR-{max_num:03d}" if max_num > 0 else "",
+        "latest_date": latest_date,
+    }
+
+
+def run_adr(
+    title: str,
+    context: str,
+    decision: str,
+    status: str = "Accepted",
+    refs: Optional[List[str]] = None,
+    adr_id: Optional[str] = None,
+    json_output: bool = False,
+    repo_root: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Records a new Architecture Decision Record (ADR-NNN) in artifacts/project-memory/ and updates README."""
+    clean_title = (title or "").strip()
+    clean_ctx = (context or "").strip()
+    clean_dec = (decision or "").strip()
+    clean_status = (status or "Accepted").strip()
+    clean_refs = [str(r).strip() for r in (refs or []) if str(r).strip()]
+    if not clean_title or not clean_dec:
+        raise ValueError("adr requires non-empty --title and --decision.")
+    _assert_no_secrets(clean_title, clean_ctx, clean_dec, clean_status, *clean_refs)
+
+    root = (repo_root or REPO_ROOT).resolve()
+    pm_dir = root / "artifacts" / "project-memory"
+    if _is_junction_or_symlink(pm_dir):
+        raise ValueError(f"Refused to write ADR through symlink/junction: {pm_dir}")
+
+    summary = _summarize_adr_catalog(root)
+    existing_nums = set(summary.get("numbers", []))
+    if adr_id:
+        eid = adr_id.strip().upper()
+        m_id = re.fullmatch(r"ADR-(\d{3,})", eid)
+        if not m_id:
+            raise ValueError(f"Invalid --id '{adr_id}' (expected format ADR-NNN).")
+        if int(m_id.group(1)) in existing_nums:
+            raise ValueError(f"{eid} already exists in artifacts/project-memory/.")
+    else:
+        eid = f"ADR-{summary['max_number'] + 1:03d}"
+
+    now = _utc_now()
+    date_str = now.strftime("%Y-%m-%d")
+    ymd = now.strftime("%Y%m%d")
+    day_dir = pm_dir / date_str
+    day_dir.mkdir(parents=True, exist_ok=True)
+    adr_file = day_dir / f"{ymd}_project-memory.md"
+    if _is_junction_or_symlink(adr_file):
+        raise ValueError(f"Refused to write ADR through symlink/junction: {adr_file}")
+
+    block_lines = [
+        f"## {eid}: {clean_title}",
+        f"- **Status:** {clean_status}",
+    ]
+    if clean_ctx:
+        block_lines.append(f"- **Context:** {clean_ctx}")
+    block_lines.append(f"- **Decision:** {clean_dec}")
+    if clean_refs:
+        block_lines.append(f"- **References:** {' | '.join(clean_refs)}")
+    entry_block = "\n".join(block_lines) + "\n"
+
+    if adr_file.exists():
+        existing = adr_file.read_text(encoding="utf-8").rstrip()
+        if re.search(rf"^##\s+{re.escape(eid)}\b", existing, re.MULTILINE):
+            raise ValueError(f"{eid} already exists in {adr_file.relative_to(root).as_posix()}.")
+        updated = f"{existing}\n\n{entry_block}" if existing else entry_block
+    else:
+        updated = f"# Architecture Decision Records ({date_str})\n\n{entry_block}"
+    adr_file.write_text(updated, encoding="utf-8")
+
+    readme_path = pm_dir / "README.md"
+    rel_from_pm = f"{date_str}/{ymd}_project-memory.md"
+    safe_title = re.sub(r"[\r\n]+", " ", clean_title).strip().replace("[", r"\[").replace("]", r"\]")
+    bullet = f"- {date_str} — [{eid}: {safe_title}](./{rel_from_pm})"
+    already_listed = False
+    if readme_path.is_file():
+        readme_text = readme_path.read_text(encoding="utf-8", errors="replace")
+        already_listed = f"[{eid}:" in readme_text
+    if not already_listed:
+        _insert_readme_bullet(
+            readme_path,
+            bullet,
+            default_heading="# Project Memory & Architecture Decision Records (ADR)",
+        )
+
+    result: Dict[str, Any] = {
+        "adr_id": eid,
+        "title": clean_title,
+        "date": date_str,
+        "adr_file": adr_file.relative_to(root).as_posix(),
+        "readme_file": readme_path.relative_to(root).as_posix(),
+    }
+    if json_output:
+        _safe_print(json.dumps(result, indent=2, ensure_ascii=False))
+    else:
+        _safe_print(f"[ADR] Recorded {eid} in {result['adr_file']} and updated {result['readme_file']}")
+    return result
+
+
+def run_stats(
+    conversation_id: Optional[str] = None,
+    transcript: Optional[Path] = None,
+    json_output: bool = False,
+    repo_root: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Summarizes quantitative workflow telemetry (tasks, bugs, confessions, backups, context usage)."""
+    script_dir = str(Path(__file__).resolve().parent)
+    if script_dir not in sys.path:
+        sys.path.insert(0, script_dir)
+    import workflow_hooks
+
+    root = (repo_root or REPO_ROOT).resolve()
+    tasks_path = root / ".agents" / "ck" / "tasks.json"
+    task_counts = {"pending": 0, "in_progress": 0, "blocked": 0, "done": 0, "archived": 0}
+    priority_counts = {"P0": 0, "P1": 0, "P2": 0, "P3": 0}
+    if tasks_path.is_file() and not _is_junction_or_symlink(tasks_path):
+        try:
+            store = _load_tasks_store(tasks_path)
+            for t in store.get("tasks", []):
+                if not isinstance(t, dict):
+                    continue
+                st = str(t.get("status") or "").strip()
+                if st in task_counts:
+                    task_counts[st] += 1
+                pr = str(t.get("priority") or "P2").strip().upper()
+                if pr in priority_counts:
+                    priority_counts[pr] += 1
+            task_counts["archived"] = len(store.get("archived_tasks", []))
+        except ValueError:
+            pass
+
+    bug_readme = root / "artifacts" / "bug-reports" / "README.md"
+    bug_resolved = 0
+    bug_unresolved = 0
+    if bug_readme.is_file() and not _is_junction_or_symlink(bug_readme):
+        for raw_line in bug_readme.read_text(encoding="utf-8", errors="replace").splitlines():
+            bug_cls = workflow_hooks.classify_bug_report_line(raw_line)
+            if bug_cls == "resolved":
+                bug_resolved += 1
+            elif bug_cls == "unresolved":
+                bug_unresolved += 1
+    stale_bugs = workflow_hooks._find_stale_recent_bug_reports(root)
+    overdue_bugs = [b for b in stale_bugs if "OVERDUE" in b]
+
+    conf_readme = root / "artifacts" / "agent-confession" / "README.md"
+    confession_count = 0
+    if conf_readme.is_file() and not _is_junction_or_symlink(conf_readme):
+        for raw_line in conf_readme.read_text(encoding="utf-8", errors="replace").splitlines():
+            if re.match(r"^\s*-\s*\d{4}-\d{2}-\d{2}\b", raw_line):
+                confession_count += 1
+
+    backup_dir = root / "backup"
+    backup_count = 0
+    backup_bytes = 0
+    if backup_dir.is_dir() and not _is_junction_or_symlink(backup_dir):
+        for child in backup_dir.iterdir():
+            if child.is_dir() and not _is_junction_or_symlink(child):
+                backup_count += 1
+                backup_bytes += _dir_size_bytes(child)
+
+    resolved_tr = _resolve_transcript_for_cli(
+        transcript=transcript,
+        conversation_id=conversation_id,
+        repo_root=root,
+    )
+    ctx_usage = (
+        workflow_hooks.read_transcript_context_usage(resolved_tr, repo_root=root)
+        if resolved_tr
+        else {"available": False}
+    )
+
+    learning_counts = _summarize_learning_counts(root)
+    adr_counts = _summarize_adr_catalog(root)
+    stats: Dict[str, Any] = {
+        "timestamp": _format_rfc3339_utc(_utc_now()),
+        "project": root.name,
+        "tasks": task_counts,
+        "tasks_by_priority": priority_counts,
+        "bugs": {
+            "resolved": bug_resolved,
+            "unresolved": bug_unresolved,
+            "stale_gt_3d": len(stale_bugs),
+            "overdue_gt_7d": len(overdue_bugs),
+        },
+        "confessions": confession_count,
+        "backups": {
+            "count": backup_count,
+            "size_mb": round(backup_bytes / (1024 * 1024), 2),
+        },
+        "adr": adr_counts,
+        "learning": learning_counts,
+        "pending_alert": bool(workflow_hooks._find_pending_invariant_alert(root)),
+        "context_usage": ctx_usage,
+    }
+    if json_output:
+        _safe_print(json.dumps(stats, indent=2, ensure_ascii=False))
+    else:
+        _safe_print(
+            f"[Stats] {root.name} | Tasks: active={task_counts['in_progress']}, blocked={task_counts['blocked']}, "
+            f"pending={task_counts['pending']}, done={task_counts['done']}, archived={task_counts['archived']}"
+        )
+        _safe_print(
+            f"  Bugs: open={bug_unresolved} (stale>3d={len(stale_bugs)}, overdue>7d={len(overdue_bugs)}), "
+            f"resolved={bug_resolved} | Confessions={confession_count} | "
+            f"ADR={adr_counts['count']} (latest={adr_counts['latest_date'] or 'none'})"
+        )
+        _safe_print(
+            f"  Backups: {backup_count} ({stats['backups']['size_mb']:.2f} MB) | "
+            f"Learning: candidates={learning_counts['candidates']}, promoted={learning_counts['promoted']}, "
+            f"recurring={learning_counts['recurring_promotions']}, corrections={learning_counts['corrections_tracked']}, "
+            f"errors={learning_counts['errors_tracked']}, profile={learning_counts['user_profile_count']}, "
+            f"guardrail_blocks={learning_counts['guardrail_blocks_total']} | "
+            f"PendingAlert={stats['pending_alert']}"
+        )
+        if ctx_usage.get("available"):
+            _safe_print(f"  {workflow_hooks.render_context_usage_markdown(ctx_usage)}")
+    return stats
 
 
 def _resolve_transcript_for_cli(
@@ -3032,6 +4839,7 @@ def run_context_usage(
         resolved,
         fallback_model=(model or ""),
         explicit_capacity=capacity,
+        repo_root=repo_root,
     )
     if json_output:
         _safe_print(json.dumps(usage, indent=2, ensure_ascii=False))
@@ -3136,6 +4944,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             test_status=args.test_status,
             role=args.role,
             conversation_id=args.conversation_id,
+            criteria=args.criteria,
             repo_root=root,
         )
         return 0
@@ -3210,6 +5019,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             blockers=args.blockers,
             touched=args.touched,
             conversation_id=args.conversation_id,
+            criteria=args.criteria,
             repo_root=root,
         )
         return 0
@@ -3222,6 +5032,11 @@ def main(argv: Optional[List[str]] = None) -> int:
             progress=args.progress,
             blocker=args.blocker,
             next_step=args.next_step,
+            priority=args.priority,
+            depends_on=args.depends_on,
+            owner=args.owner,
+            blueprint=args.blueprint,
+            sort_by=args.sort_by,
             json_output=args.json_output,
             repo_root=root,
         )
@@ -3235,6 +5050,52 @@ def main(argv: Optional[List[str]] = None) -> int:
             conversation_id=args.conversation_id,
             capacity=args.capacity,
             model=args.model,
+            json_output=args.json_output,
+            repo_root=root,
+        )
+        return 0
+    if args.command == "stats":
+        run_stats(
+            conversation_id=args.conversation_id,
+            transcript=Path(args.transcript) if args.transcript else None,
+            json_output=args.json_output,
+            repo_root=root,
+        )
+        return 0
+    if args.command == "learn":
+        run_learn(
+            action=args.action,
+            error_type=args.error_type,
+            context=args.context,
+            resolution=args.resolution,
+            category=args.category,
+            mistake=args.mistake,
+            preferred=args.preferred,
+            entry_id=args.entry_id,
+            target=args.target,
+            outcome=args.outcome,
+            profile_op=args.profile_op,
+            profile_key=args.profile_key,
+            profile_rule=args.profile_rule,
+            note=args.note,
+            min_count=args.min_count,
+            candidates_only=args.candidates_only,
+            save_solution=args.save_solution,
+            stale_days=args.stale_days,
+            apply=args.apply,
+            force=args.force,
+            json_output=args.json_output,
+            repo_root=root,
+        )
+        return 0
+    if args.command == "adr":
+        run_adr(
+            title=args.title,
+            context=args.context,
+            decision=args.decision,
+            status=args.status,
+            refs=args.refs,
+            adr_id=args.adr_id,
             json_output=args.json_output,
             repo_root=root,
         )
