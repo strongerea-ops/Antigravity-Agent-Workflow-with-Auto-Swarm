@@ -282,6 +282,8 @@ WORKFLOW_OWNED_TOP_FILES = {
     "QUICK_GUIDE_TH.md",
     "MANUAL_EN.md",
     "MANUAL_TH.md",
+    "CAPABILITIES_GUIDE_EN.md",
+    "CAPABILITIES_GUIDE_TH.md",
     "install.py",
     ".gitignore",
     "LICENSE",

@@ -573,7 +573,7 @@ class TestWorkflowOps(unittest.TestCase):
             with tempfile.TemporaryDirectory() as tmp:
                 proj = Path(tmp) / "proj"
                 proj.mkdir(parents=True, exist_ok=True)
-                for rel_file in ("AGENTS.md", "QUICK_GUIDE_EN.md", "QUICK_GUIDE_TH.md", "MANUAL_EN.md", "MANUAL_TH.md"):
+                for rel_file in ("AGENTS.md", "QUICK_GUIDE_EN.md", "QUICK_GUIDE_TH.md", "MANUAL_EN.md", "MANUAL_TH.md", "CAPABILITIES_GUIDE_EN.md", "CAPABILITIES_GUIDE_TH.md"):
                     src_file = TEMPLATE_ROOT / rel_file
                     if src_file.is_file():
                         shutil.copy2(src_file, proj / rel_file)
@@ -957,6 +957,8 @@ class TestAutoInstaller(unittest.TestCase):
             zf.writestr(prefix + "QUICK_GUIDE_TH.md", "# Quick Guide TH\n")
             zf.writestr(prefix + "MANUAL_EN.md", "# Manual EN\n")
             zf.writestr(prefix + "MANUAL_TH.md", "# Manual TH\n")
+            zf.writestr(prefix + "CAPABILITIES_GUIDE_EN.md", "# Capabilities Guide EN\n")
+            zf.writestr(prefix + "CAPABILITIES_GUIDE_TH.md", "# Capabilities Guide TH\n")
             zf.writestr(prefix + "README.md", "# Template README (must not overwrite user)\n")
             zf.writestr(prefix + "LICENSE", "GPL-3.0\n")
             zf.writestr(prefix + ".agents/hooks.json", '{"h": {"command": "python scripts/workflow_hooks.py session-start"}}\n')
@@ -983,6 +985,8 @@ class TestAutoInstaller(unittest.TestCase):
             self.assertTrue((project / "QUICK_GUIDE_TH.md").is_file())
             self.assertTrue((project / "MANUAL_EN.md").is_file())
             self.assertTrue((project / "MANUAL_TH.md").is_file())
+            self.assertTrue((project / "CAPABILITIES_GUIDE_EN.md").is_file())
+            self.assertTrue((project / "CAPABILITIES_GUIDE_TH.md").is_file())
             self.assertEqual((project / "README.md").read_text(encoding="utf-8"), "# My Existing Project\n")
             self.assertFalse((project / "LICENSE").exists())
 

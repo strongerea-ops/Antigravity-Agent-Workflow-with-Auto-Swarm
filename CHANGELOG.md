@@ -10,6 +10,15 @@
 
 All notable changes to **Antigravity Agent Workflow with Auto-Swarm** are documented in this file in reverse chronological order.
 
+### [v1.15.3] — 2026-12-27 — Installer & Link Integrity Fix for Capabilities Guides
+
+#### Fixed
+- **Installer & Ownership Sync (`install.py`, `workflow_ops.py`, `workflow_hooks.py`):** Added `CAPABILITIES_GUIDE_EN.md` and `CAPABILITIES_GUIDE_TH.md` to `WORKFLOW_ITEMS`, `PROTECTED_EXISTING`, `WORKFLOW_OWNED_TOP_FILES`, and `EXISTING_PROJECT_IGNORED_FILES` so fresh installs, upgrades, and project scans include both bilingual Capabilities Guides cleanly.
+- **Target-Project Relative Link Fix (`CAPABILITIES_GUIDE_EN.md`, `CAPABILITIES_GUIDE_TH.md`):** Replaced header `./README.md` link with `./AGENTS.md` (which is always installed into target projects) so `verify_workflow.py` and `inspect --mode quick` pass cleanly in installed repositories.
+- **Unit Test Coverage (`test_workflow_ops_and_hooks.py`):** Updated installer and 4-profile setup deployment tests to bundle and verify both Capabilities Guides (`56/56` Python tests + `5/5` Node tests passing).
+
+---
+
 ### [v1.15.2] — 2026-12-27 — Bilingual Capabilities & Field Guides, Plain-Language Quick Guides & Documentation Hub Refresh
 
 #### Added & Changed
@@ -315,6 +324,15 @@ All notable changes to **Antigravity Agent Workflow with Auto-Swarm** are docume
 ## ภาษาไทย
 
 บันทึกการเปลี่ยนแปลงสำคัญทั้งหมดของโปรเจกต์ **Antigravity Agent Workflow with Auto-Swarm** เรียงจากรุ่นล่าสุดลงไปครับ
+
+### [v1.15.3] — 2026-12-27 — แพตช์ซิงค์ตัวติดตั้งและแก้ไขลิงก์คู่มือความสามารถสำหรับโปรเจกต์ปลายทาง
+
+#### แก้ไข (Fixed)
+- **ซิงค์ตัวติดตั้งและรายชื่อไฟล์ของระบบ (`install.py`, `workflow_ops.py`, `workflow_hooks.py`):** เพิ่ม `CAPABILITIES_GUIDE_EN.md` และ `CAPABILITIES_GUIDE_TH.md` ลงใน `WORKFLOW_ITEMS`, `PROTECTED_EXISTING`, `WORKFLOW_OWNED_TOP_FILES` และ `EXISTING_PROJECT_IGNORED_FILES` เพื่อให้การติดตั้งใหม่ การอัปเกรด และการสแกนโปรเจกต์คัดลอกและรับรู้คู่มือใหม่ทั้ง 2 ไฟล์ครบถ้วน
+- **แก้ลิงก์ในหัวเอกสารคู่มือใหม่ (`CAPABILITIES_GUIDE_EN.md`, `CAPABILITIES_GUIDE_TH.md`):** เปลี่ยนลิงก์ `./README.md` เป็น `./AGENTS.md` (ซึ่งติดตั้งลงในโปรเจกต์ปลายทางเสมอ) เพื่อไม่ให้ตัวตรวจเวิร์กโฟลว์แจ้งลิงก์ขาดหลังติดตั้ง
+- **อัปเดตชุดทดสอบอัตโนมัติ (`test_workflow_ops_and_hooks.py`):** เพิ่มการคัดลอกและตรวจสอบคู่มือใหม่ทั้ง 2 ไฟล์ในเคสทดสอบติดตั้งและเคสทดสอบ 4 โปรไฟล์ (ผ่านครบ `56/56` Python tests และ `5/5` Node tests)
+
+---
 
 ### [v1.15.2] — 2026-12-27 — คู่มือความสามารถและฟีเจอร์แยกตามสายงาน (EN/TH) และปรับปรุงสารบัญเอกสาร
 

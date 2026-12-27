@@ -20,14 +20,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, List, Optional, Sequence, Tuple
 
-REPO_VERSION = "v1.15.2"
+REPO_VERSION = "v1.15.3"
 REPO_ZIP_URL = (
     "https://github.com/strongerea-ops/"
     f"Antigravity-Agent-Workflow-with-Auto-Swarm/archive/refs/tags/{REPO_VERSION}.zip"
 )
-WORKFLOW_ITEMS = ("AGENTS.md", ".agents", "artifacts", "Ref", "QUICK_GUIDE_EN.md", "QUICK_GUIDE_TH.md", "MANUAL_EN.md", "MANUAL_TH.md")
+WORKFLOW_ITEMS = ("AGENTS.md", ".agents", "artifacts", "Ref", "QUICK_GUIDE_EN.md", "QUICK_GUIDE_TH.md", "MANUAL_EN.md", "MANUAL_TH.md", "CAPABILITIES_GUIDE_EN.md", "CAPABILITIES_GUIDE_TH.md")
 MERGE_ONLY_ITEMS = ("artifacts", "Ref")
-PROTECTED_EXISTING = ("AGENTS.md", ".agents", "QUICK_GUIDE_EN.md", "QUICK_GUIDE_TH.md", "MANUAL_EN.md", "MANUAL_TH.md")
+PROTECTED_EXISTING = ("AGENTS.md", ".agents", "QUICK_GUIDE_EN.md", "QUICK_GUIDE_TH.md", "MANUAL_EN.md", "MANUAL_TH.md", "CAPABILITIES_GUIDE_EN.md", "CAPABILITIES_GUIDE_TH.md")
 UPGRADE_PRESERVE_AGENTS_DIRS = ("ck",)
 UPGRADE_PRESERVE_AGENTS_FILES = ("skills/project-tasks/SKILL.md",)
 GITIGNORE_ENTRIES = ("backup/", ".agents/ck/last_alert.log", ".agents/ck/*.lock", ".env")
