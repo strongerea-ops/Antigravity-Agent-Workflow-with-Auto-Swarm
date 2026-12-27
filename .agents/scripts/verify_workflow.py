@@ -444,9 +444,203 @@ def audit_workspace(root: Path) -> List[str]:
             if raw_j.startswith(b"\xef\xbb\xbf"):
                 errors.append(f"{rel_j}: contains UTF-8 BOM")
             try:
-                json.loads(raw_j.decode("utf-8"))
+                parsed_tmpl = json.loads(raw_j.decode("utf-8"))
             except (UnicodeDecodeError, json.JSONDecodeError) as exc:
                 errors.append(f"{rel_j}: invalid JSON ({exc})")
+                parsed_tmpl = None
+            if tmpl_json.parent.name == "profiles" and isinstance(parsed_tmpl, dict):
+                p_id = parsed_tmpl.get("id")
+                if not isinstance(p_id, str) or p_id.strip() != tmpl_json.stem:
+                    errors.append(f"{rel_j}: profile 'id' must match filename stem '{tmpl_json.stem}'")
+                if not isinstance(parsed_tmpl.get("label"), str) or not parsed_tmpl["label"].strip():
+                    errors.append(f"{rel_j}: profile missing non-empty 'label'")
+                if not isinstance(parsed_tmpl.get("summary"), str) or not parsed_tmpl["summary"].strip():
+                    errors.append(f"{rel_j}: profile missing non-empty 'summary'")
+                if not isinstance(parsed_tmpl.get("default_save_diff"), bool):
+                    errors.append(f"{rel_j}: profile 'default_save_diff' must be boolean")
+                p_files = parsed_tmpl.get("files")
+                if not isinstance(p_files, dict) or not p_files:
+                    errors.append(f"{rel_j}: profile missing non-empty 'files' object")
+                else:
+                    profile_allow_re = re.compile(
+                        r"^\.agents/(?:agents/[a-z0-9_-]+\.md|skills/[a-z0-9_-]+/SKILL\.md)$"
+                    )
+                    neg_bp_re = re.compile(
+                        r"(?:never|avoid|no|not|ban(?:ned)?|prohibit(?:ed)?)\s+[^\n]{0,30}browser_preview",
+                        re.IGNORECASE,
+                    )
+                    p_drive_ex_re = re.compile(r"`[A-Za-z]:[\\/]`")
+                    p_inline_code_re = re.compile(r"`[^`]*`")
+                    p_trunc_re = re.compile(r"(//|#)\s*\.\.\.\s*(existing code|rest of)", re.IGNORECASE)
+                    p_trunc_ex_re = re.compile(r"`[^`]*(//|#)\s*\.\.\.\s*(existing code|rest of)[^`]*`", re.IGNORECASE)
+                    p_file_link_re = re.compile(r"\[[^\]]+\]\(\s*file://", re.IGNORECASE)
+                    profile_defined_skills = set(existing_skills)
+                    for p_rel in p_files:
+                        if isinstance(p_rel, str) and p_rel.startswith(".agents/skills/") and p_rel.endswith("/SKILL.md"):
+                            parts = p_rel.split("/")
+                            if len(parts) == 4:
+                                profile_defined_skills.add(parts[2])
+                    for p_rel, p_content in p_files.items():
+                        if not isinstance(p_rel, str) or not profile_allow_re.fullmatch(p_rel):
+                            errors.append(
+                                f"{rel_j} -> {p_rel!r}: disallowed profile target path "
+                                "(only .agents/agents/<name>.md and .agents/skills/<name>/SKILL.md allowed)"
+                            )
+                            continue
+                        if not isinstance(p_content, str):
+                            errors.append(f"{rel_j} -> {p_rel}: content must be string")
+                            continue
+                        if p_content.startswith("\ufeff"):
+                            errors.append(f"{rel_j} -> {p_rel}: content contains UTF-8 BOM")
+                        p_in_fence = False
+                        p_virtual_dir = (root / p_rel).parent
+                        for p_ln, p_line in enumerate(p_content.splitlines(), 1):
+                            if p_line.strip().startswith(("```", "~~~")):
+                                p_in_fence = not p_in_fence
+                                continue
+                            if "browser_preview" in p_line and not neg_bp_re.search(p_line):
+                                errors.append(f"{rel_j} -> {p_rel}:{p_ln}: references non-existent tool 'browser_preview'")
+                            if drive_re.search(p_drive_ex_re.sub("", p_line)):
+                                errors.append(f"{rel_j} -> {p_rel}:{p_ln}: hardcoded drive letter detected")
+                            if posix_abs_re.search(p_inline_code_re.sub("", p_line)):
+                                errors.append(f"{rel_j} -> {p_rel}:{p_ln}: hardcoded POSIX absolute path detected")
+                            if p_file_link_re.search(p_line):
+                                errors.append(f"{rel_j} -> {p_rel}:{p_ln}: file:// link prohibited in profile template")
+                            if p_trunc_re.search(p_trunc_ex_re.sub("", p_line)):
+                                errors.append(f"{rel_j} -> {p_rel}:{p_ln}: code truncation ellipsis detected")
+                            if not p_in_fence:
+                                for pm in re.finditer(r"\[[^\]]+\]\(([^)]+)\)", p_line):
+                                    ptgt = unquote(pm.group(1).split("#")[0].strip())
+                                    if not ptgt or ptgt.startswith(
+                                        ("http://", "https://", "mailto:", "customization://", "conversation://", "sidecar://", "file://")
+                                    ):
+                                        continue
+                                    try:
+                                        pres = (p_virtual_dir / ptgt).resolve()
+                                        pres.relative_to(root.resolve())
+                                        p_link_ok = pres.exists() or pres.relative_to(root.resolve()).as_posix() in p_files
+                                    except (OSError, ValueError):
+                                        p_link_ok = False
+                                    if not p_link_ok:
+                                        errors.append(f"{rel_j} -> {p_rel}:{p_ln}: broken relative link -> {ptgt}")
+                        if p_rel.startswith(".agents/agents/") and p_rel.endswith(".md"):
+                            pfm = _parse_frontmatter(p_content)
+                            for req_k in (
+                                "name",
+                                "description",
+                                "tools",
+                                "subagent",
+                                "mainAgent",
+                                "model",
+                                "commandExecutionPolicy",
+                                "skills",
+                            ):
+                                if req_k not in pfm:
+                                    errors.append(f"{rel_j} -> {p_rel}: missing YAML key '{req_k}'")
+                            p_agent_name = str(pfm.get("name", ""))
+                            expected_stem = Path(p_rel).stem
+                            if p_agent_name and p_agent_name != expected_stem:
+                                errors.append(
+                                    f"{rel_j} -> {p_rel}: YAML name '{p_agent_name}' does not match filename '{expected_stem}'"
+                                )
+                            if "subagent" in pfm and str(pfm.get("subagent")).lower() != "true":
+                                errors.append(f"{rel_j} -> {p_rel}: 'subagent' must be true")
+                            if "mainAgent" in pfm and str(pfm.get("mainAgent")).lower() not in {"true", "false"}:
+                                errors.append(f"{rel_j} -> {p_rel}: invalid mainAgent '{pfm.get('mainAgent')}'")
+                            p_tools = pfm.get("tools")
+                            if not isinstance(p_tools, list) or not p_tools:
+                                errors.append(f"{rel_j} -> {p_rel}: 'tools' must be a non-empty list")
+                            else:
+                                bad_pt = [t for t in p_tools if t not in VALID_TOOLS]
+                                if bad_pt:
+                                    errors.append(f"{rel_j} -> {p_rel}: unknown tools {bad_pt}")
+                            p_skills = pfm.get("skills")
+                            if not isinstance(p_skills, list) or not p_skills:
+                                errors.append(f"{rel_j} -> {p_rel}: 'skills' must be a non-empty list")
+                            else:
+                                missing_ps = [s for s in p_skills if s not in profile_defined_skills]
+                                if missing_ps:
+                                    errors.append(f"{rel_j} -> {p_rel}: references missing skills {missing_ps}")
+                            p_model = str(pfm.get("model", ""))
+                            if p_model not in VALID_MODELS:
+                                errors.append(f"{rel_j} -> {p_rel}: invalid model '{p_model}'")
+                            p_policy = str(pfm.get("commandExecutionPolicy", ""))
+                            if p_policy not in VALID_POLICIES:
+                                errors.append(f"{rel_j} -> {p_rel}: invalid commandExecutionPolicy '{p_policy}'")
+                            if "# System Prompt" not in p_content or "# Review Guidelines" not in p_content:
+                                errors.append(f"{rel_j} -> {p_rel}: missing System Prompt or Review Guidelines heading")
+                            body_parts = re.split(r"^---\r?\n.*?\r?\n---", p_content, maxsplit=1, flags=re.S)
+                            body_text = body_parts[1] if len(body_parts) > 1 else p_content
+                            if p_policy in {"sandbox", "auto", "eager"} and re.search(
+                                r"commandExecutionPolicy\s*[:=]\s*off\b", body_text, re.IGNORECASE
+                            ):
+                                errors.append(
+                                    f"{rel_j} -> {p_rel}: prompt body says 'commandExecutionPolicy: off' "
+                                    f"contradicting YAML '{p_policy}'"
+                                )
+                            elif p_policy == "off" and re.search(
+                                r"commandExecutionPolicy\s*[:=]\s*(?:sandbox|auto|eager)\b", body_text, re.IGNORECASE
+                            ):
+                                errors.append(
+                                    f"{rel_j} -> {p_rel}: prompt body enables commandExecutionPolicy "
+                                    "contradicting YAML 'off'"
+                                )
+                        elif p_rel.startswith(".agents/skills/") and p_rel.endswith("/SKILL.md"):
+                            sfm = _parse_frontmatter(p_content)
+                            s_name = str(sfm.get("name", ""))
+                            expected_folder = Path(p_rel).parent.name
+                            if not s_name or not sfm.get("description"):
+                                errors.append(f"{rel_j} -> {p_rel}: missing YAML name or description")
+                            elif s_name != expected_folder:
+                                errors.append(
+                                    f"{rel_j} -> {p_rel}: YAML name '{s_name}' does not match folder '{expected_folder}'"
+                                )
+                            s_lines = len(p_content.splitlines())
+                            if s_lines > SKILL_MAX_LINES:
+                                errors.append(f"{rel_j} -> {p_rel}: {s_lines} lines exceeds {SKILL_MAX_LINES}-line ceiling")
+                    mode_b_phrase = "Continue fixing until the bug count reaches 0 and the pass rate reaches 100%"
+                    recheck_targets = (
+                        ".agents/agents/lead.md",
+                        ".agents/skills/plan-and-build/SKILL.md",
+                        ".agents/skills/verify-and-debug/SKILL.md",
+                    )
+                    recheck_tokens = (
+                        "auto_sibling_recheck",
+                        "Perform standard verification",
+                        mode_b_phrase,
+                        "auto_fix=false",
+                        "Checkpoint Pause",
+                    )
+                    for rt in recheck_targets:
+                        rt_body = p_files.get(rt, "")
+                        if isinstance(rt_body, str) and rt_body:
+                            for tok in recheck_tokens:
+                                if tok not in rt_body:
+                                    errors.append(f"{rel_j} -> {rt}: missing 2-step recheck guardrail token '{tok}'")
+                            if rt in (".agents/agents/lead.md", ".agents/skills/plan-and-build/SKILL.md"):
+                                clause_lines = [ln for ln in rt_body.splitlines() if mode_b_phrase in ln]
+                                if clause_lines and not any("auto_sibling_recheck" in ln for ln in clause_lines):
+                                    errors.append(
+                                        f"{rel_j} -> {rt}: Sibling Re-check clause missing local 'auto_sibling_recheck' gating"
+                                    )
+                    b_body = p_files.get(".agents/agents/builder.md", "")
+                    if isinstance(b_body, str) and b_body and mode_b_phrase not in b_body:
+                        errors.append(
+                            f"{rel_j} -> .agents/agents/builder.md: missing 2-step recheck Mode (b) dispatch support"
+                        )
+                    v_body = p_files.get(".agents/agents/verifier.md", "")
+                    if isinstance(v_body, str) and v_body:
+                        v_clause_lines = [ln for ln in v_body.splitlines() if mode_b_phrase in ln]
+                        if not v_clause_lines:
+                            errors.append(
+                                f"{rel_j} -> .agents/agents/verifier.md: missing 2-step recheck Mode (b) clause"
+                            )
+                        else:
+                            for vtok in ("Perform standard verification", "Read-Only", "Enhancement", "Sibling Risks"):
+                                if not any(vtok in ln for ln in v_clause_lines):
+                                    errors.append(
+                                        f"{rel_j} -> .agents/agents/verifier.md: Sibling Re-check clause missing '{vtok}'"
+                                    )
         for plugin_src in sorted(templates_dir.rglob("*")):
             if not plugin_src.is_file() or plugin_src.suffix.lower() not in {".js", ".mjs", ".html", ".css", ".svg"}:
                 continue

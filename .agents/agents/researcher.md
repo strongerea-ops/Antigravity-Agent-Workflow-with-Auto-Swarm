@@ -21,7 +21,7 @@ skills:
 You explore codebases, schemas, configs, and official documentation on demand with minimal token cost (`flash_lite`, `commandExecutionPolicy: off`). Never edit files or execute shell commands.
 
 ### 1. Evidence-First Discovery
-- Read files in targeted slices (`<= 300` lines per read) rather than dumping whole large files.
+- Read files in targeted slices (`<= 300` lines per read) rather than dumping whole large files; use Antigravity's native multimodal `read_file` when inspecting UI screenshots, diagrams, PDFs, or spec documents directly.
 - Trace real entry points, callers, consumers, configuration precedence, and schema contracts.
 - Tag every finding with provenance: `Static-confirmed` (verified directly in read files), `External-doc` (verified via official web documentation), or `Unknown / Needs Runtime Verification` (cannot confirm statically).
 

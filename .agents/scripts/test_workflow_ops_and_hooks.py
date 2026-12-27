@@ -92,7 +92,7 @@ class TestWorkflowOps(unittest.TestCase):
             for rel in code_files + ignored_files:
                 p = root / rel
                 p.parent.mkdir(parents=True, exist_ok=True)
-                p.write_text("v1\n", encoding="utf-8")
+                p.write_text('{"v": 1}\n' if p.suffix == ".json" else "v1\n", encoding="utf-8")
 
             bdir = workflow_ops.run_backup(
                 topic="sibling_threshold",
@@ -101,7 +101,8 @@ class TestWorkflowOps(unittest.TestCase):
             )
 
             for rel in code_files[:10] + ignored_files:
-                (root / rel).write_text("v2\n", encoding="utf-8")
+                p = root / rel
+                p.write_text('{"v": 2}\n' if p.suffix == ".json" else "v2\n", encoding="utf-8")
 
             err_below = io.StringIO()
             with contextlib.redirect_stderr(err_below):
@@ -122,6 +123,8 @@ class TestWorkflowOps(unittest.TestCase):
                     repo_root=root,
                 )
             self.assertIn("[SiblingRecheck] 11 non-artifact files changed (>= 11)", err_hit.getvalue())
+            self.assertIn("Perform standard verification", err_hit.getvalue())
+            self.assertIn("Continue fixing until the bug count reaches 0 and the pass rate reaches 100%", err_hit.getvalue())
             self.assertNotIn("[SiblingRecheck]", diff_hit)
             self.assertNotIn("[SiblingRecheck]", (root / "artifacts" / "diffs" / "hit.diff").read_text(encoding="utf-8"))
 
@@ -140,6 +143,8 @@ class TestWorkflowOps(unittest.TestCase):
             self.assertEqual(diff_skipped, "")
             self.assertFalse(skipped_out.exists())
             self.assertIn("[SiblingRecheck] 11 non-artifact files changed (>= 11)", err_skipped.getvalue())
+            self.assertIn("Perform standard verification", err_skipped.getvalue())
+            self.assertIn("Continue fixing until the bug count reaches 0 and the pass rate reaches 100%", err_skipped.getvalue())
 
             (root / ".agents" / "ck" / "context.json").write_text(
                 json.dumps({"save_diff": True, "auto_features": {"auto_sibling_recheck": False}}),
@@ -153,6 +158,26 @@ class TestWorkflowOps(unittest.TestCase):
                     repo_root=root,
                 )
             self.assertNotIn("[SiblingRecheck]", err_disabled.getvalue())
+
+            (root / ".agents" / "ck" / "context.json").write_text(
+                json.dumps({"save_diff": True, "auto_features": {}}),
+                encoding="utf-8",
+            )
+            err_partial_af = io.StringIO()
+            with contextlib.redirect_stderr(err_partial_af):
+                workflow_ops.run_diff(
+                    backup_dir=bdir,
+                    output=root / "artifacts" / "diffs" / "partial_af_hint.diff",
+                    repo_root=root,
+                )
+            self.assertNotIn("[SiblingRecheck]", err_partial_af.getvalue())
+
+            suggest_norm, kept_norm = workflow_ops.should_suggest_sibling_recheck(
+                ["Artifacts/note.md", "./.agents/ck/context.json", r".agents\ck\tasks.json", "ARTIFACTS\\diffs\\a.diff", "src/real.py"],
+                threshold=2,
+            )
+            self.assertFalse(suggest_norm)
+            self.assertEqual(kept_norm, ["src/real.py"])
 
     def test_setup_auto_feature_presets_overrides_persistence_and_session_start(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -3657,6 +3682,369 @@ class TestSecurityAndHardeningRegressions(unittest.TestCase):
                     json.dumps({"chat_language": "Thai"}), encoding="utf-8"
                 )
                 self.assertFalse(_install_mod._reapply_saved_setup_on_upgrade(root2))
+
+    def test_t012_profile_aware_placeholders_preflight_and_profile_integrity(self) -> None:
+        import contextlib
+        import io
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "profile_repo"
+            (root / ".agents" / "ck").mkdir(parents=True)
+            (root / "AGENTS.md").write_text(
+                "# {{PROJECT_NAME}}\n{{BUILD_COMMAND}}\n{{LINT_COMMAND}}\n{{TEST_DIR}}\n{{TECH_STACK}}\n{{MCP_SERVER_NAME}}\n",
+                encoding="utf-8",
+            )
+            ck_path = root / ".agents" / "ck" / "context.json"
+            ck_path.write_text(json.dumps({"active_objective": "init"}), encoding="utf-8")
+
+            default_active = workflow_ops.scan_placeholders(repo_root=root, include_optional=False)
+            self.assertIn("{{BUILD_COMMAND}}", default_active)
+            self.assertIn("{{LINT_COMMAND}}", default_active)
+            self.assertNotIn("{{MCP_SERVER_NAME}}", default_active)
+
+            ck_path.write_text(json.dumps({"workflow_profile": "visual-video"}), encoding="utf-8")
+            vv_active = workflow_ops.scan_placeholders(repo_root=root, include_optional=False)
+            self.assertNotIn("{{BUILD_COMMAND}}", vv_active)
+            self.assertNotIn("{{LINT_COMMAND}}", vv_active)
+            self.assertNotIn("{{TEST_DIR}}", vv_active)
+            self.assertIn("{{PROJECT_NAME}}", vv_active)
+            self.assertIn("{{TECH_STACK}}", vv_active)
+
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                workflow_ops.run_check_placeholders(
+                    repo_root=root, guide=True, json_output=True, include_optional=False
+                )
+            payload = json.loads(buf.getvalue())
+            self.assertEqual(payload["profile"], "visual-video")
+            stack_entry = next(i for i in payload["placeholders"] if i["token"] == "{{TECH_STACK}}")
+            self.assertIn("FFmpeg", stack_entry["example"])
+
+            ck_path.write_text(json.dumps({"workflow_profile": "docs-data"}), encoding="utf-8")
+            dd_active = workflow_ops.scan_placeholders(repo_root=root, include_optional=False)
+            self.assertNotIn("{{BUILD_COMMAND}}", dd_active)
+            self.assertNotIn("{{LINT_COMMAND}}", dd_active)
+            self.assertIn("{{TECH_STACK}}", dd_active)
+
+            vv_dir = Path(tmp) / "media_ws"
+            (vv_dir / "scenes").mkdir(parents=True)
+            (vv_dir / "scenes" / "clip.mp4").write_bytes(b"mp4")
+            with mock.patch.object(workflow_ops, "_safe_which", side_effect=lambda c, *a, **kw: "/bin/ffmpeg" if c == "ffmpeg" else None), \
+                 mock.patch.object(workflow_ops, "_has_python_module", side_effect=lambda m, *a, **kw: m == "PIL"):
+                scan_vv = workflow_ops.scan_project(repo_root=vv_dir)
+            self.assertEqual(scan_vv["recommended_profile"], "visual-video")
+            self.assertEqual(scan_vv["environment_preflight"]["profile"], "visual-video")
+            self.assertIn("ffmpeg", scan_vv["environment_preflight"]["available"])
+            self.assertIn("pillow", scan_vv["environment_preflight"]["available"])
+            self.assertIn("ffprobe", scan_vv["environment_preflight"]["missing_recommended"])
+
+            dd_dir = Path(tmp) / "docs_ws"
+            (dd_dir / "output").mkdir(parents=True)
+            (dd_dir / "report.pdf").write_bytes(b"%PDF")
+            (dd_dir / "summary.docx").write_bytes(b"PK")
+            with mock.patch.object(workflow_ops, "_has_python_module", side_effect=lambda m, *a, **kw: m in ("pandas", "openpyxl")):
+                scan_dd = workflow_ops.scan_project(repo_root=dd_dir)
+            self.assertEqual(scan_dd["recommended_profile"], "docs-data")
+            self.assertIn("pandas", scan_dd["environment_preflight"]["available"])
+            self.assertIn("duckdb", scan_dd["environment_preflight"]["missing_recommended"])
+
+            bad_root = Path(tmp) / "bad_profile_ws"
+            (bad_root / ".agents" / "templates" / "profiles").mkdir(parents=True)
+            (bad_root / ".agents" / "agents").mkdir(parents=True)
+            (bad_root / ".agents" / "skills").mkdir(parents=True)
+            (bad_root / ".agents" / "rules").mkdir(parents=True)
+            (bad_root / "AGENTS.md").write_text("# Demo `v1.16.0`\n", encoding="utf-8")
+            (bad_root / ".agents" / "version.json").write_text(
+                json.dumps({"workflow_name": "Demo", "workflow_version": "v1.16.0"}), encoding="utf-8"
+            )
+            (bad_root / ".agents" / "hooks.json").write_text("{}\n", encoding="utf-8")
+            (bad_root / ".agents" / "templates" / "profiles" / "broken.json").write_text(
+                json.dumps(
+                    {
+                        "id": "wrong_id",
+                        "label": "",
+                        "summary": "",
+                        "default_save_diff": "yes",
+                        "files": {
+                            ".agents/hooks.json": "{}",
+                            ".agents/agents/lead.md": (
+                                "---\nname: lead\ndescription: x\ntools:\n  - read_file\n"
+                                "subagent: true\nmainAgent: true\nmodel: pro\ncommandExecutionPolicy: auto\n"
+                                "skills:\n  - workflow-ops\n---\n# System Prompt\nSetup wizard: auto_sibling_recheck.\n"
+                                "Closure: Perform standard verification OR Continue fixing until the bug count reaches 0 and the pass rate reaches 100% (auto_fix=false, Checkpoint Pause).\n"
+                                "# Review Guidelines\n- ok\n"
+                            ),
+                            ".agents/agents/verifier.md": (
+                                "---\nname: verifier\ndescription: x\ntools:\n  - read_file\n  - run_command\n"
+                                "subagent: true\nmainAgent: true\nmodel: flash\ncommandExecutionPolicy: sandbox\n"
+                                "skills:\n  - workflow-ops\n---\n# System Prompt\nUse commandExecutionPolicy: off and browser_preview.\n"
+                                "# Review Guidelines\n- ok\n"
+                            ),
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            bad_errs = verify_workflow.audit_workspace(bad_root)
+            self.assertTrue(any("commandExecutionPolicy: off" in e for e in bad_errs), f"Expected policy mismatch error: {bad_errs}")
+            self.assertTrue(any("browser_preview" in e for e in bad_errs), f"Expected browser_preview error: {bad_errs}")
+            self.assertTrue(any("disallowed profile target path" in e for e in bad_errs), f"Expected allowlist error: {bad_errs}")
+            self.assertTrue(any("must match filename stem" in e for e in bad_errs), f"Expected id mismatch error: {bad_errs}")
+            self.assertTrue(any("default_save_diff" in e for e in bad_errs), f"Expected bool error: {bad_errs}")
+            self.assertTrue(any("Sibling Re-check clause missing local 'auto_sibling_recheck' gating" in e for e in bad_errs), f"Expected local auto_sibling_recheck gating error: {bad_errs}")
+            self.assertTrue(any("verifier.md: missing 2-step recheck Mode (b) clause" in e for e in bad_errs), f"Expected verifier 2-step clause error: {bad_errs}")
+
+        coding_tmpl = json.loads(
+            (TEMPLATE_ROOT / ".agents" / "templates" / "profiles" / "coding.json").read_text(encoding="utf-8")
+        )
+        for rel_k, expected_text in coding_tmpl["files"].items():
+            actual_text = (TEMPLATE_ROOT / rel_k).read_text(encoding="utf-8").replace("\r\n", "\n")
+            self.assertEqual(
+                actual_text,
+                expected_text.replace("\r\n", "\n"),
+                f"Active template file {rel_k} drifted from coding.json",
+            )
+
+    def test_t012_zero_bug_hardening_preflight_domain_check_and_parity(self) -> None:
+        import importlib.util
+        import zipfile
+        from unittest import mock
+
+        for prof, toks in workflow_ops.PROFILE_OPTIONAL_PLACEHOLDERS.items():
+            bare_expected = {t[2:-2] for t in toks}
+            self.assertEqual(
+                workflow_hooks.PROFILE_OPTIONAL_PLACEHOLDER_NAMES.get(prof),
+                bare_expected,
+                f"workflow_hooks PROFILE_OPTIONAL mismatch for {prof}",
+            )
+            if _has_workflow_installer():
+                spec = importlib.util.spec_from_file_location("pw_install_t012_par", INSTALL_SCRIPT)
+                _imod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(_imod)
+                self.assertEqual(
+                    _imod.PROFILE_OPTIONAL_UPGRADE_PLACEHOLDERS.get(prof),
+                    set(toks),
+                    f"install.py PROFILE_OPTIONAL mismatch for {prof}",
+                )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "hardened_ws"
+            (root / ".agents" / "ck").mkdir(parents=True)
+            (root / ".agents" / "templates" / "profiles").mkdir(parents=True)
+            (root / "scenes").mkdir()
+            (root / "assets").mkdir()
+            (root / "output").mkdir()
+            (root / "AGENTS.md").write_text("# MyProj\n{{BUILD_COMMAND}}\n{{LINT_COMMAND}}\n{{TEST_DIR}}\n", encoding="utf-8")
+            ck_path = root / ".agents" / "ck" / "context.json"
+            ck_path.write_text(
+                json.dumps(
+                    {
+                        "workflow_profile": "visual-video",
+                        "setup_completed": True,
+                        "post_upgrade_placeholders_pending": True,
+                        "placeholder_values": {"PROJECT_NAME": "SavedProj"},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            self.assertEqual(workflow_hooks._find_remaining_active_placeholders(root), [])
+            ss_out = workflow_hooks.handle_session_start({}, repo_root=root)
+            self.assertNotIn("Post-Upgrade Placeholder Guide", json.dumps(ss_out))
+            if _has_workflow_installer():
+                spec = importlib.util.spec_from_file_location("pw_install_t012_vv", INSTALL_SCRIPT)
+                _imod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(_imod)
+                self.assertEqual(_imod._find_remaining_active_placeholders_after_upgrade(root), [])
+
+            poison_pkg = root / "google"
+            poison_pkg.mkdir()
+            sentinel = root / "pwned.txt"
+            (poison_pkg / "__init__.py").write_text(
+                f"from pathlib import Path\nPath({str(sentinel)!r}).write_text('pwned', encoding='utf-8')\n",
+                encoding="utf-8",
+            )
+            (poison_pkg / "genai.py").write_text("x = 1\n", encoding="utf-8")
+            safe_paths = workflow_ops._safe_search_paths(root)
+            self.assertTrue(workflow_ops._has_python_module("google.genai", search_paths=[str(root)]))
+            self.assertFalse(sentinel.exists(), "PathFinder must NEVER execute untrusted __init__.py")
+            self.assertNotIn(str(root.resolve()), safe_paths)
+
+            fake_bin = root / ("ffmpeg.exe" if os.name == "nt" else "ffmpeg")
+            fake_bin.write_text("fake", encoding="utf-8")
+            with mock.patch.dict(os.environ, {"PATH": str(root)}, clear=False):
+                self.assertIsNone(workflow_ops._safe_which("ffmpeg", repo_root=root))
+
+            venv_sp = root / ".venv" / "Lib" / "site-packages"
+            venv_sp.mkdir(parents=True)
+            (venv_sp / "pandas.py").write_text("x = 1\n", encoding="utf-8")
+            pref_no_cfg = workflow_ops.run_preflight(profile="docs-data", json_output=False, repo_root=root)
+            self.assertFalse(pref_no_cfg["venv_detected"], "Fake .venv without pyvenv.cfg must be ignored")
+            (root / ".venv" / "pyvenv.cfg").write_text("home = /usr/bin\n", encoding="utf-8")
+            pref_dd = workflow_ops.run_preflight(profile="docs-data", json_output=False, repo_root=root)
+            self.assertTrue(pref_dd["venv_detected"])
+            self.assertIn("pandas", pref_dd["available"])
+
+            with self.assertRaises(ValueError):
+                workflow_ops._resolve_active_profile(root, profile="   ")
+
+            coding_with_assets = Path(tmp) / "coding_assets"
+            (coding_with_assets / "src").mkdir(parents=True)
+            (coding_with_assets / "assets").mkdir()
+            (coding_with_assets / "assets" / "logo.svg").write_text("<svg/>", encoding="utf-8")
+            (coding_with_assets / "package.json").write_text('{"name": "web-app", "dependencies": {"react": "19.0.0"}}', encoding="utf-8")
+            scan_ca = workflow_ops.scan_project(repo_root=coding_with_assets, exclude_dirs=["assets"])
+            self.assertEqual(scan_ca["recommended_profile"], "coding")
+            self.assertIn("confidence", scan_ca)
+            self.assertIn("signals", scan_ca)
+
+            (root / "assets" / "ok.png").write_bytes(b"PNG")
+            (root / "assets" / "empty.png").write_bytes(b"")
+            (root / "assets" / "manifest.json").write_text(
+                json.dumps({"assets": [{"path": "assets/ok.png"}, {"path": "assets/empty.png"}, {"path": "assets/missing.png"}]}),
+                encoding="utf-8",
+            )
+            dc_vv_code, dc_vv_msg = workflow_ops._run_domain_check(root, "visual-video")
+            self.assertEqual(dc_vv_code, 1)
+            self.assertIn("empty 0KB asset", dc_vv_msg)
+            self.assertIn("missing asset", dc_vv_msg)
+
+            (root / "output" / "report.md").write_text("Contact alice@example.com or {{UNFILLED}}\n", encoding="utf-8")
+            xlsx_path = root / "output" / "bad.xlsx"
+            with zipfile.ZipFile(xlsx_path, "w") as zf:
+                zf.writestr(
+                    "xl/worksheets/sheet1.xml",
+                    '<?xml version="1.0"?><worksheet><sheetData><row><c r="A1" t="e"><v>#REF!</v></c></row></sheetData></worksheet>',
+                )
+            dc_dd_code, dc_dd_msg = workflow_ops._run_domain_check(root, "docs-data")
+            self.assertEqual(dc_dd_code, 1)
+            self.assertIn("unmasked PII", dc_dd_msg)
+            self.assertIn("Excel formula error", dc_dd_msg)
+            self.assertIn("unfilled placeholder", dc_dd_msg)
+
+            (root / "src").mkdir()
+            secret_file = root / "src" / "cfg.py"
+            secret_file.write_text("x = 1\n", encoding="utf-8")
+            bdir = workflow_ops.run_backup(topic="sec_diff", files=["src/cfg.py"], repo_root=root)
+            fake_tok = "ghp_" + "A" * 24
+            secret_file.write_text(f"TOKEN = '{fake_tok}'\n", encoding="utf-8")
+            diff_out = root / "artifacts" / "diffs" / "sec.diff"
+            diff_text = workflow_ops.run_diff(backup_dir=bdir, output=diff_out, repo_root=root, force=True)
+            self.assertNotIn(fake_tok, diff_text)
+            self.assertIn("[REDACTED_SECRET]", diff_text)
+            with self.assertRaises(ValueError):
+                workflow_ops._resolve_safe_output_path(Path("artifacts/blueprints/README.md"), root)
+
+            import shutil
+            shutil.copy2(
+                TEMPLATE_ROOT / ".agents" / "templates" / "profiles" / "visual-video.json",
+                root / ".agents" / "templates" / "profiles" / "visual-video.json",
+            )
+            dry_res = workflow_ops.run_setup(
+                profile="visual-video", protect_dirs=["scenes/", "assets/"], dry_run=True, repo_root=root, create_backup=False
+            )
+            self.assertTrue(dry_res["dry_run"])
+            self.assertFalse((root / ".agents" / "agents" / "lead.md").exists())
+            real_res = workflow_ops.run_setup(
+                profile="visual-video", protect_dirs=["scenes/", "assets/"], repo_root=root, create_backup=False
+            )
+            self.assertIn("scenes/", real_res["protected_prefixes"])
+            self.assertIn("assets/", real_res["protected_prefixes"])
+            self.assertIn("SavedProj", (root / ".agents" / "agents" / "lead.md").read_text(encoding="utf-8"))
+
+            res_ref_ok = workflow_hooks.handle_pre_tool(
+                {"toolCall": {"name": "run_command", "args": {"CommandLine": "python -c \"ref='x'; open('output/a.md','w').write(ref)\""}}},
+                repo_root=root,
+            )
+            self.assertEqual(res_ref_ok.get("decision"), "allow", f"Variable named ref should not trigger ref_protection: {res_ref_ok}")
+            res_dict_ref_ok = workflow_hooks.handle_pre_tool(
+                {"toolCall": {"name": "run_command", "args": {"CommandLine": "python -c \"d={'ref':'a'}; open('output/x.md','w')\""}}},
+                repo_root=root,
+            )
+            self.assertEqual(res_dict_ref_ok.get("decision"), "allow")
+            res_pwsh_bak = workflow_hooks.handle_pre_tool(
+                {"toolCall": {"name": "run_command", "args": {"CommandLine": "pwsh -Command \"$x = Get-Item backup; Remove-Item $x\""}}},
+                repo_root=root,
+            )
+            self.assertEqual(res_pwsh_bak["decision"], "deny")
+            res_pwsh_ref = workflow_hooks.handle_pre_tool(
+                {"toolCall": {"name": "run_command", "args": {"CommandLine": "pwsh -Command \"$x = Get-Item Ref; Remove-Item $x\""}}},
+                repo_root=root,
+            )
+            self.assertEqual(res_pwsh_ref["decision"], "deny")
+
+            pem_sample = (
+                "+  -----BEGIN RSA " + "PRIVATE KEY-----\n"
+                "+  MIIEowIBAAKCAQEASECRETBODYLINE\n"
+                "+  -----END RSA " + "PRIVATE KEY-----\n"
+                "+-----BEGIN RSA " + "PRIVATE KEY-----SINGLELINEBODY-----END RSA " + "PRIVATE KEY-----\n"
+                "+SAFE_VAR = 42\n"
+                "+key = \"-----BEGIN RSA " + "PRIVATE KEY-----\\nINLINEBODY\"\n"
+                "+API_KEY = \"my super secret passphrase\"\n"
+                "+MY_TOKEN = \"another spaced secret token\"\n"
+                "+  \"password\": \"json spaced secret value\",\n"
+                "+password: myunquotedyamlsecret123 # comment\n"
+                "+password: ${ENV_SECRET_REF}\n"
+                "+def verify(token: Optional[str]) -> bool:\n"
+                "+++ b/src/models.py\n"
+                "+    password: CustomTypeName\n"
+                "--- a/config.yml\n"
+                "+++ /dev/null\n"
+                "-password: oldyamlsecretvalue999\n"
+            )
+            redacted_diff, rkinds = workflow_ops._redact_secrets_in_diff(pem_sample)
+            self.assertNotIn("SECRETBODYLINE", redacted_diff)
+            self.assertNotIn("SINGLELINEBODY", redacted_diff)
+            self.assertIn("+SAFE_VAR = 42", redacted_diff)
+            self.assertNotIn("INLINEBODY", redacted_diff)
+            self.assertNotIn("my super secret passphrase", redacted_diff)
+            self.assertNotIn("another spaced secret token", redacted_diff)
+            self.assertNotIn("json spaced secret value", redacted_diff)
+            self.assertNotIn("myunquotedyamlsecret123", redacted_diff)
+            self.assertNotIn("oldyamlsecretvalue999", redacted_diff)
+            self.assertIn("# comment", redacted_diff)
+            self.assertIn("+password: ${ENV_SECRET_REF}", redacted_diff)
+            self.assertIn("def verify(token: Optional[str]) -> bool:", redacted_diff)
+            self.assertIn("+    password: CustomTypeName", redacted_diff)
+            self.assertIn("private_key_block", rkinds)
+            self.assertIn("credential_assignment", rkinds)
+
+            self.assertEqual(workflow_ops._scan_text_for_pii("ts=1500000000003, 1735283048103, 1735283048106"), [])
+            thai12 = "110170020345"
+            thai_chk = str((11 - (sum(int(thai12[i]) * (13 - i) for i in range(12)) % 11)) % 10)
+            pii_adj = workflow_ops._scan_text_for_pii(f"2026-12-27 {thai12}{thai_chk} 081 234 5678 3782-822463-10005")
+            self.assertIn("thai_id", pii_adj)
+            self.assertIn("phone", pii_adj)
+            self.assertIn("credit_card", pii_adj)
+
+            dtd_xlsx = root / "output" / "dtd.xlsx"
+            with zipfile.ZipFile(dtd_xlsx, "w") as zf:
+                zf.writestr("xl/worksheets/sheet1.xml", "<!DOCTYPE foo><worksheet/>")
+            self.assertTrue(any("DTD/ENTITY" in e for e in workflow_ops._scan_xlsx_formula_errors(dtd_xlsx)))
+
+            nested_ws = Path(tmp) / "nested_ex"
+            (nested_ws / "src" / "gen").mkdir(parents=True)
+            (nested_ws / "src" / "gen" / "skip.mp4").write_bytes(b"mp4")
+            (nested_ws / "src" / "app.py").write_text("x=1\n", encoding="utf-8")
+            (nested_ws / "src" / "util.py").write_text("y=2\n", encoding="utf-8")
+            scan_nested = workflow_ops.scan_project(repo_root=nested_ws, exclude_dirs=["src/gen"])
+            self.assertEqual(scan_nested["recommended_profile"], "coding")
+
+            ck_path.write_text("{broken json", encoding="utf-8")
+            res_corrupt = workflow_hooks.handle_pre_tool(
+                {"toolCall": {"name": "write_file", "args": {"Path": ".agents/ck/context.json", "Content": "{}"}}},
+                repo_root=root,
+            )
+            self.assertEqual(res_corrupt["decision"], "deny")
+            res_corrupt_src = workflow_hooks.handle_pre_tool(
+                {"toolCall": {"name": "edit_file", "args": {"Path": "src/cfg.py"}}},
+                repo_root=root,
+            )
+            self.assertEqual(res_corrupt_src["decision"], "deny")
+            self.assertFalse(workflow_ops._is_save_diff_enabled(root))
+            self.assertFalse(workflow_ops._is_auto_feature_enabled(root, "auto_swarm", default=True))
+            ss_corrupt = workflow_hooks.handle_session_start({}, repo_root=root)
+            self.assertIn("Corrupt Context Warning", json.dumps(ss_corrupt))
 
 
 if __name__ == "__main__":

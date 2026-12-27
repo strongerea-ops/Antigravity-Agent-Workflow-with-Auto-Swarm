@@ -2,6 +2,7 @@
 # Execute via: run_workflow(ScriptPath="<abs-path>/.agents/workflows/project_fanout.py", Args={...}, Description="...")
 # Replace {{WORKFLOW_TARGET_GLOB}} and {{PROJECT_OBJECTIVE}} with your project defaults.
 
+import os
 from pathlib import Path
 
 ALLOWED_MODEL_TIERS = ("inherit", "flash_lite", "flash", "pro")
@@ -38,10 +39,41 @@ glob_path = Path(target_glob)
 if glob_path.is_absolute() or target_glob.startswith(("/", "\\")) or ".." in glob_path.parts:
     raise ValueError(f"Refusing target_glob outside workspace root: {target_glob}")
 
+def _is_link_or_junction(path: Path) -> bool:
+    if path.is_symlink():
+        return True
+    isj = getattr(os.path, "isjunction", None)
+    if isj is not None:
+        try:
+            if isj(path):
+                return True
+        except OSError:
+            pass
+    if os.name == "nt":
+        try:
+            st = os.lstat(path)
+            if bool(getattr(st, "st_file_attributes", 0) & 0x0400):
+                return True
+        except OSError:
+            pass
+    return False
+
+
+def _has_symlink_ancestor(path: Path, base: Path) -> bool:
+    cur = path
+    while True:
+        if _is_link_or_junction(cur):
+            return True
+        if cur == base or cur.parent == cur:
+            break
+        cur = cur.parent
+    return False
+
+
 matched = sorted(
     p.resolve().relative_to(root).as_posix()
     for p in root.glob(target_glob)
-    if p.is_file() and p.resolve().is_relative_to(root)
+    if p.is_file() and not _has_symlink_ancestor(p, root) and p.resolve().is_relative_to(root)
 )[:max_items]
 
 log(f"Matched {len(matched)} file(s) for glob '{target_glob}' (cap={max_items})")

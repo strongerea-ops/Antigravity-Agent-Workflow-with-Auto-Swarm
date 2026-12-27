@@ -44,17 +44,20 @@ description: "O(1) session rehydration, Rolling 15 Checkpoints (/ck), new-window
 
 ## 5. Essential CLI Operations
 ```bash
-# Analyze an existing project (read-only preview) and optionally populate detected placeholders (--apply creates Pre-Action Backup)
-python .agents/scripts/workflow_ops.py scan-project [--apply] [--json]
+# Analyze an existing project (read-only preview + Environment Preflight; supports --profile & --exclude) and optionally populate detected placeholders (--apply creates Pre-Action Backup)
+python .agents/scripts/workflow_ops.py scan-project [--apply] [--profile <id>] [--exclude <dir>] [--json]
 
-# First-time Initial Setup Wizard: language + task profile + optional .diff + Auto systems (add --swarm-pool & --swarm-trigger ONLY when auto_swarm=on)
-python .agents/scripts/workflow_ops.py setup --lang "<Language>" --profile coding --save-diff on --auto-preset balanced
+# Standalone Read-Only Environment Preflight for active or specified profile (auto-detects .venv/venv)
+python .agents/scripts/workflow_ops.py preflight [--profile <id>] [--python <path>] [--json]
+
+# First-time Initial Setup Wizard: language + task profile + protected dirs + optional .diff + Auto systems (supports --dry-run)
+python .agents/scripts/workflow_ops.py setup --lang "<Language>" --profile coding --save-diff on --auto-preset balanced [--protect-dir <dir>] [--dry-run]
 
 # Legacy/standalone language update (creates backup automatically)
 python .agents/scripts/workflow_ops.py set-language --lang "<Language>"
 
-# Scan remaining {{PLACEHOLDERS}} across the workflow (--guide adds descriptions/examples; --active-only skips optional extras)
-python .agents/scripts/workflow_ops.py check-placeholders [--guide] [--active-only] [--json]
+# Scan remaining {{PLACEHOLDERS}} across the workflow (--guide adds profile-tailored descriptions/examples; --active-only skips optional & profile-optional extras)
+python .agents/scripts/workflow_ops.py check-placeholders [--guide] [--active-only] [--profile <id>] [--json]
 
 # Safely fill {{PLACEHOLDER}} values across workflow files (with Pre-Action Backup) or dismiss post-upgrade notice
 python .agents/scripts/workflow_ops.py set-placeholders --set KEY=VALUE [...] [--dismiss-upgrade-notice]
@@ -77,8 +80,8 @@ python .agents/scripts/workflow_ops.py rollback --backup "<backup_dir>" [--apply
 # Preview or prune expired backups older than 30 days (backup/ only — never touches artifacts/)
 python .agents/scripts/workflow_ops.py prune --keep-days 30 [--apply]
 
-# Run unified workflow health gates (+ optional reusable --tool scripts)
-python .agents/scripts/workflow_ops.py inspect --mode quick
+# Run unified workflow health gates (+ optional --domain-check & reusable --tool scripts)
+python .agents/scripts/workflow_ops.py inspect --mode quick [--domain-check]
 
 # Inspect live 4-level Context Memory Usage bar from transcript.jsonl
 python .agents/scripts/workflow_ops.py context-usage [--conversation-id "<id>"] [--json]

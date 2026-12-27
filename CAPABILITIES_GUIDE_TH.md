@@ -1,6 +1,6 @@
 # คู่มือความสามารถและฟีเจอร์ฉบับเข้าใจง่าย (Capabilities & Features Guide)
 
-> **สำหรับ:** `Antigravity Agent Workflow with Auto-Swarm` (`portable-agent-workflow` รุ่น `v1.15.3`)  
+> **สำหรับ:** `Antigravity Agent Workflow with Auto-Swarm` (`portable-agent-workflow` รุ่น `v1.16.0`)  
 > **อัปเดตล่าสุด:** 2026-12-27  
 > **เอกสารที่เกี่ยวข้อง:** [AGENTS.md](./AGENTS.md) | [QUICK_GUIDE_TH.md](./QUICK_GUIDE_TH.md) | [MANUAL_TH.md](./MANUAL_TH.md)
 
@@ -64,7 +64,7 @@
 | **2. ค้นคว้าและสำรวจข้อมูล** | `@researcher` | ค้นหาไฟล์ โค้ด เอกสาร เทรนด์ หรือข้อมูลดิบแบบ Read-Only อย่างรวดเร็วและประหยัดโควตา |
 | **3. วางแผน กลยุทธ์ และออกแบบเวิร์กโฟลว์** | `@planner` | แตกความต้องการผ่าน `/grill-me`, แปลงแผนคร่าวๆ ผ่าน `/plan`, ทำเช็กลิสต์ Input/Output, วางพิมพ์เขียว (`U-IDs`), และบันทึก ADR |
 | **4. ลงมือสร้างและพัฒนา** | `@builder` | สำรองไฟล์ก่อนทำ, เขียนโค้ด/สคริปต์/Prompt/รายงานที่ตรวจด้วย Python, ยึด Reuse-First, Minimal Diff, และลดความซับซ้อน (`/simplify`) |
-| **5. ทดสอบ ตรวจสอบ และควบคุมคุณภาพ** | `@verifier` | ตรวจแบบ Read-Only: รันเทสต์จริง, ตรวจความต่อเนื่องงานภาพ/วิดีโอ, ทวนตัวเลขด้วย Python, เสนอ Sibling Re-check, และหยุดปรึกษาเมื่อพลาดครบ `3` รอบ |
+| **5. ทดสอบ ตรวจสอบ และควบคุมคุณภาพ** | `@verifier` | ตรวจแบบ Read-Only: รันเทสต์จริง, ตรวจความต่อเนื่องงานภาพ/วิดีโอ, ทวนตัวเลขด้วย Python, เสนอ Sibling Re-check แบบ 2 ขั้น (ตาม `auto_sibling_recheck`: `Perform standard verification` หรือ `Continue fixing until the bug count reaches 0 and the pass rate reaches 100%` เฉพาะรอบนั้นพร้อม Checkpoint Pause & Scope Guardrails), และหยุดปรึกษาเมื่อพลาดครบ `3` รอบ |
 | **6. ความปลอดภัยและธรรมาภิบาล AI** | Hooks & Guardrails | กันคำสั่ง Git ทำลายล้าง, บล็อกการลบ `artifacts/`/`Ref/` อัตโนมัติ, คุม `SHA-256` Backup & Rollback, และเกราะป้องกัน AI 9 ด้าน (Anti-Prompt-Injection, Secret Hygiene) |
 | **7. บริหารความรู้และการเรียนรู้ต่อเนื่อง** | Workflow Ops & `auto-learn` | เก็บ Rolling 15 Checkpoints, ตรวจ Telemetry (`stats`), เก็บความชอบผู้ใช้ (User Working Profile), และเสนอร่างอัปเดตกฎ/สกิลจากข้อผิดพลาดซ้ำ |
 
@@ -81,17 +81,20 @@
 
 ### 3.2 นักพัฒนา & สาย Vibe Coding (`Coding` Profile)
 - คำสั่ง `/vibe`, `/code`, `/simplify`, `/auto-boost`, `/debug`
-- ตัวเลือกเปิด/ปิดการบันทึกเอกสาร `.diff`
-- คำสั่ง `scan-project` วิเคราะห์และเติมข้อมูลโปรเจกต์เดิมอัตโนมัติ
+- ตัวเลือกเปิด/ปิด `.diff`, ตรวจช่องโหว่แพ็กเกจ (Dependency Audit) และสแกนความลับหลุดใน Diff, เกณฑ์ Backward Compatibility/Rollback สำหรับ DB/API Migration และ Benchmark ก่อน-หลังสำหรับงานประสิทธิภาพ
+- ตรวจหน้าเว็บจริงผ่าน `@lead` -> `browser` subagent หรือ headless `playwright` + ตรวจภาพหน้าจอแบบ Multimodal
+- คำสั่ง `scan-project` พร้อม **Environment Preflight** (อ่านอย่างเดียว) ตรวจความพร้อมเครื่องมือและเติมข้อมูลโปรเจกต์เดิมอัตโนมัติ
 - พรีเซ็ต **`Balanced`** *(แนะนำ: เปิด `auto_boost` + `auto_fix`)*
 - เลือกพูลโมเดล Swarm (`gemini-first`, `claude-first`, `gemini-only`)
 
 ### 3.3 สายครีเอทีฟ ภาพ และวิดีโอ (`Visual & Video` Profile)
-- ปรับบทบาท `@planner` / `@builder` / `@verifier` ให้รองรับการแตกสคริปต์ จัดการ Prompt และตรวจความต่อเนื่อง (Continuity Check) ของชิ้นงานภาพ/วิดีโอ
+- ปรับบทบาท `@planner` / `@builder` / `@verifier` รองรับการแตกสคริปต์, เกราะ **Proxy/Draft-First** และด่าน `/approve` ต้นทุน/จำนวนชิ้นงานก่อนยิง API แบบกลุ่ม, **Asset Manifest** คุมความต่อเนื่อง, ตรวจ **Platform Safe Zone**, ตรวจซิงก์และระดับเสียง/Clipping ด้วย `ffprobe`/`ffmpeg`, และตรวจภาพ/เฟรมวิดีโอ/เสียงจริงผ่าน Multimodal `read_file`
+- ช่องว่างตั้งค่าตามสายงาน (`check-placeholders --active-only`) ข้ามช่องเฉพาะสายโค้ดให้อัตโนมัติ
 
 ### 3.4 สายเอกสารและวิเคราะห์ข้อมูล (`Docs & Data Analysis` Profile)
-- สร้างรายงานและสรุปที่ผ่านการคำนวณ/ทวนตัวเลขจริงด้วย Python โดย `@verifier` แบบอ่านอย่างเดียว
-- คลัง `Ref/` สำหรับเก็บเอกสารอ้างอิงภายนอกแบบอ่านอย่างเดียวและเรียกใช้เฉพาะเมื่อจำเป็น
+- สร้างรายงานที่คำนวณและทวนตัวเลขจริงด้วย Python พร้อม **Reproducible Audit Trail** (สคริปต์คำนวณ, จำนวนแถวก่อน-หลังคัดกรอง, กฎปัดเศษ/ค่าว่าง) และแยกส่วน **ข้อเท็จจริง / สมมติฐาน / ข้อเสนอแนะ** ชัดเจน
+- มีเกราะ **PII & Data Privacy** (มาสก์ข้อมูลส่วนบุคคลและห้ามดึงตารางขนาดใหญ่เข้าแชตตรงๆ) พร้อมตรวจสูตรและหน้าตาไฟล์ `.xlsx`/`.pdf`/`.docx`/`.png` ด้วย Multimodal `read_file` (`formulas`/`visual`/`page_image`)
+- คลัง `Ref/` แบบอ่านอย่างเดียว (On-Demand) และช่องว่างตั้งค่าตามสายงานที่ข้ามช่องเฉพาะสายโค้ดให้อัตโนมัติ
 
 ### 3.5 ทีมงาน & ผู้ดูแลโปรเจกต์ใหญ่ (`All-in-one` / `Full` Preset)
 - เปิดครบ 5 ระบบ Auto (`auto_swarm`, `auto_boost`, `auto_learn`, `auto_fix`, `auto_sibling_recheck`)
@@ -131,18 +134,18 @@
   - เริ่มจากแตกโครงเรื่อง/ฉากเป็นตาราง Input/Output ด้วย `@planner` ก่อนสร้าง Asset จริง
   - ล็อกข้อกำหนดด้านสไตล์, อัตราส่วนภาพ, โทนสี, และความยาวเป็นข้อจำกัดคงที่ (Constraints)
 - **แนวทางปฏิบัติที่ดี (Best Practices):**
-  - เก็บไฟล์ต้นฉบับและ Style Reference ไว้ใน `Ref/` (อ่านอย่างเดียว) เพื่อให้ AI อ้างอิงความต่อเนื่องได้ทุกซีน
-  - ให้ `@verifier` ตรวจความต่อเนื่อง (Continuity Check) ขององค์ประกอบ แสง สี และบทพูดก่อนสรุปงาน
+  - เก็บสคริปต์ ฉาก และ Asset Manifest ใช้งานจริงไว้ใน `scenes/` และ `assets/` (คุ้มครองด้วย `--protect-dir`) ส่วน Moodboard หรือ Style Reference ภายนอกเก็บใน `Ref/` (อ่านอย่างเดียวเมื่อเรียกใช้) เพื่อคุมความต่อเนื่องทุกซีน
+  - ให้ `@verifier` ตรวจความต่อเนื่อง, Platform Safe Zone, ระดับเสียง และคีย์เฟรมแบบ Multimodal (พร้อมรัน `workflow_ops.py inspect --domain-check`) ก่อนสรุปงาน
 
 ### 4.3 สายเอกสารและวิเคราะห์ข้อมูล (`Docs & Data Analysis` Profile)
 - **เครื่องมือที่ควรติดตั้งเพิ่ม:** ไลบรารีวิเคราะห์ข้อมูลและเอกสาร (เช่น `pandas`, `openpyxl`, `python-docx`, `pypdf`, `matplotlib`) และเครื่องมือสร้างกราฟ/ตารางเพื่อตรวจผลลัพธ์ด้วยตา
 - **สกิลที่ควรเสริม/เปิดใช้:** Data Cleaning, Statistical Validation, Executive Summary Writing, และ Data Visualization
 - **แนวทางวางแผนเชิงกลยุทธ์:**
-  - ระบุแหล่งข้อมูล สูตรคำนวณ สมมติฐาน และรูปแบบผลลัพธ์ (ตาราง/กราฟ/สรุปผู้บริหาร) ตั้งแต่ขั้นตอน `/plan`
-  - แยกข้อมูลดิบ (Read-Only ใน `Ref/`) ออกจากไฟล์รายงานผลลัพธ์ใน `artifacts/`
+  - ระบุแหล่งข้อมูล สูตรคำนวณ กฎมาสก์ PII สมมติฐาน และรูปแบบผลลัพธ์ (ตาราง/กราฟ/สรุปผู้บริหาร) ตั้งแต่ขั้นตอน `/plan`
+  - เก็บชุดข้อมูลดิบไว้ใน `data/` (คุ้มครองด้วย `--protect-dir`), ส่งออกไฟล์รายงานผลลัพธ์ (`.xlsx`, `.pdf`, `.md`, `.png`) ลง `output/`, เก็บบันทึกแผนและออดิทใน `artifacts/`, และเก็บเอกสารอ้างอิงภายนอกแบบอ่านอย่างเดียว (On-Demand) ใน `Ref/`
 - **แนวทางปฏิบัติที่ดี (Best Practices):**
-  - ห้ามให้ AI คิดเลขในใจสำหรับตัวเลขสำคัญ — ให้ `@builder` และ `@verifier` เขียนและรัน Python เพื่อคำนวณและทวนตัวเลขจริงเสมอ
-  - ระบุข้อจำกัดของข้อมูล (Missing Values, Sample Size) ไว้ในรายงานทุกครั้งเพื่อความโปร่งใส
+  - ห้ามให้ AI คิดเลขในใจสำหรับตัวเลขสำคัญ — ให้ `@builder` และ `@verifier` รัน Python คำนวณและทวนตัวเลขจริงพร้อม **Reproducible Audit Trail** (และรัน `workflow_ops.py inspect --domain-check` เพื่อจับ PII หลุดหรือสูตร Excel `#REF!`/`#VALUE!`)
+  - แยกส่วน **ข้อเท็จจริง / สมมติฐาน / ข้อเสนอแนะ** และระบุข้อจำกัดของข้อมูล (Missing Values, Sample Size) ไว้ในรายงานทุกครั้งเพื่อความโปร่งใส
 
 ### 4.4 สายบริหารโปรเจกต์ ทีมงาน & ผู้ใช้หลายสายงาน (`All-in-one` / `Full` Preset)
 - **เครื่องมือที่ควรติดตั้งเพิ่ม:** ปลั๊กอินกราฟวงกลมข้างจอ (`workflow_ops.py install-context-plugin`) สำหรับเฝ้าดูโควตา Context แบบ Real-time และเครื่องมือจัดการ Issue/Task ภายนอกหากทำงานเป็นทีม

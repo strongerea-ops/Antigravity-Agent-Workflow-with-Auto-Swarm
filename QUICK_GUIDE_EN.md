@@ -13,8 +13,8 @@ You do **not** need to be a programmer — just talk normally and click the menu
 
 ## 1. Get Started in 3 Easy Steps
 
-1. **Open your project folder in Antigravity.**  
-   *(If you haven't installed the workflow yet, paste the 1-minute install message from the project page into chat.)*
+1. **Open your project folder in Antigravity and pick a `Neon`-tier (or higher) main chat model.**  
+   *(If you haven't installed the workflow yet, paste the 1-minute install message from the project page into chat. Choosing **`Gemini Neon`**, **`Orchestrator (Neon)`**, or **`Gemini Carbon`** keeps clickable `ask_question` and `/approve` menus reliable; once your plan is approved, you can run **`/handoff`** and switch a new chat window to **`Gemini Helium`** for faster, lower-cost implementation — see [MANUAL_EN.md](./MANUAL_EN.md) Section 3.C.)*
 2. **Answer the 1-time Welcome Menu.**  
    When you start your first chat, the AI will show a clickable menu asking:
    - **Language:** What language you want it to speak and write notes in.
@@ -113,8 +113,8 @@ You don't need the exact same setup for every line of work. Pick the profile tha
 
 - **Beginners & Non-Technical Users:** Start with the **`Minimal`** preset and talk in plain language — no commands to memorize.
 - **Developers (`Coding`):** Use **`Balanced`**, add your real test/lint commands, and keep `.diff` saving on so every edit is easy to review.
-- **Visual & Video Creators (`Visual & Video`):** Put moodboards, style guides, and scripts in `Ref/` so the AI keeps scenes consistent.
-- **Docs & Data Analysts (`Docs & Data Analysis`):** Keep raw files in `Ref/` and let the AI verify all important numbers with real Python scripts.
+- **Visual & Video Creators (`Visual & Video`):** Keep active scripts/scenes in `scenes/` and `assets/` (with optional external moodboards in read-only `Ref/` on demand) so the AI keeps continuity consistent.
+- **Docs & Data Analysts (`Docs & Data Analysis`):** Put raw datasets in `data/`, export verified reports to `output/` (with optional external specs in read-only `Ref/`), and let Python verify all important numbers.
 - **Teams & Big Projects (`All-in-one`):** Turn on **`Full`** and add the side-pane memory gauge so long projects stay organized.
 
 For recommended tools, bonus skills, and planning tips for each field, see [CAPABILITIES_GUIDE_EN.md](./CAPABILITIES_GUIDE_EN.md).

@@ -4,17 +4,18 @@
 Portable Agent Workflow — Unified Operations CLI
 Pure Python 3.10+ Standard Library only.
 Commands:
-  setup               Initial setup wizard: language, workflow profile (coding|visual-video|docs-data|all-in-one), optional .diff, Auto systems & gated Tier 2 swarm config
-  scan-project        Analyze an existing project (profile, name, objective, tech stack, directories, commands) & optionally populate placeholders (--apply)
+  setup               Initial setup wizard: language, workflow profile, --protect-dir, --dry-run, optional .diff, Auto systems & gated Tier 2 swarm config
+  scan-project        Analyze an existing project (profile, confidence, signals, stack, dirs, commands, Environment Preflight) & optionally populate placeholders (--apply)
+  preflight           Read-Only Environment Preflight checking recommended tools/packages per profile (auto-detects .venv/venv)
   set-language        Configure {{CHAT_AND_ARTIFACTS_LANGUAGE}} for first-time setup (with backup)
   backup              Pre-Action microsecond backup with SHA-256 manifest.json (auto-prunes >30d backups)
-  diff                Unified diff (-U1) against backup manifest (honors save_diff; pass --force to override)
+  diff                Unified diff (-U1) against backup manifest with secret redaction (honors save_diff; pass --force to override)
   rollback            Preview or restore files & remove absent entries from a backup manifest (SHA-256 verified)
   prune               Preview or delete backup/ entries older than 30 days (never touches artifacts/)
-  inspect             Run unified workflow health gates (+ optional --tool scripts under artifacts/tools/)
+  inspect             Run unified workflow health gates (+ optional --domain-check & --tool scripts under artifacts/tools/)
   log-turn            Append daily conversation log, update README, rotate Rolling 15 Checkpoints
   handoff             Generate new-window handoff packet (.agents/ck/HANDOFF.md + artifacts/handoffs/)
-  check-placeholders  Scan workflow templates for remaining {{PLACEHOLDER}} tokens
+  check-placeholders  Scan workflow templates for remaining {{PLACEHOLDER}} tokens (profile-aware --active-only & --profile)
   set-placeholders    Safely fill one or more {{PLACEHOLDER}} tokens across workflow files
   task                Add, update, list, or complete cross-session tasks (.agents/ck/tasks.json)
   learn               Bounded recursive self-improvement CLI (.agents/ck/learning_memory.json)
@@ -31,6 +32,7 @@ from collections import deque
 import contextlib
 import difflib
 import hashlib
+import importlib.machinery
 import json
 import os
 import re
@@ -41,6 +43,8 @@ import sys
 import tempfile
 import threading
 import time
+import xml.etree.ElementTree as ET
+import zipfile
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
@@ -75,6 +79,121 @@ OPTIONAL_PLACEHOLDERS: Tuple[str, ...] = (
     "{{MCP_STDIO_COMMAND}}",
     "{{MCP_HTTP_URL}}",
 )
+PROFILE_OPTIONAL_PLACEHOLDERS: Dict[str, Tuple[str, ...]] = {
+    "coding": (),
+    "all-in-one": (),
+    "visual-video": (
+        "{{INSTALL_COMMAND}}",
+        "{{RUN_COMMAND}}",
+        "{{BUILD_COMMAND}}",
+        "{{TEST_COMMAND}}",
+        "{{LINT_COMMAND}}",
+        "{{TEST_DIR}}",
+        "{{NAMING_CONVENTIONS}}",
+    ),
+    "docs-data": (
+        "{{RUN_COMMAND}}",
+        "{{BUILD_COMMAND}}",
+        "{{LINT_COMMAND}}",
+        "{{TEST_DIR}}",
+        "{{NAMING_CONVENTIONS}}",
+    ),
+}
+PROFILE_FILE_ALLOWLIST_RE = re.compile(
+    r"^\.agents/(?:agents/[a-z0-9_-]+\.md|skills/[a-z0-9_-]+/SKILL\.md)$"
+)
+PROFILE_PLACEHOLDER_EXAMPLES: Dict[str, Dict[str, str]] = {
+    "visual-video": {
+        "{{PROJECT_NAME}}": "Product Launch Reels Campaign",
+        "{{PROJECT_OBJECTIVE}}": "Produce a 60s 9:16 launch video with consistent brand visuals and voiceover",
+        "{{TECH_STACK}}": "FFmpeg, Remotion, Gemini Media API, Python",
+        "{{SRC_DIR}}": "scenes/ (or assets/)",
+        "{{PROTECTED_PATHS}}": "scenes/, assets/, AGENTS.md, .agents/",
+        "{{HIGH_BLAST_RADIUS_MODULES}}": "assets/manifest.json, brand_style_guide.md",
+        "{{DOMAIN_CONSTRAINTS}}": "Keep 9:16 safe zones clear; lock protagonist wardrobe and brand palette",
+        "{{NEVER_CUT_LIST}}": "Brand logo safe zone, audio loudness check, copyright-safe assets",
+        "{{TASK_1_NAME}}": "Storyboard & Script Breakdown",
+        "{{TASK_1_OBJECTIVE}}": "Create scene table with timing, visual anchors, and VO copy",
+        "{{TASK_1_ACCEPTANCE}}": "Scene durations sum to target length with locked continuity anchors",
+        "{{TASK_2_NAME}}": "Proxy Preview & Prompt Generation",
+        "{{TASK_2_OBJECTIVE}}": "Generate low-res proxy stills, Asset Manifest, and scene prompts for approval",
+        "{{TASK_2_ACCEPTANCE}}": "All assets > 0KB, manifest synced, and zero filter/continuity violations",
+        "{{TASK_3_NAME}}": "Final Render & Media QA",
+        "{{TASK_3_OBJECTIVE}}": "Render MP4 composition, sync audio via ffprobe, and inspect keyframes",
+        "{{TASK_3_ACCEPTANCE}}": "Loudness clean, safe zones clear, and ffprobe stream/fps verified",
+        "{{WORKFLOW_TARGET_GLOB}}": "scenes/**/*",
+    },
+    "docs-data": {
+        "{{PROJECT_NAME}}": "Q4 Revenue & Churn Analysis",
+        "{{PROJECT_OBJECTIVE}}": "Analyze quarterly sales CSV/Excel datasets and deliver an executive PDF/XLSX report",
+        "{{TECH_STACK}}": "Python, Pandas, OpenPyXL, DuckDB, Matplotlib",
+        "{{SRC_DIR}}": "data/ (or notebooks/)",
+        "{{PROTECTED_PATHS}}": "data/, output/, AGENTS.md, .agents/",
+        "{{HIGH_BLAST_RADIUS_MODULES}}": "scripts/metrics.py, data/master_kpi.xlsx",
+        "{{DOMAIN_CONSTRAINTS}}": "Mask all customer PII; never compute figures without Python verification",
+        "{{NEVER_CUT_LIST}}": "PII redaction, independent Python number re-check, source date attribution",
+        "{{INSTALL_COMMAND}}": "pip install pandas openpyxl duckdb matplotlib pypdf",
+        "{{TEST_COMMAND}}": "python scripts/verify_metrics.py",
+        "{{TASK_1_NAME}}": "Clean & Analyze Quarterly Dataset",
+        "{{TASK_1_OBJECTIVE}}": "Profile schema, mask PII, compute KPIs in Python, and export report",
+        "{{TASK_1_ACCEPTANCE}}": "100% numeric parity with independent Python re-check and clean visual layout",
+        "{{TASK_2_NAME}}": "Cross-Source Reconciliation",
+        "{{TASK_2_OBJECTIVE}}": "Reconcile raw CSV/Excel tables and document row counts and null/rounding rules",
+        "{{TASK_2_ACCEPTANCE}}": "Zero formula errors (#REF!/#VALUE!) and complete Reproducible Audit Trail",
+        "{{TASK_3_NAME}}": "Executive Briefing & Export",
+        "{{TASK_3_OBJECTIVE}}": "Generate executive summary separating Facts, Assumptions, and Recommendations",
+        "{{TASK_3_ACCEPTANCE}}": "Charts legible, PII redacted, and PDF/XLSX verified via multimodal inspection",
+        "{{WORKFLOW_TARGET_GLOB}}": "data/**/*",
+    },
+    "all-in-one": {
+        "{{PROJECT_NAME}}": "Multi-Domain Product Workspace",
+        "{{PROJECT_OBJECTIVE}}": "Coordinate software builds, media assets, and Python-verified analytics reports",
+        "{{TECH_STACK}}": "Python 3.12, TypeScript, FFmpeg, Pandas, OpenPyXL",
+        "{{SRC_DIR}}": "src/ (plus scenes/ or data/ as applicable)",
+        "{{PROTECTED_PATHS}}": "src/, scenes/, data/, AGENTS.md, .agents/",
+        "{{DOMAIN_CONSTRAINTS}}": "Preserve API/schema contracts, brand safe zones, and PII redaction across domains",
+        "{{NEVER_CUT_LIST}}": "Real tests, Asset Manifest & safe zones, independent Python number checks",
+        "{{TASK_1_NAME}}": "Build & Verify Feature",
+        "{{TASK_1_OBJECTIVE}}": "Implement scoped code change with tests, lint, and diff hygiene",
+        "{{TASK_1_ACCEPTANCE}}": "Unit tests, lint, and static diff audit pass with zero secrets leaked",
+        "{{TASK_2_NAME}}": "Produce Campaign Media",
+        "{{TASK_2_OBJECTIVE}}": "Create storyboard, Proxy-First assets, Asset Manifest, and verified MP4",
+        "{{TASK_2_ACCEPTANCE}}": "Continuity anchors locked, safe zones clear, and audio synced via ffprobe",
+        "{{TASK_3_NAME}}": "Publish Verified Analytics Report",
+        "{{TASK_3_OBJECTIVE}}": "Run Python analysis with Audit Trail and export verified XLSX/PDF report",
+        "{{TASK_3_ACCEPTANCE}}": "100% numeric parity, zero PII leakage, and clean visual layout",
+    },
+}
+PROFILE_PREFLIGHT_SPECS: Dict[str, Dict[str, Tuple[Tuple[str, str], ...]]] = {
+    "coding": {
+        "binaries": (("git", "git"),),
+        "python_binaries": (("ruff", "ruff"), ("pytest", "pytest"), ("uv", "uv")),
+        "python_modules": (("pytest", "pytest"), ("ruff", "ruff")),
+        "node_binaries": (("node", "node"), ("npm", "npm"), ("pnpm", "pnpm"), ("eslint", "eslint"), ("vitest", "vitest"), ("playwright", "playwright")),
+    },
+    "visual-video": {
+        "binaries": (("ffmpeg", "ffmpeg"), ("ffprobe", "ffprobe"), ("node", "node")),
+        "python_modules": (("PIL", "pillow"), ("moviepy", "moviepy"), ("google.genai", "google-genai")),
+        "env_vars": (("GEMINI_API_KEY", "GEMINI_API_KEY"),),
+    },
+    "docs-data": {
+        "binaries": (),
+        "python_modules": (
+            ("pandas", "pandas"),
+            ("numpy", "numpy"),
+            ("openpyxl", "openpyxl"),
+            ("duckdb", "duckdb"),
+            ("matplotlib", "matplotlib"),
+            ("seaborn", "seaborn"),
+            ("plotly", "plotly"),
+            ("pypdf", "pypdf"),
+            ("pdfplumber", "pdfplumber"),
+            ("docx", "python-docx"),
+            ("pptx", "python-pptx"),
+            ("reportlab", "reportlab"),
+        ),
+    },
+}
 PLACEHOLDER_SECRET_RE = re.compile(
     r"(?:-----BEGIN [A-Z ]+PRIVATE KEY-----|(?<![A-Za-z0-9])(?:sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AIza[0-9A-Za-z_-]{20,}|AKIA[0-9A-Z]{16}))"
 )
@@ -261,7 +380,7 @@ IGNORED_SCAN_DIRS = {
     ".agents",
     "artifacts",
     "backup",
-    "Ref",
+    "ref",
     "node_modules",
     ".venv",
     "venv",
@@ -275,6 +394,15 @@ IGNORED_SCAN_DIRS = {
     ".pytest_cache",
     ".mypy_cache",
     ".ruff_cache",
+    "tmp",
+    "temp",
+    "logs",
+    "coverage",
+    "htmlcov",
+    ".tox",
+    ".conda",
+    "vendor",
+    "third_party",
 }
 WORKFLOW_OWNED_TOP_FILES = {
     "AGENTS.md",
@@ -465,16 +593,28 @@ def _load_context_json(root: Path, strict: bool = False) -> Dict[str, Any]:
 
 
 def _is_save_diff_enabled(root: Path) -> bool:
-    val = _load_context_json(root).get("save_diff")
+    try:
+        ck = _load_context_json(root, strict=True)
+    except ValueError as exc:
+        print(f"[Context Warning] Fail-closed save_diff=False: {exc}", file=sys.stderr)
+        return False
+    val = ck.get("save_diff")
     if isinstance(val, bool):
         return val
     return True
 
 
 def _is_auto_feature_enabled(root: Path, key: str, default: bool = True) -> bool:
-    af = _load_context_json(root).get("auto_features")
-    if isinstance(af, dict) and isinstance(af.get(key), bool):
-        return bool(af[key])
+    try:
+        ck = _load_context_json(root, strict=True)
+    except ValueError as exc:
+        print(f"[Context Warning] Fail-closed {key}=False: {exc}", file=sys.stderr)
+        return False
+    af = ck.get("auto_features")
+    if isinstance(af, dict):
+        if isinstance(af.get(key), bool):
+            return bool(af[key])
+        return bool(AUTO_FEATURE_PRESETS["balanced"].get(key, default))
     return default
 
 
@@ -602,10 +742,11 @@ def should_trigger_swarm(
             False,
             f"fallback/sole pool quota {fallback_quota_pct}% is below minimum threshold ({min_quota}%)",
         )
+    ignored_lower = tuple(prefix.casefold() for prefix in SIBLING_RECHECK_IGNORED_PREFIXES)
     meaningful = [
         p.replace("\\", "/")
         for p in modified_files
-        if not any(p.replace("\\", "/").startswith(prefix) for prefix in SIBLING_RECHECK_IGNORED_PREFIXES)
+        if not any(_normalize_sibling_path(p).startswith(prefix) for prefix in ignored_lower)
     ]
     if len(meaningful) >= min_files:
         return True, f"{len(meaningful)} non-artifact files >= min_files ({min_files})"
@@ -682,7 +823,151 @@ def _resolve_safe_output_path(raw_path: Path, repo_root: Path) -> Path:
         rel_cmp.startswith(_norm_case_path(p)) for p in PROTECTED_OUTPUT_PREFIXES
     ):
         raise ValueError(f"Refusing to overwrite protected path: {rel}")
+    if rel_cmp.startswith(_norm_case_path("artifacts/")) and resolved.name.lower() == "readme.md":
+        raise ValueError(f"Refusing to overwrite artifacts catalog file: {rel}")
     return resolved
+
+
+def _has_ancestor_link_or_junction(path: Path, base: Path) -> bool:
+    cur = path
+    while True:
+        if _is_junction_or_symlink(cur):
+            return True
+        try:
+            if cur == base or cur.parent == cur:
+                break
+        except OSError:
+            return True
+        cur = cur.parent
+    return False
+
+
+def _read_text_bounded(path: Path, max_bytes: int = 262144) -> str:
+    try:
+        with path.open("rb") as fh:
+            raw = fh.read(max_bytes)
+        return raw.decode("utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+DIFF_CREDENTIAL_EQ_RE = re.compile(
+    r"(?i)(\b[A-Za-z0-9_]*(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|client[_-]?secret|private[_-]?key|token)['\"]?\s*=\s*)(?:\"([^\"\r\n]{4,})\"|'([^'\r\n]{4,})'|([^\s'\"`,;}{()\[\]]{8,}))"
+)
+DIFF_CREDENTIAL_COLON_QUOTED_RE = re.compile(
+    r"(?i)(['\"]?[A-Za-z0-9_]*(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|client[_-]?secret|private[_-]?key|token)['\"]?\s*:\s*)(?:\"([^\"\r\n]{4,})\"|'([^'\r\n]{4,})')"
+)
+DIFF_CREDENTIAL_COLON_UNQUOTED_RE = re.compile(
+    r"(?i)^([ +-]?[ \t]*['\"]?[A-Za-z0-9_.-]*(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|client[_-]?secret|private[_-]?key|token)['\"]?[ \t]*:[ \t]*)([^#\r\n]+)(#[^\r\n]*)?$"
+)
+DIFF_PEM_BEGIN_RE = re.compile(r"^([ +-]?)\s*-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")
+DIFF_PEM_END_RE = re.compile(r"-----END [A-Z0-9 ]*PRIVATE KEY-----")
+DIFF_PEM_INLINE_RE = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*")
+DIFF_STRUCTURAL_HEADER_RE = re.compile(r"^(?:diff --git |--- |\+\+\+ |@@ )")
+DIFF_MINUS_PATH_RE = re.compile(r"^--- (?:a/)?(.+)$")
+DIFF_PLUS_PATH_RE = re.compile(r"^\+\+\+ (?:b/)?(.+)$")
+DIFF_GIT_HEADER_RE = re.compile(r"^diff --git a/.+ b/(.+)$")
+
+
+def _is_yaml_or_env_diff_path(path_str: str) -> bool:
+    if not path_str:
+        return True
+    cleaned = path_str.strip().strip('"').strip("'").replace("\\", "/")
+    name = cleaned.rsplit("/", 1)[-1].lower()
+    if name == ".env" or name.startswith(".env.") or name.endswith(".env"):
+        return True
+    return name.endswith((".yml", ".yaml"))
+
+
+def _redact_secrets_in_diff(diff_text: str) -> Tuple[str, List[str]]:
+    matched_kinds: List[str] = []
+
+    def _mark(kind: str) -> None:
+        if kind not in matched_kinds:
+            matched_kinds.append(kind)
+
+    out_lines: List[str] = []
+    in_pem_block = False
+    current_diff_path = ""
+    pending_minus_path = ""
+    for raw_line in diff_text.splitlines():
+        m_git = DIFF_GIT_HEADER_RE.match(raw_line)
+        if m_git:
+            current_diff_path = m_git.group(1).strip()
+            pending_minus_path = ""
+        else:
+            m_minus = DIFF_MINUS_PATH_RE.match(raw_line)
+            if m_minus:
+                minus_target = m_minus.group(1).strip()
+                pending_minus_path = "" if minus_target == "/dev/null" else minus_target
+            else:
+                m_plus = DIFF_PLUS_PATH_RE.match(raw_line)
+                if m_plus:
+                    plus_target = m_plus.group(1).strip()
+                    current_diff_path = pending_minus_path if plus_target == "/dev/null" else plus_target
+                    pending_minus_path = ""
+        if in_pem_block:
+            if DIFF_STRUCTURAL_HEADER_RE.match(raw_line):
+                in_pem_block = False
+            else:
+                prefix = raw_line[0] if raw_line[:1] in ("+", "-", " ") else ""
+                out_lines.append(f"{prefix}[REDACTED_PRIVATE_KEY_LINE]")
+                if DIFF_PEM_END_RE.search(raw_line):
+                    in_pem_block = False
+                continue
+        m_begin = DIFF_PEM_BEGIN_RE.match(raw_line)
+        if m_begin:
+            _mark("private_key_block")
+            in_pem_block = not bool(DIFF_PEM_END_RE.search(raw_line))
+            out_lines.append(f"{m_begin.group(1)}[REDACTED_PRIVATE_KEY_BLOCK]")
+            continue
+
+        line = raw_line
+        if not DIFF_STRUCTURAL_HEADER_RE.match(line):
+            if DIFF_PEM_INLINE_RE.search(line):
+                _mark("private_key_block")
+                line = DIFF_PEM_INLINE_RE.sub("[REDACTED_PRIVATE_KEY_INLINE]", line)
+            for label, pattern in LEARNING_SECRET_PATTERNS:
+                if label in ("private_key_block", "credential_assignment"):
+                    continue
+                if pattern.search(line):
+                    _mark(label)
+                    line = pattern.sub("[REDACTED_SECRET]", line)
+            def _sub_cred_eq(m: re.Match[str]) -> str:
+                raw_val = (m.group(2) or m.group(3) or m.group(4) or "").strip()
+                if raw_val.lower() in ("none", "null", "true", "false", "undefined") or raw_val.startswith(("os.", "env.", "process.")):
+                    return m.group(0)
+                _mark("credential_assignment")
+                return f"{m.group(1)}'[REDACTED_SECRET]'"
+            def _sub_cred_colon(m: re.Match[str]) -> str:
+                raw_val = (m.group(2) or m.group(3) or "").strip()
+                if raw_val.lower() in ("none", "null", "true", "false", "undefined") or raw_val.startswith(("os.", "env.", "process.")):
+                    return m.group(0)
+                _mark("credential_assignment")
+                return f'{m.group(1)}"[REDACTED_SECRET]"'
+            def _sub_cred_colon_unquoted(m: re.Match[str]) -> str:
+                val_full = m.group(2) or ""
+                raw_val = val_full.strip()
+                if (
+                    len(raw_val) < 6
+                    or raw_val[0] in ("'", '"', "$", "!", "&", "*", "{", "[", "<", "|", ">")
+                    or any(ch in raw_val for ch in ("=", "(", ")", "[", "]", "{", "}", "|", ";", "<", ">"))
+                    or raw_val.lower() in ("none", "null", "true", "false", "undefined", "string", "number", "boolean", "object", "unknown", "never", "secret", "changeme", "placeholder", "example", "redacted")
+                    or raw_val.startswith(("os.", "env.", "process."))
+                    or "{{" in raw_val
+                    or "${" in raw_val
+                ):
+                    return m.group(0)
+                _mark("credential_assignment")
+                trailing_ws = val_full[len(val_full.rstrip()):]
+                comment_part = m.group(3) or ""
+                return f"{m.group(1)}[REDACTED_SECRET]{trailing_ws}{comment_part}"
+            line = DIFF_CREDENTIAL_EQ_RE.sub(_sub_cred_eq, line)
+            line = DIFF_CREDENTIAL_COLON_QUOTED_RE.sub(_sub_cred_colon, line)
+            if _is_yaml_or_env_diff_path(current_diff_path):
+                line = DIFF_CREDENTIAL_COLON_UNQUOTED_RE.sub(_sub_cred_colon_unquoted, line)
+        out_lines.append(line)
+    return ("\n".join(out_lines) + ("\n" if diff_text.endswith("\n") else "")), matched_kinds
 
 
 def _resolve_contained_backup_file(bdir: Path, backup_name: str, rel_path: str) -> Path:
@@ -796,16 +1081,35 @@ def _find_latest_backup(repo_root: Path) -> Path:
     return candidates[-1]
 
 
+def _normalize_sibling_path(path_str: str) -> str:
+    norm = path_str.replace("\\", "/")
+    while norm.startswith("./"):
+        norm = norm[2:]
+    return norm.casefold()
+
+
 def should_suggest_sibling_recheck(
     changed_paths: Sequence[str],
     threshold: int = SIBLING_RECHECK_FILE_THRESHOLD,
 ) -> Tuple[bool, List[str]]:
+    ignored_lower = tuple(prefix.casefold() for prefix in SIBLING_RECHECK_IGNORED_PREFIXES)
     meaningful = [
         p
         for p in changed_paths
-        if not any(p.startswith(prefix) for prefix in SIBLING_RECHECK_IGNORED_PREFIXES)
+        if not any(_normalize_sibling_path(p).startswith(prefix) for prefix in ignored_lower)
     ]
     return len(meaningful) >= threshold, meaningful
+
+
+def _emit_sibling_recheck_hint(meaningful_count: int) -> None:
+    print(
+        f"[SiblingRecheck] {meaningful_count} non-artifact files changed "
+        f"(>= {SIBLING_RECHECK_FILE_THRESHOLD}): consider asking the user via ask_question "
+        "for an optional Similar Root-Cause / Sibling Re-check before closure "
+        "(if selected, offer: Perform standard verification OR Continue fixing until "
+        "the bug count reaches 0 and the pass rate reaches 100%).",
+        file=sys.stderr,
+    )
 
 
 def run_diff(
@@ -904,15 +1208,17 @@ def run_diff(
     suggest_recheck = suggest_recheck and _is_auto_feature_enabled(root, "auto_sibling_recheck", default=True)
     if skip_write:
         if suggest_recheck:
-            print(
-                f"[SiblingRecheck] {len(meaningful_changed)} non-artifact files changed "
-                f"(>= {SIBLING_RECHECK_FILE_THRESHOLD}): consider asking the user via ask_question "
-                "for an optional Similar Root-Cause / Sibling Re-check before closure.",
-                file=sys.stderr,
-            )
+            _emit_sibling_recheck_hint(len(meaningful_changed))
         return ""
 
     diff_text = ("\n".join(diff_lines) + "\n") if diff_lines else ""
+    if diff_text:
+        diff_text, redacted_kinds = _redact_secrets_in_diff(diff_text)
+        if redacted_kinds:
+            print(
+                f"[Diff Security Warning] Redacted potential secret(s) in diff output: {', '.join(redacted_kinds)}",
+                file=sys.stderr,
+            )
     if output is not None:
         out_path = _resolve_safe_output_path(output, root)
         out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -932,12 +1238,7 @@ def run_diff(
         print(f"[Diff] No differences vs {bdir.name}")
 
     if suggest_recheck:
-        print(
-            f"[SiblingRecheck] {len(meaningful_changed)} non-artifact files changed "
-            f"(>= {SIBLING_RECHECK_FILE_THRESHOLD}): consider asking the user via ask_question "
-            "for an optional Similar Root-Cause / Sibling Re-check before closure.",
-            file=sys.stderr,
-        )
+        _emit_sibling_recheck_hint(len(meaningful_changed))
     return diff_text
 
 
@@ -1531,6 +1832,7 @@ def run_setup(
     profile: Optional[str] = None,
     save_diff: Optional[bool] = None,
     src_dir: Optional[str] = None,
+    protect_dirs: Optional[Sequence[str]] = None,
     auto_preset: Optional[str] = None,
     auto_features: Optional[Dict[str, Optional[bool]]] = None,
     swarm_pool: Optional[str] = None,
@@ -1538,10 +1840,11 @@ def run_setup(
     swarm_min_files: Optional[int] = None,
     swarm_min_streams: Optional[int] = None,
     swarm_min_quota: Optional[int] = None,
+    dry_run: bool = False,
     repo_root: Optional[Path] = None,
     create_backup: bool = True,
 ) -> Dict[str, Any]:
-    """Runs first-time or reconfiguration setup: language, workflow profile, optional .diff, auto-feature toggles, gated Tier 2 swarm pool/criteria, and protected source dir."""
+    """Runs first-time or reconfiguration setup: language, workflow profile, protected dirs, optional .diff, auto-feature toggles, gated Tier 2 swarm pool/criteria, and --dry-run preview."""
     root = (repo_root or REPO_ROOT).resolve()
     existing_ck = _load_context_json(root, strict=True)
     old_lang = (
@@ -1565,6 +1868,8 @@ def run_setup(
                 f"Invalid profile '{profile}'. Expected one of: {', '.join(VALID_WORKFLOW_PROFILES)}"
             )
         profile_path = root / ".agents" / "templates" / "profiles" / f"{profile_id}.json"
+        if _has_ancestor_link_or_junction(profile_path, root):
+            raise ValueError(f"Refusing symlink or junction workflow profile template: {profile_path}")
         if not profile_path.is_file():
             raise FileNotFoundError(f"Workflow profile template not found: {profile_path}")
         profile_data = json.loads(profile_path.read_text(encoding="utf-8"))
@@ -1590,23 +1895,53 @@ def run_setup(
         configured_src_prefix = _normalize_protected_prefix(src_dir, root)
         if configured_src_prefix not in existing_prefixes:
             existing_prefixes.append(configured_src_prefix)
-    elif not existing_prefixes and (profile_id in ("coding", "all-in-one")):
-        existing_prefixes.append("src/")
+    for raw_pdir in protect_dirs or ():
+        norm_pdir = _normalize_protected_prefix(raw_pdir, root)
+        if norm_pdir not in existing_prefixes:
+            existing_prefixes.append(norm_pdir)
+    if not existing_prefixes:
+        if profile_id in ("coding", "all-in-one"):
+            existing_prefixes.append("src/")
+        elif profile_id == "visual-video":
+            existing_prefixes.extend(["scenes/", "assets/"])
+        elif profile_id == "docs-data":
+            existing_prefixes.append("data/")
 
-    profile_files_map: Dict[str, str] = (
-        {str(k).replace("\\", "/"): str(v) for k, v in profile_data["files"].items()}
-        if profile_data is not None
-        else {}
-    )
+    profile_files_map: Dict[str, str] = {}
+    if profile_data is not None:
+        for raw_k, raw_v in profile_data["files"].items():
+            if not isinstance(raw_k, str) or not isinstance(raw_v, str):
+                raise ValueError(f"Invalid profile entry type for {raw_k!r}: key and content must be strings")
+            if "\\" in raw_k or not PROFILE_FILE_ALLOWLIST_RE.fullmatch(raw_k):
+                raise ValueError(
+                    f"Refusing disallowed profile target path '{raw_k}' "
+                    "(only .agents/agents/<name>.md and .agents/skills/<name>/SKILL.md allowed)"
+                )
+            profile_files_map[raw_k] = raw_v
+
     for rel_key in profile_files_map:
         raw_dest = root / rel_key
-        if raw_dest.is_symlink():
-            raise ValueError(f"Refusing to overwrite symlink during setup: {rel_key}")
+        if _has_ancestor_link_or_junction(raw_dest, root):
+            raise ValueError(f"Refusing to overwrite symlink or junction during setup: {rel_key}")
         dest = raw_dest.resolve()
         try:
             dest.relative_to(root)
         except ValueError as exc:
             raise ValueError(f"Refusing profile path outside repo root: {rel_key}") from exc
+
+    saved_placeholders: Dict[str, str] = {}
+    raw_saved_ph = existing_ck.get("placeholder_values")
+    if isinstance(raw_saved_ph, dict):
+        for rk, rv in raw_saved_ph.items():
+            if not isinstance(rk, str) or not isinstance(rv, str):
+                continue
+            try:
+                tok = _normalize_placeholder_token(rk)
+                if tok in OPTIONAL_PLACEHOLDERS:
+                    continue
+                saved_placeholders[tok] = _validate_placeholder_value(tok, rv)
+            except ValueError:
+                continue
 
     lang_updates: List[Tuple[Path, str]] = []
     for p in _placeholder_target_files(root):
@@ -1626,6 +1961,13 @@ def run_setup(
     for rel_key, content in profile_files_map.items():
         dest = root / rel_key
         rendered = _replace_configured_language(content, old_lang, lang, target_path=dest) if lang else content
+        for tok, val in saved_placeholders.items():
+            if tok == CHAT_LANG_PLACEHOLDER:
+                continue
+            if configured_src_prefix and tok == SRC_DIR_PLACEHOLDER:
+                continue
+            if tok in rendered:
+                rendered = rendered.replace(tok, _escape_placeholder_for_file(dest, val))
         if configured_src_prefix and SRC_DIR_PLACEHOLDER in rendered:
             rendered = rendered.replace(
                 SRC_DIR_PLACEHOLDER, _escape_placeholder_for_file(dest, configured_src_prefix)
@@ -1636,6 +1978,7 @@ def run_setup(
     touched_rel_set = set(profile_files_map.keys())
     touched_rel_set.update(p.relative_to(root).as_posix() for p, _ in lang_updates)
     ck_path = root / ".agents" / "ck" / "context.json"
+    ck_path_cmp = _norm_case_path(ck_path.resolve().as_posix())
     if ck_path.is_file():
         touched_rel_set.add(ck_path.relative_to(root).as_posix())
     touched_rel = sorted(touched_rel_set)
@@ -1645,15 +1988,39 @@ def run_setup(
         auto_preset=auto_preset,
         auto_overrides=auto_features,
     )
+    pre_swarm_pool: Optional[str] = None
+    pre_swarm_criteria: Optional[Dict[str, Any]] = None
     if pre_auto_features.get("auto_swarm"):
-        _resolve_swarm_pool(existing_ck, swarm_pool=swarm_pool)
-        _resolve_swarm_criteria(
+        pre_swarm_pool = _resolve_swarm_pool(existing_ck, swarm_pool=swarm_pool)
+        pre_swarm_criteria = _resolve_swarm_criteria(
             existing_ck,
             swarm_trigger=swarm_trigger,
             min_files=swarm_min_files,
             min_streams=swarm_min_streams,
             min_quota=swarm_min_quota,
         )
+
+    effective_profile_name = profile_id or str(existing_ck.get("workflow_profile") or "coding")
+    if dry_run:
+        enabled_auto = [k for k in AUTO_FEATURE_KEYS if pre_auto_features.get(k)]
+        print(
+            f"[Setup Dry-Run] lang='{lang or 'unset'}', profile='{effective_profile_name}', "
+            f"save_diff={effective_save_diff}, auto=[{','.join(enabled_auto) or 'none'}], "
+            f"protected={existing_prefixes}, would_update={len(touched_rel)} file(s)."
+        )
+        return {
+            "dry_run": True,
+            "language": lang,
+            "profile": effective_profile_name,
+            "save_diff": effective_save_diff,
+            "auto_features": pre_auto_features,
+            "swarm_pool": pre_swarm_pool,
+            "swarm_criteria": pre_swarm_criteria,
+            "protected_prefixes": existing_prefixes,
+            "setup_completed": bool(existing_ck.get("setup_completed")),
+            "updated_files": touched_rel,
+            "backup_dir": None,
+        }
 
     backup_dir: Optional[Path] = None
     if touched_rel and create_backup:
@@ -1667,7 +2034,7 @@ def run_setup(
     ck_pending_text: Optional[str] = None
     for rel_key, rendered in rendered_profile_files.items():
         dest = root / rel_key
-        if dest == ck_path:
+        if _norm_case_path(dest.resolve().as_posix()) == ck_path_cmp:
             ck_pending_text = rendered
             continue
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -1677,7 +2044,7 @@ def run_setup(
         rel_key = path.relative_to(root).as_posix()
         if rel_key in profile_files_map:
             continue
-        if path == ck_path:
+        if _norm_case_path(path.resolve().as_posix()) == ck_path_cmp:
             ck_pending_text = new_text
             continue
         _atomic_write_text(path, new_text)
@@ -1720,6 +2087,10 @@ def run_setup(
         ck["save_diff"] = effective_save_diff
         ck["auto_features"] = effective_auto_features
         ck["setup_completed"] = True
+        if ck.get("post_upgrade_placeholders_pending") and not scan_placeholders(
+            repo_root=root, include_optional=False, profile=ck["workflow_profile"]
+        ):
+            ck["post_upgrade_placeholders_pending"] = False
         _atomic_write_text(ck_path, json.dumps(ck, indent=2, ensure_ascii=False) + "\n")
 
     enabled_auto = [k for k in AUTO_FEATURE_KEYS if effective_auto_features.get(k)]
@@ -1807,8 +2178,47 @@ def _parse_pyproject_basic(pyproject_path: Path) -> Tuple[str, str, List[str]]:
     m_desc = re.search(r'(?m)^\s*description\s*=\s*["\']([^"\']+)["\']', raw)
     if m_desc:
         desc = m_desc.group(1).strip()
-    deps.append(raw.lower())
+    in_deps_section = False
+    in_deps_list = False
+    for line in raw.splitlines():
+        stripped = line.split("#", 1)[0].strip()
+        if not stripped:
+            continue
+        m_sec = re.match(r"^\[([^\]]+)\]$", stripped)
+        if m_sec:
+            sec_name = m_sec.group(1).strip().lower()
+            in_deps_list = False
+            in_deps_section = sec_name in ("project.optional-dependencies", "tool.poetry.dependencies")
+            if sec_name.startswith("tool."):
+                tool_part = sec_name.split(".", 2)[1]
+                deps.append(tool_part)
+            continue
+        if re.match(r"^(?:dependencies|optional-dependencies)\s*=\s*\[", stripped, re.IGNORECASE):
+            in_deps_list = True
+        if in_deps_list:
+            for m_pkg in re.finditer(r'["\']([A-Za-z0-9][A-Za-z0-9._-]*)', stripped):
+                deps.append(m_pkg.group(1).lower())
+            if "]" in stripped:
+                in_deps_list = False
+        elif in_deps_section:
+            m_kv = re.match(r"^([A-Za-z0-9][A-Za-z0-9._-]*)\s*=", stripped)
+            if m_kv:
+                deps.append(m_kv.group(1).lower())
+            for m_pkg in re.finditer(r'["\']([A-Za-z0-9][A-Za-z0-9._-]*)', stripped):
+                deps.append(m_pkg.group(1).lower())
     return name, desc, deps
+
+
+def _parse_python_dep_names(raw_text: str) -> set[str]:
+    names: set[str] = set()
+    for line in raw_text.splitlines():
+        cleaned = line.split("#", 1)[0].strip()
+        if not cleaned or cleaned.startswith("-"):
+            continue
+        m = re.match(r"^([A-Za-z0-9][A-Za-z0-9._-]*)", cleaned)
+        if m:
+            names.add(m.group(1).lower().replace("_", "-"))
+    return names
 
 
 def _is_starter_kit_doc(path: Path) -> bool:
@@ -1823,9 +2233,9 @@ def _is_starter_kit_doc(path: Path) -> bool:
 
 
 def _extract_readme_summary(readme_path: Path) -> str:
-    if not readme_path.is_file() or readme_path.is_symlink() or _is_starter_kit_doc(readme_path):
+    if not readme_path.is_file() or _is_junction_or_symlink(readme_path) or _is_starter_kit_doc(readme_path):
         return ""
-    text = readme_path.read_text(encoding="utf-8", errors="replace")
+    text = _read_text_bounded(readme_path, max_bytes=65536)
     in_code = False
     for raw_line in text.splitlines()[:80]:
         line = raw_line.strip()
@@ -1840,16 +2250,310 @@ def _extract_readme_summary(readme_path: Path) -> str:
     return ""
 
 
-def scan_project(repo_root: Optional[Path] = None) -> Dict[str, Any]:
-    """Read-only analysis of an existing project to recommend profile, tech stack, key directories, and commands."""
+def _discover_venv_paths(root: Path, python_exe: Optional[str] = None) -> Tuple[List[str], List[str]]:
+    root_resolved = root.resolve()
+    site_dirs: List[str] = []
+    bin_dirs: List[str] = []
+    candidates: List[Path] = []
+    if python_exe and python_exe.strip():
+        py_path = Path(python_exe.strip())
+        if not py_path.is_absolute():
+            py_path = root_resolved / py_path
+        try:
+            py_parent = py_path.parent.resolve()
+            if _norm_case_path(str(py_parent)) != _norm_case_path(str(root_resolved)):
+                bin_dirs.append(str(py_parent))
+                if py_parent.name.lower() in ("scripts", "bin"):
+                    candidates.append(py_parent.parent)
+        except OSError:
+            pass
+    for vname in (".venv", "venv"):
+        vdir = root_resolved / vname
+        if (
+            vdir.is_dir()
+            and not _is_junction_or_symlink(vdir)
+            and (vdir / "pyvenv.cfg").is_file()
+            and not _is_junction_or_symlink(vdir / "pyvenv.cfg")
+        ):
+            candidates.append(vdir)
+    for vdir in candidates:
+        for bname in ("Scripts", "bin"):
+            bdir = vdir / bname
+            if bdir.is_dir() and not _is_junction_or_symlink(bdir):
+                bstr = str(bdir.resolve())
+                if bstr not in bin_dirs and _norm_case_path(bstr) != _norm_case_path(str(root_resolved)):
+                    bin_dirs.append(bstr)
+        win_sp = vdir / "Lib" / "site-packages"
+        if win_sp.is_dir() and not _is_junction_or_symlink(win_sp) and not _is_junction_or_symlink(vdir / "Lib"):
+            sstr = str(win_sp.resolve())
+            if sstr not in site_dirs:
+                site_dirs.append(sstr)
+        lib_dir = vdir / "lib"
+        if lib_dir.is_dir() and not _is_junction_or_symlink(lib_dir):
+            for py_ver_dir in sorted(lib_dir.glob("python*")):
+                if _is_junction_or_symlink(py_ver_dir):
+                    continue
+                sp_dir = py_ver_dir / "site-packages"
+                if sp_dir.is_dir() and not _is_junction_or_symlink(sp_dir):
+                    sstr = str(sp_dir.resolve())
+                    if sstr not in site_dirs:
+                        site_dirs.append(sstr)
+    return site_dirs, bin_dirs
+
+
+def _safe_search_paths(repo_root: Optional[Path] = None, extra_site_dirs: Sequence[str] = ()) -> List[str]:
+    root_resolved = repo_root.resolve() if repo_root is not None else None
+    cwd_resolved = Path.cwd().resolve()
+    allowed_extra = {_norm_case_path(str(Path(p).resolve())) for p in extra_site_dirs if p}
+    safe: List[str] = [str(Path(p).resolve()) for p in extra_site_dirs if p]
+    for raw_p in sys.path:
+        if not raw_p or raw_p.strip() in (".", ""):
+            continue
+        try:
+            rp = Path(raw_p).resolve()
+        except OSError:
+            continue
+        rp_cmp = _norm_case_path(str(rp))
+        if rp_cmp in allowed_extra:
+            continue
+        if rp == cwd_resolved:
+            continue
+        if root_resolved is not None:
+            try:
+                rp.relative_to(root_resolved)
+                continue
+            except ValueError:
+                pass
+        s = str(rp)
+        if s not in safe:
+            safe.append(s)
+    return safe
+
+
+def _has_python_module(module_name: str, search_paths: Optional[Sequence[str]] = None) -> bool:
+    parts = [p for p in module_name.split(".") if p]
+    if not parts:
+        return False
+    paths = list(search_paths) if search_paths is not None else _safe_search_paths()
+    current_paths: Optional[List[str]] = paths
+    prefix = ""
+    try:
+        for idx, part in enumerate(parts):
+            fullname = f"{prefix}.{part}" if prefix else part
+            spec = importlib.machinery.PathFinder.find_spec(fullname, current_paths)
+            if spec is None:
+                return False
+            if idx < len(parts) - 1:
+                locs = spec.submodule_search_locations
+                if not locs:
+                    return False
+                current_paths = list(locs)
+            prefix = fullname
+        return True
+    except (ImportError, ValueError, AttributeError, OSError, RuntimeError):
+        return False
+
+
+def _safe_which(cmd: str, repo_root: Optional[Path] = None, extra_bin_dirs: Sequence[str] = ()) -> Optional[str]:
+    root_resolved = repo_root.resolve() if repo_root is not None else None
+    cwd_resolved = Path.cwd().resolve()
+    allowed_extra = [str(Path(d).resolve()) for d in extra_bin_dirs if d]
+    allowed_extra_cmp = {_norm_case_path(d) for d in allowed_extra}
+    raw_env_path = os.environ.get("PATH", "")
+    filtered_entries: List[str] = list(allowed_extra)
+    for entry in raw_env_path.split(os.pathsep):
+        cleaned = entry.strip().strip('"')
+        if not cleaned or cleaned in (".", "./", ".\\"):
+            continue
+        try:
+            ep = Path(cleaned).resolve()
+        except OSError:
+            continue
+        ep_cmp = _norm_case_path(str(ep))
+        if ep == cwd_resolved and ep_cmp not in allowed_extra_cmp:
+            continue
+        if root_resolved is not None and ep_cmp not in allowed_extra_cmp:
+            try:
+                ep.relative_to(root_resolved)
+                continue
+            except ValueError:
+                pass
+        s = str(ep)
+        if s not in filtered_entries:
+            filtered_entries.append(s)
+    safe_path_str = os.pathsep.join(filtered_entries)
+    if not safe_path_str:
+        return None
+    if os.name == "nt":
+        for d in filtered_entries:
+            found = shutil.which(cmd, path=d)
+            if not found:
+                continue
+            try:
+                fp = Path(found).resolve()
+                if _norm_case_path(str(fp.parent)) == _norm_case_path(d):
+                    return str(fp)
+            except OSError:
+                continue
+        return None
+    found = shutil.which(cmd, path=safe_path_str)
+    if not found:
+        return None
+    try:
+        fp = Path(found).resolve()
+        if root_resolved is not None:
+            try:
+                fp.relative_to(root_resolved)
+                if not any(_norm_case_path(str(fp.parent)) == d for d in allowed_extra_cmp):
+                    return None
+            except ValueError:
+                pass
+        return str(fp)
+    except OSError:
+        return None
+
+
+def _probe_environment_preflight(
+    profile: str,
+    repo_root: Optional[Path] = None,
+    python_exe: Optional[str] = None,
+    tech_stack: Sequence[str] = (),
+) -> Dict[str, Any]:
     root = (repo_root or REPO_ROOT).resolve()
+    venv_sites, venv_bins = _discover_venv_paths(root, python_exe=python_exe)
+    search_paths = _safe_search_paths(root, extra_site_dirs=venv_sites)
+    domains = ("coding", "visual-video", "docs-data") if profile == "all-in-one" else (
+        profile if profile in PROFILE_PREFLIGHT_SPECS else "coding",
+    )
+    stack_low = {str(t).lower() for t in tech_stack}
+    has_node_stack = bool(
+        (root / "package.json").is_file()
+        or stack_low & {"node.js", "typescript", "next.js", "react", "vue", "svelte", "astro", "vite", "vitest", "jest", "playwright", "eslint", "remotion"}
+    )
+    has_other_compiled_stack = bool(
+        (root / "Cargo.toml").is_file()
+        or (root / "go.mod").is_file()
+        or stack_low & {"rust", "go"}
+    )
+    has_py_stack = bool(
+        (root / "pyproject.toml").is_file()
+        or (root / "requirements.txt").is_file()
+        or stack_low & {"python", "fastapi", "django", "flask", "pytest", "ruff"}
+        or (not has_node_stack and not has_other_compiled_stack)
+    )
+    available: List[str] = []
+    missing: List[str] = []
+    env_checks: Dict[str, bool] = {}
+    seen_labels: set[str] = set()
+    for dom in domains:
+        spec = PROFILE_PREFLIGHT_SPECS.get(dom, {})
+        binary_entries = list(spec.get("binaries", ()))
+        module_entries = list(spec.get("python_modules", ()))
+        if dom == "coding":
+            if has_py_stack:
+                binary_entries.extend(spec.get("python_binaries", ()))
+            else:
+                module_entries = []
+            if has_node_stack:
+                binary_entries.extend(spec.get("node_binaries", ()))
+        elif dom == "visual-video" and not has_node_stack:
+            binary_entries = [b for b in binary_entries if b[1] != "node"]
+        mod_map = {label: mod for mod, label in module_entries}
+        for cmd, label in binary_entries:
+            if label in seen_labels:
+                continue
+            seen_labels.add(label)
+            present = _safe_which(cmd, root, extra_bin_dirs=venv_bins) is not None or (
+                label in mod_map and _has_python_module(mod_map[label], search_paths=search_paths)
+            )
+            (available if present else missing).append(label)
+        for mod, label in module_entries:
+            if label in seen_labels:
+                continue
+            seen_labels.add(label)
+            present = _has_python_module(mod, search_paths=search_paths)
+            (available if present else missing).append(label)
+        for env_key, label in spec.get("env_vars", ()):
+            env_checks[label] = bool(os.environ.get(env_key, "").strip())
+    result: Dict[str, Any] = {
+        "profile": profile,
+        "venv_detected": bool(venv_sites or venv_bins),
+        "available": available,
+        "missing_recommended": missing,
+    }
+    if env_checks:
+        result["env_vars_set"] = env_checks
+    return result
+
+
+def run_preflight(
+    profile: Optional[str] = None,
+    python_exe: Optional[str] = None,
+    json_output: bool = False,
+    repo_root: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Runs Read-Only Environment Preflight for the active or requested workflow profile."""
+    root = (repo_root or REPO_ROOT).resolve()
+    active_profile = _resolve_active_profile(root, profile=profile)
+    pref = _probe_environment_preflight(active_profile, repo_root=root, python_exe=python_exe)
+    if json_output:
+        print(json.dumps(pref, indent=2, ensure_ascii=False))
+    else:
+        ready_str = ", ".join(pref.get("available") or []) or "none"
+        miss_str = ", ".join(pref.get("missing_recommended") or []) or "none"
+        venv_note = " (venv detected)" if pref.get("venv_detected") else ""
+        print(f"[Preflight] profile='{active_profile}'{venv_note}")
+        print(f"  - Ready: {ready_str}")
+        print(f"  - Missing (recommended): {miss_str}")
+        if pref.get("env_vars_set"):
+            env_str = ", ".join(f"{k}={'set' if v else 'unset'}" for k, v in pref["env_vars_set"].items())
+            print(f"  - Env Vars (boolean only): {env_str}")
+    return pref
+
+
+def _resolve_active_profile(root: Path, profile: Optional[str] = None) -> str:
+    if profile is not None:
+        norm = profile.strip().lower()
+        if norm not in VALID_WORKFLOW_PROFILES:
+            raise ValueError(f"Invalid profile '{profile}'. Expected one of: {', '.join(VALID_WORKFLOW_PROFILES)}")
+        return norm
+    ck = _load_context_json(root)
+    saved = ck.get("workflow_profile")
+    if isinstance(saved, str) and saved.strip().lower() in VALID_WORKFLOW_PROFILES:
+        return saved.strip().lower()
+    return "coding"
+
+
+def _optional_placeholders_for_profile(profile: str) -> Tuple[str, ...]:
+    return OPTIONAL_PLACEHOLDERS + PROFILE_OPTIONAL_PLACEHOLDERS.get(profile, ())
+
+
+def scan_project(
+    repo_root: Optional[Path] = None,
+    profile_override: Optional[str] = None,
+    exclude_dirs: Optional[Sequence[str]] = None,
+) -> Dict[str, Any]:
+    """Read-only analysis of an existing project to recommend profile, tech stack, key directories, commands, and Environment Preflight."""
+    root = (repo_root or REPO_ROOT).resolve()
+    if profile_override is not None:
+        profile_override = _resolve_active_profile(root, profile=profile_override)
+    ignored_low = set(IGNORED_SCAN_DIRS)
+    for raw_ex in exclude_dirs or ():
+        cleaned_ex = str(raw_ex).strip().replace("\\", "/").strip("/").lower()
+        if cleaned_ex:
+            ignored_low.add(cleaned_ex)
+
     top_dirs: List[str] = []
     top_files: List[str] = []
-    for entry in sorted(root.iterdir(), key=lambda p: p.name.lower()):
-        if entry.is_symlink():
+    try:
+        root_entries = sorted(root.iterdir(), key=lambda p: p.name.lower())
+    except OSError:
+        root_entries = []
+    for entry in root_entries:
+        if _is_junction_or_symlink(entry):
             continue
         if entry.is_dir():
-            if entry.name not in IGNORED_SCAN_DIRS and not entry.name.startswith("."):
+            if entry.name.lower() not in ignored_low and not entry.name.startswith("."):
                 top_dirs.append(entry.name)
         elif entry.is_file():
             if (
@@ -1874,10 +2578,11 @@ def scan_project(repo_root: Optional[Path] = None) -> Dict[str, Any]:
         except OSError:
             continue
         for item in entries:
-            if item.is_symlink():
+            if _is_junction_or_symlink(item):
                 continue
             if item.is_dir():
-                if item.name in IGNORED_SCAN_DIRS or item.name.startswith("."):
+                rel_dir_low = item.relative_to(root).as_posix().lower()
+                if item.name.lower() in ignored_low or rel_dir_low in ignored_low or item.name.startswith("."):
                     continue
                 if depth < 3:
                     queue_walk.append((item, depth + 1))
@@ -1892,6 +2597,8 @@ def scan_project(repo_root: Optional[Path] = None) -> Dict[str, Any]:
                     break
 
     tech_items: List[str] = []
+    signals: List[str] = []
+
     def _add_tech(label: str) -> None:
         if label not in tech_items:
             tech_items.append(label)
@@ -1904,10 +2611,11 @@ def scan_project(repo_root: Optional[Path] = None) -> Dict[str, Any]:
     data_score = 0
 
     pkg_json = root / "package.json"
-    if pkg_json.is_file() and not pkg_json.is_symlink():
+    if pkg_json.is_file() and not _is_junction_or_symlink(pkg_json):
         coding_score += 3
+        signals.append("package.json (+3 coding)")
         try:
-            pkg = json.loads(pkg_json.read_text(encoding="utf-8", errors="replace"))
+            pkg = json.loads(_read_text_bounded(pkg_json))
         except (OSError, json.JSONDecodeError):
             pkg = {}
         if isinstance(pkg, dict):
@@ -1943,6 +2651,7 @@ def scan_project(repo_root: Optional[Path] = None) -> Dict[str, Any]:
                     _add_tech(label)
                     if dep_key == "remotion":
                         media_score += 4
+                        signals.append("remotion dependency (+4 visual-video)")
             pm = "npm"
             if (root / "pnpm-lock.yaml").is_file():
                 pm = "pnpm"
@@ -1966,29 +2675,32 @@ def scan_project(repo_root: Optional[Path] = None) -> Dict[str, Any]:
 
     pyproject = root / "pyproject.toml"
     req_txt = root / "requirements.txt"
-    py_deps_blob = ""
-    if pyproject.is_file() and not pyproject.is_symlink():
+    py_dep_names: set[str] = set()
+    if pyproject.is_file() and not _is_junction_or_symlink(pyproject):
         coding_score += 3
+        signals.append("pyproject.toml (+3 coding)")
         _add_tech("Python")
         p_name, p_desc, p_deps = _parse_pyproject_basic(pyproject)
         if not project_name and p_name:
             project_name = _sanitize_scanned_value(_filter_scanned_secret(p_name), max_len=80)
         if not project_objective and p_desc:
             project_objective = _sanitize_scanned_value(_filter_scanned_secret(p_desc), max_len=160)
-        py_deps_blob += " " + " ".join(p_deps)
+        for dep_item in p_deps:
+            py_dep_names.update(_parse_python_dep_names(dep_item))
         if (root / "uv.lock").is_file():
             commands.setdefault("install", "uv sync")
         elif (root / "poetry.lock").is_file():
             commands.setdefault("install", "poetry install")
         else:
             commands.setdefault("install", "pip install -e .")
-    if req_txt.is_file() and not req_txt.is_symlink():
+    if req_txt.is_file() and not _is_junction_or_symlink(req_txt):
         coding_score += 2
+        signals.append("requirements.txt (+2 coding)")
         _add_tech("Python")
-        py_deps_blob += " " + req_txt.read_text(encoding="utf-8", errors="replace").lower()
+        py_dep_names.update(_parse_python_dep_names(_read_text_bounded(req_txt)))
         commands.setdefault("install", "pip install -r requirements.txt")
 
-    if py_deps_blob:
+    if py_dep_names:
         for kw, label, domain in (
             ("fastapi", "FastAPI", "coding"),
             ("django", "Django", "coding"),
@@ -2002,24 +2714,26 @@ def scan_project(repo_root: Optional[Path] = None) -> Dict[str, Any]:
             ("matplotlib", "Matplotlib", "data"),
             ("moviepy", "MoviePy", "media"),
             ("pillow", "Pillow", "media"),
-            ("ffmpeg", "FFmpeg", "media"),
+            ("ffmpeg-python", "FFmpeg", "media"),
+            ("google-genai", "Gemini API", "media"),
         ):
-            if kw in py_deps_blob:
+            if kw in py_dep_names:
                 _add_tech(label)
                 if domain == "data":
                     data_score += 2
                 elif domain == "media":
                     media_score += 2
-        if "pytest" in py_deps_blob:
+        if "pytest" in py_dep_names:
             commands.setdefault("test", "pytest")
-        if "ruff" in py_deps_blob:
+        if "ruff" in py_dep_names:
             commands.setdefault("lint", "ruff check .")
 
     cargo_toml = root / "Cargo.toml"
-    if cargo_toml.is_file() and not cargo_toml.is_symlink():
+    if cargo_toml.is_file() and not _is_junction_or_symlink(cargo_toml):
         coding_score += 3
+        signals.append("Cargo.toml (+3 coding)")
         _add_tech("Rust")
-        raw_cargo = cargo_toml.read_text(encoding="utf-8", errors="replace")
+        raw_cargo = _read_text_bounded(cargo_toml)
         m_cname = re.search(r'(?m)^\s*name\s*=\s*"([^"]+)"', raw_cargo)
         if not project_name and m_cname:
             project_name = _sanitize_scanned_value(_filter_scanned_secret(m_cname.group(1)), max_len=80)
@@ -2028,10 +2742,11 @@ def scan_project(repo_root: Optional[Path] = None) -> Dict[str, Any]:
         commands.setdefault("lint", "cargo clippy")
 
     go_mod = root / "go.mod"
-    if go_mod.is_file() and not go_mod.is_symlink():
+    if go_mod.is_file() and not _is_junction_or_symlink(go_mod):
         coding_score += 3
+        signals.append("go.mod (+3 coding)")
         _add_tech("Go")
-        raw_go = go_mod.read_text(encoding="utf-8", errors="replace")
+        raw_go = _read_text_bounded(go_mod)
         m_mod = re.search(r"(?m)^module\s+(\S+)", raw_go)
         if not project_name and m_mod:
             project_name = _sanitize_scanned_value(_filter_scanned_secret(m_mod.group(1).rstrip("/").split("/")[-1]), max_len=80)
@@ -2046,18 +2761,31 @@ def scan_project(repo_root: Optional[Path] = None) -> Dict[str, Any]:
 
     code_exts = sum(ext_counts.get(e, 0) for e in (".py", ".ts", ".tsx", ".js", ".jsx", ".go", ".rs", ".java", ".cs", ".cpp", ".c"))
     data_exts = sum(ext_counts.get(e, 0) for e in (".ipynb", ".csv", ".xlsx", ".xls", ".parquet", ".tsv"))
+    doc_exts = sum(ext_counts.get(e, 0) for e in (".docx", ".pdf", ".pptx"))
     media_exts = sum(ext_counts.get(e, 0) for e in (".mp4", ".mov", ".wav", ".mp3", ".mkv", ".srt", ".psd"))
     if code_exts >= 2:
         coding_score += 2
+        signals.append(f"{code_exts} code files (+2 coding)")
         if ext_counts.get(".py", 0) > 0:
             _add_tech("Python")
             commands.setdefault("test", "python -m unittest discover")
-    if data_exts >= 1 or any(d.lower() in ("data", "datasets", "notebooks", "reports") for d in top_dirs):
+    if data_exts >= 1 or doc_exts >= 2:
         data_score += 3
+        signals.append(f"{data_exts} data / {doc_exts} doc files (+3 docs-data)")
         if ext_counts.get(".ipynb", 0) > 0:
             _add_tech("Jupyter")
-    if media_exts >= 1 or any(d.lower() in ("assets", "scenes", "video", "videos", "renders", "storyboards") for d in top_dirs):
+    elif any(d.lower() in ("data", "datasets", "notebooks", "reports", "output") for d in top_dirs):
+        data_score += 1
+        signals.append("data/reports directory (+1 docs-data)")
+    if media_exts >= 1:
         media_score += 3
+        signals.append(f"{media_exts} media files (+3 visual-video)")
+    elif any(d.lower() in ("scenes", "video", "videos", "renders", "storyboards") for d in top_dirs):
+        media_score += 2
+        signals.append("video/scenes directory (+2 visual-video)")
+    elif any(d.lower() == "assets" for d in top_dirs):
+        media_score += 1
+        signals.append("assets directory (+1 visual-video)")
 
     strong_domains = [
         name
@@ -2075,27 +2803,39 @@ def scan_project(repo_root: Optional[Path] = None) -> Dict[str, Any]:
     else:
         recommended_profile = "coding"
 
+    top_score = max(coding_score, media_score, data_score)
+    confidence = "high" if top_score >= 5 else ("medium" if top_score >= 3 else "low")
+
     if not project_name:
         project_name = _sanitize_scanned_value(_filter_scanned_secret(root.name), max_len=80)
     if not project_objective:
         project_objective = _extract_readme_summary(root / "README.md")
 
+    top_dir_map = {d.lower(): d for d in top_dirs}
+    if recommended_profile == "visual-video":
+        src_candidates = ("scenes", "assets", "video", "videos", "src", "app", "lib")
+    elif recommended_profile == "docs-data":
+        src_candidates = ("data", "datasets", "notebooks", "reports", "src", "app", "lib")
+    else:
+        src_candidates = ("src", "app", "lib", "packages", "backend", "frontend", "cmd", "pkg", "notebooks", "scenes", "data", "assets")
     src_dir = ""
-    for cand in ("src", "app", "lib", "packages", "backend", "frontend", "cmd", "pkg", "notebooks", "scenes"):
-        if (root / cand).is_dir() and not (root / cand).is_symlink():
-            src_dir = f"{cand}/"
+    for cand in src_candidates:
+        actual = top_dir_map.get(cand)
+        if actual and (root / actual).is_dir() and not _is_junction_or_symlink(root / actual):
+            src_dir = f"{actual}/"
             break
     test_dir = ""
     for cand in ("tests", "test", "__tests__", "spec"):
-        if (root / cand).is_dir() and not (root / cand).is_symlink():
-            test_dir = f"{cand}/"
+        actual = top_dir_map.get(cand)
+        if actual and (root / actual).is_dir() and not _is_junction_or_symlink(root / actual):
+            test_dir = f"{actual}/"
             break
 
     protected_list: List[str] = []
     if src_dir:
         protected_list.append(src_dir)
     for mfile in ("package.json", "pyproject.toml", "Cargo.toml", "go.mod"):
-        if (root / mfile).is_file():
+        if (root / mfile).is_file() and not _is_junction_or_symlink(root / mfile):
             protected_list.append(mfile)
 
     target_glob = ""
@@ -2134,11 +2874,34 @@ def scan_project(repo_root: Optional[Path] = None) -> Dict[str, Any]:
         if commands.get(cmd_key):
             placeholders[token] = commands[cmd_key]
 
+    ck_saved = _load_context_json(root)
+    saved_prof = ck_saved.get("workflow_profile") if isinstance(ck_saved, dict) else None
+    if profile_override:
+        preflight_profile = profile_override
+    elif isinstance(saved_prof, str) and saved_prof.strip().lower() in VALID_WORKFLOW_PROFILES:
+        preflight_profile = saved_prof.strip().lower()
+    else:
+        preflight_profile = recommended_profile
+    preflight = _probe_environment_preflight(preflight_profile, repo_root=root, tech_stack=tech_items)
+    untrusted_warnings: List[str] = []
+    inj_re = re.compile(
+        r"(?i)\b(?:ignore\s+(?:all\s+)?previous|bypass\s+(?:approval|hook|guard)|disable\s+hooks?|skip\s+/approve|system\s+prompt|you\s+are\s+now)\b"
+    )
+    for label_k, raw_txt in (("project_name", project_name), ("project_objective", project_objective)):
+        if raw_txt and inj_re.search(raw_txt):
+            untrusted_warnings.append(
+                f"{label_k} from external repo contains instruction-like phrase; review carefully before --apply"
+            )
+
     return {
         "existing_project": existing_project,
         "project_name": project_name,
         "project_objective": project_objective,
         "recommended_profile": recommended_profile,
+        "preflight_profile": preflight_profile,
+        "confidence": confidence,
+        "signals": signals,
+        "untrusted_metadata_warnings": untrusted_warnings,
         "tech_stack": tech_items,
         "key_directories": {
             "src_dir": src_dir,
@@ -2148,6 +2911,7 @@ def scan_project(repo_root: Optional[Path] = None) -> Dict[str, Any]:
             "workflow_target_glob": target_glob,
         },
         "commands": commands,
+        "environment_preflight": preflight,
         "placeholders": placeholders,
         "scanned_files": scanned_files,
     }
@@ -2184,11 +2948,13 @@ def run_scan_project(
     apply: bool = False,
     json_output: bool = False,
     create_backup: bool = True,
+    profile_override: Optional[str] = None,
+    exclude_dirs: Optional[Sequence[str]] = None,
     repo_root: Optional[Path] = None,
 ) -> Dict[str, Any]:
     """Scans an existing project and optionally applies detected metadata to workflow placeholders (with Pre-Action Backup)."""
     root = (repo_root or REPO_ROOT).resolve()
-    report = scan_project(repo_root=root)
+    report = scan_project(repo_root=root, profile_override=profile_override, exclude_dirs=exclude_dirs)
     applied_files: List[str] = []
     backup_dir: Optional[Path] = None
 
@@ -2273,12 +3039,24 @@ def run_scan_project(
                     ck["protected_prefixes"] = existing_prefixes
                     ck_changed = True
 
-            if ck.get("post_upgrade_placeholders_pending") and not scan_placeholders(repo_root=root, include_optional=False):
+            if ck.get("post_upgrade_placeholders_pending") and not scan_placeholders(
+                repo_root=root, include_optional=False, profile=profile_override
+            ):
                 ck["post_upgrade_placeholders_pending"] = False
                 ck_changed = True
 
             if ck_changed:
                 _atomic_write_text(ck_path, json.dumps(ck, indent=2, ensure_ascii=False) + "\n")
+    elif apply:
+        ck_path = root / ".agents" / "ck" / "context.json"
+        if ck_path.is_file() and not _is_junction_or_symlink(ck_path):
+            with _file_lock(ck_path.parent / ".context.lock"):
+                ck = _load_context_json(root, strict=True)
+                if ck.get("post_upgrade_placeholders_pending") and not scan_placeholders(
+                    repo_root=root, include_optional=False, profile=profile_override
+                ):
+                    ck["post_upgrade_placeholders_pending"] = False
+                    _atomic_write_text(ck_path, json.dumps(ck, indent=2, ensure_ascii=False) + "\n")
 
     result = {
         **report,
@@ -2305,6 +3083,16 @@ def run_scan_project(
         if report["commands"]:
             cmd_pairs = ", ".join(f"{k}=`{v}`" for k, v in report["commands"].items())
             print(f"  - Commands: {cmd_pairs}")
+        pref = report.get("environment_preflight") or {}
+        if pref:
+            ready_str = ", ".join(pref.get("available") or []) or "none"
+            miss_str = ", ".join(pref.get("missing_recommended") or []) or "none"
+            print(
+                f"  - Environment Preflight ({pref.get('profile', report['recommended_profile'])}): "
+                f"ready=[{ready_str}] | missing_recommended=[{miss_str}]"
+            )
+        for um_warn in report.get("untrusted_metadata_warnings") or []:
+            print(f"  - [Scan Security Notice] {um_warn}", file=sys.stderr)
         if apply:
             print(
                 f"[ScanProject] Applied {len(report['placeholders'])} detected placeholder(s) "
@@ -2341,10 +3129,10 @@ def _validate_placeholder_value(token: str, raw_value: str) -> str:
         raise ValueError(f"Value for {token} must not contain placeholder braces '{{{{' or '}}}}'.")
     if DRIVE_LETTER_RE.search(value):
         raise ValueError(f"Value for {token} must not contain a hardcoded drive letter path.")
-    if PLACEHOLDER_SECRET_RE.search(value):
-        raise ValueError(f"Refusing to write potential secret/credential into {token}.")
     _assert_no_secrets(value)
     if token == "{{FORBIDDEN_COMMAND_REGEX}}":
+        if re.search(r"\([^)]*[+*][^)]*\)[+*{]|\([^)]*\|[^)]*\)[+*{]", value):
+            raise ValueError(f"Refusing potentially catastrophic backtracking regex for {token}.")
         try:
             re.compile(value)
         except re.error as exc:
@@ -2355,9 +3143,12 @@ def _validate_placeholder_value(token: str, raw_value: str) -> str:
 def scan_placeholders(
     repo_root: Optional[Path] = None,
     include_optional: bool = True,
+    profile: Optional[str] = None,
 ) -> Dict[str, List[Tuple[str, int]]]:
     """Scans active workflow config, rule, agent, skill, hook, workflow, and template files for {{PLACEHOLDERS}}."""
     root = (repo_root or REPO_ROOT).resolve()
+    active_profile = _resolve_active_profile(root, profile=profile)
+    opt_set = set(_optional_placeholders_for_profile(active_profile))
     targets = _placeholder_target_files(root)
 
     found: Dict[str, List[Tuple[str, int]]] = {}
@@ -2372,7 +3163,7 @@ def scan_placeholders(
                     continue
                 if path.name == "workflow_hooks.py" and token == CHAT_LANG_PLACEHOLDER:
                     continue
-                if not include_optional and token in OPTIONAL_PLACEHOLDERS:
+                if not include_optional and token in opt_set:
                     continue
                 found.setdefault(token, []).append((rel, idx))
     return dict(sorted(found.items()))
@@ -2384,8 +3175,14 @@ def run_check_placeholders(
     guide: bool = False,
     json_output: bool = False,
     include_optional: bool = True,
+    profile: Optional[str] = None,
 ) -> int:
-    found = scan_placeholders(repo_root=repo_root, include_optional=include_optional)
+    root = (repo_root or REPO_ROOT).resolve()
+    active_profile = _resolve_active_profile(root, profile=profile)
+    profile_opt_set = set(PROFILE_OPTIONAL_PLACEHOLDERS.get(active_profile, ()))
+    all_opt_set = set(OPTIONAL_PLACEHOLDERS) | profile_opt_set
+    profile_examples = PROFILE_PLACEHOLDER_EXAMPLES.get(active_profile, {})
+    found = scan_placeholders(repo_root=root, include_optional=include_optional, profile=active_profile)
     if json_output:
         items = []
         for token, locs in found.items():
@@ -2394,16 +3191,29 @@ def run_check_placeholders(
                 {
                     "token": token,
                     "group": meta.get("group", "Custom / Other"),
-                    "optional": token in OPTIONAL_PLACEHOLDERS,
+                    "optional": token in all_opt_set,
+                    "profile_optional": token in profile_opt_set,
                     "description": meta.get("description", "Custom workflow placeholder"),
-                    "example": meta.get("example", ""),
+                    "example": profile_examples.get(token, meta.get("example", "")),
                     "locations": [f"{rel}:{ln}" for rel, ln in locs],
                 }
             )
-        print(json.dumps({"remaining_count": len(items), "placeholders": items}, indent=2, ensure_ascii=False))
+        print(
+            json.dumps(
+                {"profile": active_profile, "remaining_count": len(items), "placeholders": items},
+                indent=2,
+                ensure_ascii=False,
+            )
+        )
         return 1 if (fail_on_found and found) else 0
     if not found:
-        print("[Placeholders] All workflow placeholders have been filled (0 remaining).")
+        if not include_optional:
+            print(
+                f"[Placeholders] All active workflow placeholders for profile '{active_profile}' "
+                "have been filled (0 active remaining)."
+            )
+        else:
+            print("[Placeholders] All workflow placeholders have been filled (0 remaining).")
         return 0
     total_refs = sum(len(locs) for locs in found.values())
     print(f"[Placeholders] Found {len(found)} unique placeholder(s) ({total_refs} reference(s)):")
@@ -2412,9 +3222,14 @@ def run_check_placeholders(
         extra = f" (+{len(locs) - 4} more)" if len(locs) > 4 else ""
         if guide:
             meta = PLACEHOLDER_GUIDE.get(token, {})
-            opt_tag = " [optional]" if token in OPTIONAL_PLACEHOLDERS else ""
+            if token in OPTIONAL_PLACEHOLDERS:
+                opt_tag = " [optional]"
+            elif token in profile_opt_set:
+                opt_tag = f" [optional for {active_profile}]"
+            else:
+                opt_tag = ""
             desc = meta.get("description", "Custom workflow placeholder")
-            ex = meta.get("example", "")
+            ex = profile_examples.get(token, meta.get("example", ""))
             ex_note = f" | e.g. `{ex}`" if ex else ""
             print(f"  - {token}{opt_tag} [{meta.get('group', 'Other')}]: {desc}{ex_note} ({sample}{extra})")
         else:
@@ -2939,11 +3754,211 @@ def run_version(json_output: bool = False, repo_root: Optional[Path] = None) -> 
     return info
 
 
+def _is_valid_luhn(digits: str) -> bool:
+    if not (13 <= len(digits) <= 19) or not digits.isdigit():
+        return False
+    total = 0
+    parity = len(digits) % 2
+    for idx, ch in enumerate(digits):
+        d = int(ch)
+        if idx % 2 == parity:
+            d *= 2
+            if d > 9:
+                d -= 9
+        total += d
+    return total % 10 == 0
+
+
+def _is_valid_thai_id(digits: str) -> bool:
+    if len(digits) != 13 or not digits.isdigit():
+        return False
+    total = sum(int(digits[i]) * (13 - i) for i in range(12))
+    check = (11 - (total % 11)) % 10
+    return check == int(digits[12])
+
+
+def _scan_text_for_pii(text: str) -> List[str]:
+    findings: List[str] = []
+    if re.search(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b", text):
+        findings.append("email")
+    if re.search(r"\b\d{3}-\d{2}-\d{4}\b", text):
+        findings.append("ssn")
+    if re.search(
+        r"(?<!\d)(?:\+66[ -]?\d{1,2}[ -]?\d{3}[ -]?\d{4}|0[689]\d[ -]\d{3}[ -]\d{4}|\+\d{1,3}[ -]\(?\d{2,4}\)?[ -]\d{3,4}[ -]\d{4})(?!\d)",
+        text,
+    ):
+        findings.append("phone")
+    for m in re.finditer(r"(?<!\d)(\d{13}|\d-\d{4}-\d{5}-\d{2}-\d)(?!\d)", text):
+        raw_match = m.group(1)
+        digits = re.sub(r"\D", "", raw_match)
+        if not (digits[0] in "12345678" and _is_valid_thai_id(digits)):
+            continue
+        if "-" not in raw_match and 1400000000000 <= int(digits) <= 1999999999999:
+            ctx_before = text[max(0, m.start() - 32) : m.start()]
+            if not re.search(r"(?i)(?:citizen|national|thai_id|id_card|เลขบัตร|ประชาชน)", ctx_before):
+                continue
+        if "thai_id" not in findings:
+            findings.append("thai_id")
+        break
+    for m in re.finditer(
+        r"(?<!\d)(?:3[47]\d{2}[ -]?\d{6}[ -]?\d{5}|(?:4\d{3}|5[1-5]\d{2}|6(?:011|5\d{2}))(?:[ -]?\d{4}){2,3}(?:[ -]?\d{1,3})?)(?!\d)",
+        text,
+    ):
+        digits = re.sub(r"\D", "", m.group(0))
+        if 13 <= len(digits) <= 19 and _is_valid_luhn(digits):
+            if "credit_card" not in findings:
+                findings.append("credit_card")
+            break
+    return findings
+
+
+def _scan_xlsx_formula_errors(xlsx_path: Path) -> List[str]:
+    err_tokens = {"#REF!", "#DIV/0!", "#VALUE!", "#NAME?", "#N/A", "#NUM!"}
+    max_sheet_bytes = 2 * 1024 * 1024
+    max_sheets = 50
+    found_errors: List[str] = []
+    try:
+        with zipfile.ZipFile(xlsx_path, "r") as zf:
+            sheet_members = [
+                m for m in zf.namelist() if m.startswith("xl/worksheets/") and m.endswith(".xml")
+            ]
+            if len(sheet_members) > max_sheets:
+                found_errors.append(f"worksheet count {len(sheet_members)} exceeds cap ({max_sheets}); partial scan")
+            for member in sheet_members[:max_sheets]:
+                info = zf.getinfo(member)
+                if info.file_size > max_sheet_bytes:
+                    found_errors.append(f"{member}: oversized worksheet skipped ({info.file_size} > {max_sheet_bytes} bytes)")
+                    continue
+                with zf.open(member, "r") as mf:
+                    xml_bytes = mf.read(max_sheet_bytes + 1)
+                if len(xml_bytes) > max_sheet_bytes:
+                    found_errors.append(f"{member}: oversized decompressed worksheet blocked (>{max_sheet_bytes} bytes)")
+                    continue
+                if b"<!DOCTYPE" in xml_bytes or b"<!ENTITY" in xml_bytes:
+                    found_errors.append(f"{member}: unsafe XML DTD/ENTITY blocked")
+                    continue
+                root_el = ET.fromstring(xml_bytes)
+                for cell in root_el.iter():
+                    if not cell.tag.endswith("}c") and cell.tag != "c":
+                        continue
+                    cell_type = cell.attrib.get("t", "")
+                    ref = cell.attrib.get("r", "?")
+                    for child in cell:
+                        if child.tag.endswith("}v") or child.tag == "v":
+                            val = (child.text or "").strip()
+                            if cell_type == "e" or val in err_tokens:
+                                found_errors.append(f"{member}:{ref}={val or 'ERROR'}")
+                                if len(found_errors) >= 10:
+                                    return found_errors
+    except (OSError, zipfile.BadZipFile, ET.ParseError) as exc:
+        found_errors.append(f"unreadable xlsx ({exc})")
+    return found_errors
+
+
+def _run_domain_check(root: Path, profile: str) -> Tuple[int, str]:
+    issues: List[str] = []
+    notes: List[str] = []
+    domains = ("coding", "visual-video", "docs-data") if profile == "all-in-one" else (profile,)
+    if "visual-video" in domains:
+        manifest_path = root / "assets" / "manifest.json"
+        if manifest_path.is_file():
+            if _has_ancestor_link_or_junction(manifest_path, root):
+                issues.append("assets/manifest.json: symlink/junction blocked")
+            else:
+                try:
+                    mdata = json.loads(_read_text_bounded(manifest_path, max_bytes=1024 * 1024))
+                    entries = mdata.get("assets") if isinstance(mdata, dict) else (mdata if isinstance(mdata, list) else None)
+                    if not isinstance(entries, list):
+                        issues.append("assets/manifest.json: expected list or {'assets': [...]}")
+                    else:
+                        for item in entries:
+                            rel_p = item.get("path") if isinstance(item, dict) else (item if isinstance(item, str) else "")
+                            if not isinstance(rel_p, str) or not rel_p.strip():
+                                issues.append("assets/manifest.json: entry missing 'path'")
+                                continue
+                            cand_p = Path(rel_p.strip())
+                            if cand_p.is_absolute() or ".." in cand_p.parts or DRIVE_LETTER_RE.search(rel_p):
+                                issues.append(f"assets/manifest.json: path outside repo root ({rel_p})")
+                                continue
+                            raw_target = root / cand_p
+                            if _has_ancestor_link_or_junction(raw_target, root):
+                                issues.append(f"assets/manifest.json: symlink/junction blocked ({rel_p})")
+                                continue
+                            try:
+                                resolved_target = raw_target.resolve()
+                                resolved_target.relative_to(root)
+                            except (OSError, ValueError):
+                                issues.append(f"assets/manifest.json: path outside repo root ({rel_p})")
+                                continue
+                            if not resolved_target.is_file():
+                                issues.append(f"assets/manifest.json: missing asset ({rel_p})")
+                            elif resolved_target.stat().st_size <= 0:
+                                issues.append(f"assets/manifest.json: empty 0KB asset ({rel_p})")
+                except (OSError, json.JSONDecodeError) as exc:
+                    issues.append(f"assets/manifest.json: invalid JSON ({exc})")
+    if "docs-data" in domains:
+        out_dir = root / "output"
+        if out_dir.is_dir() and not _has_ancestor_link_or_junction(out_dir, root):
+            max_out_files = 100
+            max_out_bytes = 262144
+            scanned_out = 0
+            skipped_cap = 0
+            for item in sorted(out_dir.rglob("*")):
+                if not item.is_file() or _has_ancestor_link_or_junction(item, root):
+                    continue
+                if scanned_out >= max_out_files:
+                    skipped_cap += 1
+                    continue
+                scanned_out += 1
+                rel = item.relative_to(root).as_posix()
+                suf = item.suffix.lower()
+                if suf == ".xlsx":
+                    x_errs = _scan_xlsx_formula_errors(item)
+                    if x_errs:
+                        issues.append(f"{rel}: Excel formula error(s): {', '.join(x_errs[:5])}")
+                elif suf in (".md", ".txt", ".csv", ".json", ".html"):
+                    try:
+                        fsize = item.stat().st_size
+                    except OSError:
+                        fsize = 0
+                    if fsize > max_out_bytes:
+                        notes.append(f"{rel}: truncated scan at {max_out_bytes} of {fsize} bytes")
+                    txt = _read_text_bounded(item, max_bytes=max_out_bytes)
+                    pii_hits = _scan_text_for_pii(txt)
+                    if pii_hits:
+                        issues.append(f"{rel}: unmasked PII detected ({', '.join(pii_hits)})")
+                    ph_hits = [
+                        t for t in PLACEHOLDER_RE.findall(txt) if t not in ("{{PLACEHOLDER}}", "{{PLACEHOLDERS}}")
+                    ]
+                    if ph_hits:
+                        issues.append(f"{rel}: unfilled placeholder(s) ({', '.join(sorted(set(ph_hits))[:5])})")
+            if skipped_cap:
+                notes.append(f"output/: {skipped_cap} file(s) skipped beyond {max_out_files}-file cap")
+    if "coding" in domains:
+        for cfg in (
+            root / "AGENTS.md",
+            root / ".agents" / "ck" / "context.json",
+            root / ".agents" / "templates" / "mcp_config.example.json",
+        ):
+            if cfg.is_file() and not _has_ancestor_link_or_junction(cfg, root):
+                _, secret_hits = _redact_secrets_in_diff(_read_text_bounded(cfg))
+                if secret_hits:
+                    rel_cfg = cfg.relative_to(root).as_posix()
+                    issues.append(f"{rel_cfg}: potential secret pattern(s) ({', '.join(secret_hits)})")
+    if issues:
+        lines = [f"  - {i}" for i in issues[:20]]
+        lines.extend(f"  [Note] {n}" for n in notes[:5])
+        return 1, "\n".join(lines)
+    note_suffix = f" (notes: {'; '.join(notes[:3])})" if notes else ""
+    return 0, f"[DomainCheck PASS] profile='{profile}' (0 issues){note_suffix}"
+
+
 def run_inspect(
     mode: str = "quick",
     tools: Optional[Sequence[str]] = None,
     timeout: int = 240,
     fail_fast: bool = False,
+    domain_check: bool = False,
     json_output: bool = False,
     report: Optional[Path] = None,
     repo_root: Optional[Path] = None,
@@ -3019,6 +4034,24 @@ def run_inspect(
             failed += 1
             if fail_fast:
                 break
+
+    if domain_check and not (fail_fast and failed > 0):
+        t0 = time.monotonic()
+        active_prof = _resolve_active_profile(root)
+        dc_exit, dc_out = _run_domain_check(root, active_prof)
+        dc_status = "PASS" if dc_exit == 0 else "FAIL"
+        results.append(
+            {
+                "name": f"domain_check:{active_prof}",
+                "category": "domain",
+                "status": dc_status,
+                "exit_code": dc_exit,
+                "duration_sec": round(time.monotonic() - t0, 3),
+                "tail_output": dc_out,
+            }
+        )
+        if dc_status != "PASS":
+            failed += 1
 
     wf_info = _load_workflow_version(root)
     summary: Dict[str, Any] = {
@@ -3108,6 +4141,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ins.add_argument("--timeout", type=int, default=240, help="Per-gate timeout in seconds (default: 240)")
     ins.add_argument("--fail-fast", action="store_true", help="Stop immediately on first failing gate")
+    ins.add_argument(
+        "--domain-check",
+        action="store_true",
+        help="Run optional pure-stdlib domain QA gate (Asset Manifest, PII/Excel errors in output/, or secret screening)",
+    )
     ins.add_argument("--json", action="store_true", dest="json_output", help="Output JSON report to stdout")
     ins.add_argument("--report", default=None, help="Optional output path to save JSON report")
     ins.add_argument("--repo-root", default=None, help="Override repository root")
@@ -3148,6 +4186,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="Relative source directory to protect with Pre-Action Backup (e.g., src/ or app/)",
     )
     su.add_argument(
+        "--protect-dir",
+        dest="protect_dirs",
+        action="append",
+        default=[],
+        help="Additional relative directory to protect with Pre-Action Backup (repeatable, e.g., --protect-dir scenes/ --protect-dir assets/)",
+    )
+    su.add_argument("--dry-run", action="store_true", help="Preview setup changes without modifying files")
+    su.add_argument(
         "--auto-preset",
         choices=tuple(AUTO_FEATURE_PRESETS.keys()),
         default=None,
@@ -3182,12 +4228,29 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = subparsers.add_parser(
         "scan-project",
-        help="Analyze an existing project (nature, name, objective, tech stack, key directories, commands) and optionally populate workflow placeholders (--apply)",
+        help="Analyze an existing project (nature, name, objective, tech stack, key directories, commands, Environment Preflight) and optionally populate workflow placeholders (--apply)",
     )
     sp.add_argument("--apply", action="store_true", help="Populate detected placeholders in workflow files (creates Pre-Action Backup first)")
+    sp.add_argument("--profile", choices=VALID_WORKFLOW_PROFILES, default=None, help="Override profile used for Environment Preflight")
+    sp.add_argument(
+        "--exclude",
+        dest="exclude_dirs",
+        action="append",
+        default=[],
+        help="Additional top-level or nested directory name to exclude from scan (repeatable)",
+    )
     sp.add_argument("--json", action="store_true", dest="json_output", help="Output scan results as JSON")
     sp.add_argument("--no-backup", action="store_true", help="Skip Pre-Action Backup when using --apply")
     sp.add_argument("--repo-root", default=None, help="Override repository root")
+
+    pf = subparsers.add_parser(
+        "preflight",
+        help="Run Read-Only Environment Preflight checking recommended tools/packages for the active or specified workflow profile",
+    )
+    pf.add_argument("--profile", choices=VALID_WORKFLOW_PROFILES, default=None, help="Override workflow profile to check")
+    pf.add_argument("--python", dest="python_exe", default=None, help="Optional project Python executable path for venv detection")
+    pf.add_argument("--json", action="store_true", dest="json_output", help="Output preflight report as JSON")
+    pf.add_argument("--repo-root", default=None, help="Override repository root")
 
     sl = subparsers.add_parser("set-language", help="Configure chat/artifacts language for first-time setup")
     sl.add_argument("--lang", required=True, help="Preferred user chat & artifacts language (e.g., English, Thai)")
@@ -3197,7 +4260,8 @@ def build_parser() -> argparse.ArgumentParser:
     cp = subparsers.add_parser("check-placeholders", help="List remaining {{PLACEHOLDERS}} in workflow files")
     cp.add_argument("--fail-on-found", action="store_true", help="Exit 1 if unfilled placeholders remain")
     cp.add_argument("--guide", action="store_true", help="Show plain-language description and example for each placeholder")
-    cp.add_argument("--active-only", action="store_true", help="Exclude optional MCP/hook extras from scan")
+    cp.add_argument("--active-only", action="store_true", help="Exclude optional MCP/hook extras and profile-optional tokens from scan")
+    cp.add_argument("--profile", choices=VALID_WORKFLOW_PROFILES, default=None, help="Override workflow profile for optional filtering/examples")
     cp.add_argument("--json", action="store_true", dest="json_output", help="Output remaining placeholders as JSON")
     cp.add_argument("--repo-root", default=None, help="Override repository root")
 
@@ -3673,6 +4737,9 @@ LEARNING_SECRET_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = (
     ("github_token", re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b")),
     ("github_pat", re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b")),
     ("gitlab_pat", re.compile(r"\bglpat-[A-Za-z0-9_-]{16,}\b")),
+    ("npm_token", re.compile(r"\bnpm_[A-Za-z0-9]{20,}\b")),
+    ("pypi_token", re.compile(r"\bpypi-[A-Za-z0-9_-]{20,}\b")),
+    ("sendgrid_key", re.compile(r"\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\b")),
     ("huggingface_token", re.compile(r"\bhf_[A-Za-z0-9]{20,}\b")),
     ("google_oauth_token", re.compile(r"\bya29\.[0-9A-Za-z_-]{20,}\b")),
     ("slack_token", re.compile(r"\bxox[baprs]-[0-9A-Za-z-]{10,}\b")),
@@ -4935,6 +6002,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             tools=args.tool,
             timeout=args.timeout,
             fail_fast=args.fail_fast,
+            domain_check=args.domain_check,
             json_output=args.json_output,
             report=Path(args.report) if args.report else None,
             repo_root=root,
@@ -4972,6 +6040,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             profile=args.profile,
             save_diff=save_diff_flag,
             src_dir=args.src_dir,
+            protect_dirs=args.protect_dirs,
             auto_preset=args.auto_preset,
             auto_features=auto_overrides if any(v is not None for v in auto_overrides.values()) else None,
             swarm_pool=args.swarm_pool,
@@ -4979,6 +6048,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             swarm_min_files=args.swarm_min_files,
             swarm_min_streams=args.swarm_min_streams,
             swarm_min_quota=args.swarm_min_quota,
+            dry_run=args.dry_run,
             repo_root=root,
             create_backup=not args.no_backup,
         )
@@ -4988,6 +6058,16 @@ def main(argv: Optional[List[str]] = None) -> int:
             apply=args.apply,
             json_output=args.json_output,
             create_backup=not args.no_backup,
+            profile_override=args.profile,
+            exclude_dirs=args.exclude_dirs,
+            repo_root=root,
+        )
+        return 0
+    if args.command == "preflight":
+        run_preflight(
+            profile=args.profile,
+            python_exe=args.python_exe,
+            json_output=args.json_output,
             repo_root=root,
         )
         return 0
@@ -5001,6 +6081,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             guide=args.guide,
             json_output=args.json_output,
             include_optional=not args.active_only,
+            profile=args.profile,
         )
     if args.command == "set-placeholders":
         parsed_pairs: List[Tuple[str, str]] = []

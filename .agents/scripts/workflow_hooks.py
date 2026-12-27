@@ -366,13 +366,24 @@ def _is_blocked_git_branch_cmd(norm_seg: str) -> bool:
     return False
 
 
+def _is_context_json_corrupt(repo_root: Path) -> bool:
+    ck_path = repo_root / ".agents" / "ck" / "context.json"
+    if not ck_path.is_file() or _is_junction_or_symlink(ck_path) or _is_junction_or_symlink(ck_path.parent):
+        return False
+    try:
+        loaded = json.loads(ck_path.read_text(encoding="utf-8"))
+        return not isinstance(loaded, dict)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return True
+
+
 def _configured_protected_prefixes(repo_root: Path) -> Tuple[str, ...]:
     ck_path = repo_root / ".agents" / "ck" / "context.json"
     if not ck_path.is_file() or _is_junction_or_symlink(ck_path) or _is_junction_or_symlink(ck_path.parent):
         return ()
     try:
         loaded = json.loads(ck_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return ()
     raw_list = loaded.get("protected_prefixes") if isinstance(loaded, dict) else None
     if not isinstance(raw_list, list):
@@ -584,6 +595,26 @@ OPTIONAL_PLACEHOLDER_NAMES = {
     "MCP_STDIO_COMMAND",
     "MCP_HTTP_URL",
 }
+PROFILE_OPTIONAL_PLACEHOLDER_NAMES = {
+    "coding": set(),
+    "all-in-one": set(),
+    "visual-video": {
+        "INSTALL_COMMAND",
+        "RUN_COMMAND",
+        "BUILD_COMMAND",
+        "TEST_COMMAND",
+        "LINT_COMMAND",
+        "TEST_DIR",
+        "NAMING_CONVENTIONS",
+    },
+    "docs-data": {
+        "RUN_COMMAND",
+        "BUILD_COMMAND",
+        "LINT_COMMAND",
+        "TEST_DIR",
+        "NAMING_CONVENTIONS",
+    },
+}
 DATE_ISO_RE = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
 MD_LINK_LABEL_RE = re.compile(r"\[([^\]]+)\]")
 RESOLVED_BUG_MARKERS = (
@@ -634,6 +665,19 @@ _META_LANG_DOC_RE = re.compile(
 
 
 def _find_remaining_active_placeholders(repo_root: Path) -> List[str]:
+    active_profile = "coding"
+    ck_path = repo_root / ".agents" / "ck" / "context.json"
+    if ck_path.is_file() and not _is_link_or_junction(ck_path, repo_root):
+        try:
+            ck_data = json.loads(ck_path.read_text(encoding="utf-8"))
+            if isinstance(ck_data, dict):
+                raw_prof = ck_data.get("workflow_profile")
+                if isinstance(raw_prof, str) and raw_prof.strip().lower() in PROFILE_OPTIONAL_PLACEHOLDER_NAMES:
+                    active_profile = raw_prof.strip().lower()
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            pass
+    optional_names = OPTIONAL_PLACEHOLDER_NAMES | PROFILE_OPTIONAL_PLACEHOLDER_NAMES.get(active_profile, set())
+
     targets: List[Path] = []
     agents_md = repo_root / "AGENTS.md"
     if agents_md.is_file() and not _is_link_or_junction(agents_md, repo_root):
@@ -643,6 +687,7 @@ def _find_remaining_active_placeholders(repo_root: Path) -> List[str]:
         (repo_root / ".agents" / "agents", "*.md"),
         (repo_root / ".agents" / "skills", "*/SKILL.md"),
         (repo_root / ".agents" / "workflows", "*"),
+        (repo_root / ".agents" / "templates", "*.json"),
     ):
         if folder.is_dir() and not _is_link_or_junction(folder, repo_root):
             for p in sorted(folder.glob(pattern)):
@@ -667,7 +712,7 @@ def _find_remaining_active_placeholders(repo_root: Path) -> List[str]:
                 bare = token[2:-2]
                 if bare in ("PLACEHOLDER", "PLACEHOLDERS"):
                     continue
-                if bare in OPTIONAL_PLACEHOLDER_NAMES:
+                if bare in optional_names:
                     continue
                 found.add(token)
     return sorted(found)
@@ -1251,13 +1296,22 @@ def handle_session_start(
 
     ck_path = root / ".agents" / "ck" / "context.json"
     ck: Dict[str, Any] = {}
+    corrupt_context = False
     if ck_path.is_file() and not _is_junction_or_symlink(ck_path) and not _is_junction_or_symlink(ck_path.parent):
         try:
             loaded = json.loads(ck_path.read_text(encoding="utf-8"))
             if isinstance(loaded, dict):
                 ck = loaded
-        except (OSError, json.JSONDecodeError):
+            else:
+                corrupt_context = True
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
             ck = {}
+            corrupt_context = True
+    if corrupt_context:
+        parts.append(
+            "[Corrupt Context Warning] .agents/ck/context.json is corrupted or invalid JSON. "
+            "Do not blindly overwrite it; inspect and restore it from backup/ or rebuild context truthfully."
+        )
 
     if not needs_first_time_setup and ck.get("post_upgrade_placeholders_pending") is True:
         remaining_ph = _find_remaining_active_placeholders(root)
@@ -1339,6 +1393,20 @@ def handle_session_start(
 
 
 def _check_context_json_tampering(tool_name: str, args: Dict[str, Any], root: Path) -> Optional[str]:
+    ck_path = root / ".agents" / "ck" / "context.json"
+    if ck_path.is_file() and not _is_junction_or_symlink(ck_path) and not _is_junction_or_symlink(ck_path.parent):
+        try:
+            parsed_ck = json.loads(ck_path.read_text(encoding="utf-8"))
+            if not isinstance(parsed_ck, dict):
+                return (
+                    "Blocked: .agents/ck/context.json is corrupted (non-object JSON). "
+                    "Restore from backup/ or repair via workflow_ops.py instead of raw overwrite."
+                )
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            return (
+                "Blocked: .agents/ck/context.json is corrupted or unreadable JSON. "
+                "Restore from backup/ or repair via workflow_ops.py instead of raw overwrite."
+            )
     existing_prefixes = [
         p.strip()
         for p in _configured_protected_prefixes(root)
@@ -1347,7 +1415,6 @@ def _check_context_json_tampering(tool_name: str, args: Dict[str, Any], root: Pa
     if not existing_prefixes:
         return None
     req_set = {_norm_case(_canonicalize_prefix(p)) for p in existing_prefixes if _canonicalize_prefix(p)}
-    ck_path = root / ".agents" / "ck" / "context.json"
 
     def _preserves_prefixes(data: Any) -> bool:
         if not isinstance(data, dict):
@@ -1623,9 +1690,31 @@ def _check_ops_cli_flag_abuse(inspect_cmd: str, repo_root: Path) -> Optional[Tup
             is_out_flag = flag_low in ("--output", "--report") or (
                 flag_low.startswith("--") and len(flag_low) >= 5 and ("--output".startswith(flag_low) or "--report".startswith(flag_low))
             )
+            is_dest_flag = flag_low == "--dest"
             is_root_flag = flag_low == "--repo-root" or (
                 flag_low.startswith("--repo") and "--repo-root".startswith(flag_low)
             )
+            if is_dest_flag and val:
+                raw_v = val.strip().replace("\\", "/")
+                cand = Path(raw_v).expanduser()
+                try:
+                    resolved = (cand if cand.is_absolute() else root / cand).resolve()
+                    rel = resolved.relative_to(root).as_posix()
+                except (OSError, ValueError, RuntimeError):
+                    rel = ""
+                if rel:
+                    rel_cmp = _norm_case(rel)
+                    if (
+                        rel_cmp in {_norm_case(p) for p in ("AGENTS.md", ".agents/hooks.json", ".agents/version.json")}
+                        or any(
+                            rel_cmp == _norm_case(p.rstrip("/")) or rel_cmp.startswith(_norm_case(p))
+                            for p in (".agents/", "backup/", "Ref/", "artifacts/")
+                        )
+                    ):
+                        return (
+                            "protected_shell_mutation",
+                            f"Blocked: --dest cannot target protected repository path ({rel}).",
+                        )
             if is_out_flag and val:
                 raw_v = val.strip().replace("\\", "/")
                 after_drv = raw_v[2:] if re.match(r"^[A-Za-z]:", raw_v) else raw_v
@@ -1682,7 +1771,11 @@ def _check_ops_cli_flag_abuse(inspect_cmd: str, repo_root: Path) -> Optional[Tup
 def _check_variable_or_script_bypass(inspect_cmd: str) -> Optional[Tuple[str, str]]:
     has_var_or_script = bool(
         re.search(r"\$[A-Za-z_]|%[A-Za-z_]+%|[A-Za-z_][A-Za-z0-9_]*\s*=\s*['\"]", inspect_cmd)
-        or re.search(r"\b(?:py|python|python3|node|powershell|pwsh)(?:\.exe)?\b[^\n]*\s-(?:c|e|command)\b", inspect_cmd, re.IGNORECASE)
+        or re.search(
+            r"\b(?:py|python|python3|node|bun|deno|perl|ruby|php|powershell|pwsh)(?:\.exe)?\b[^\n]*\s(?:-(?:c|e|r|command|file)|eval)\b",
+            inspect_cmd,
+            re.IGNORECASE,
+        )
     )
     if not has_var_or_script:
         return None
@@ -1706,7 +1799,7 @@ def _check_variable_or_script_bypass(inspect_cmd: str) -> Optional[Tuple[str, st
         r"(?:['\"](?:[^'\"]*[\\/])?(?:AGENTS\.md|\.agents(?:[\\/](?:rules|agents|skills|scripts|workflows|templates)(?:[\\/][^'\"]*)?|[\\/]*)|backup(?:[\\/][^'\"]*)?)['\"]"
         r"|\bAGENTS\.md\b"
         r"|\.agents(?:[\\/](?:rules|agents|skills|scripts|workflows|templates))?[\\/]*(?=$|[\s'\";|&):])"
-        r"|\bbackup(?:[\\/]|$|\s|['\":]))",
+        r"|\bbackup(?:[\\/]|$|\s|['\":;|&)]))",
         inspect_cmd,
         re.IGNORECASE,
     ):
@@ -1714,7 +1807,14 @@ def _check_variable_or_script_bypass(inspect_cmd: str) -> Optional[Tuple[str, st
             "protected_shell_mutation",
             "Blocked: Direct shell/script mutation or deletion of protected workflow/backup paths is prohibited.",
         )
-    if re.search(r"(?<![A-Za-z0-9_-])ref(?=$|[\\/*'\".,;|\s):])", inspect_cmd, re.IGNORECASE):
+    if re.search(
+        r"(?:['\"](?:[^'\"]*[\\/])?ref[\\/][^'\"]*['\"]"
+        r"|(?<![A-Za-z0-9_-])ref[\\/]"
+        r"|\b(?:open|path|rmtree|unlink)\s*\(\s*['\"](?:[^'\"]*[\\/])?ref(?:[\\/][^'\"]*)?['\"]"
+        r"|\b(?:get-item|get-childitem|remove-item|rename-item|move-item|copy-item|set-location|cd|dir|ls|rm|del|rmdir|rd|mv|cp)\b[^\n;|&()]{0,60}(?<![A-Za-z0-9_-])ref(?=$|[\s'\"\\/;)|&]))",
+        inspect_cmd,
+        re.IGNORECASE,
+    ):
         return (
             "ref_protection",
             "Blocked: Automatic deletion or mutation under Ref/ is prohibited.",
@@ -1771,6 +1871,12 @@ def handle_pre_tool(
             tamper_reason = _check_context_json_tampering(tool_name, args, root)
             if tamper_reason is not None:
                 return _deny("protected_config_tampering", tamper_reason)
+        if _is_context_json_corrupt(root) and not _norm_case(rel_path).startswith(_norm_case("artifacts/")):
+            return _deny(
+                "protected_config_tampering",
+                "Fail-closed PreToolUse: .agents/ck/context.json is corrupted so protected_prefixes cannot be verified. "
+                "Restore or repair .agents/ck/context.json before editing workspace files.",
+            )
         effective_custom = tuple(custom_prefixes) + _configured_protected_prefixes(root)
         if not _is_protected_path(rel_path, custom_prefixes=effective_custom):
             return {"decision": "allow"}

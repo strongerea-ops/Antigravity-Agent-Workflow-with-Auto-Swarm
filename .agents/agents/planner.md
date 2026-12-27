@@ -33,7 +33,7 @@ For every non-trivial task, write a concise blueprint under `artifacts/blueprint
 1. **Primary Goal:** 1 clear sentence.
 2. **Conflict & Redundancy Pre-Check:** Verify configs, schemas, data flow, and cross-references before proposing changes.
 3. **Target Files & Ordered Steps (`U1, U2...`):** Exact files to create/modify, with explicit **Input** and expected **Output** for each step (never renumber existing `U-IDs`).
-4. **Acceptance Criteria & Test Cases (for `@verifier`):** `3–5` measurable pass/fail checks covering normal and edge cases.
+4. **Acceptance Criteria & Test Cases (for `@verifier`):** `3–5` measurable pass/fail checks covering normal and edge cases (include backward-compatibility & down-migration checks for DB/API schema changes, and measurable before/after benchmark metrics for performance tasks).
 5. **Rollback & Considered-and-Not-Built:** Clean undo plan and skipped overengineering.
 
 ### 3. Handover Contract to `@lead`

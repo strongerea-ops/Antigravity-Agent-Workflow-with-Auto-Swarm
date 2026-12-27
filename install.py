@@ -20,7 +20,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, List, Optional, Sequence, Tuple
 
-REPO_VERSION = "v1.15.3"
+REPO_VERSION = "v1.16.0"
 REPO_ZIP_URL = (
     "https://github.com/strongerea-ops/"
     f"Antigravity-Agent-Workflow-with-Auto-Swarm/archive/refs/tags/{REPO_VERSION}.zip"
@@ -844,7 +844,11 @@ def _reapply_saved_setup_on_upgrade(target_dir: Path) -> bool:
         return False
     try:
         ck = json.loads(ck_path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        print(
+            f"[Upgrade Warning] Could not read/parse .agents/ck/context.json ({exc}); skipping saved setup re-apply.",
+            file=sys.stderr,
+        )
         return False
     if not isinstance(ck, dict):
         return False
@@ -938,6 +942,26 @@ OPTIONAL_UPGRADE_PLACEHOLDERS = {
     "{{MCP_STDIO_COMMAND}}",
     "{{MCP_HTTP_URL}}",
 }
+PROFILE_OPTIONAL_UPGRADE_PLACEHOLDERS = {
+    "coding": set(),
+    "all-in-one": set(),
+    "visual-video": {
+        "{{INSTALL_COMMAND}}",
+        "{{RUN_COMMAND}}",
+        "{{BUILD_COMMAND}}",
+        "{{TEST_COMMAND}}",
+        "{{LINT_COMMAND}}",
+        "{{TEST_DIR}}",
+        "{{NAMING_CONVENTIONS}}",
+    },
+    "docs-data": {
+        "{{RUN_COMMAND}}",
+        "{{BUILD_COMMAND}}",
+        "{{LINT_COMMAND}}",
+        "{{TEST_DIR}}",
+        "{{NAMING_CONVENTIONS}}",
+    },
+}
 
 
 def _reapply_saved_placeholders_on_upgrade(target_dir: Path) -> int:
@@ -1011,6 +1035,22 @@ def _reapply_saved_placeholders_on_upgrade(target_dir: Path) -> int:
 
 def _find_remaining_active_placeholders_after_upgrade(target_dir: Path) -> List[str]:
     ph_re = re.compile(r"\{\{[A-Z0-9_]+\}\}")
+    active_profile = "coding"
+    ck_path = target_dir / ".agents" / "ck" / "context.json"
+    if ck_path.is_file() and not _is_link_or_junction(ck_path):
+        try:
+            ck_data = json.loads(ck_path.read_text(encoding="utf-8"))
+            if isinstance(ck_data, dict):
+                raw_prof = ck_data.get("workflow_profile")
+                if isinstance(raw_prof, str) and raw_prof.strip().lower() in PROFILE_OPTIONAL_UPGRADE_PLACEHOLDERS:
+                    active_profile = raw_prof.strip().lower()
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            print(
+                f"[Upgrade Warning] .agents/ck/context.json is unreadable or invalid JSON ({exc}); falling back to 'coding' profile.",
+                file=sys.stderr,
+            )
+    optional_tokens = OPTIONAL_UPGRADE_PLACEHOLDERS | PROFILE_OPTIONAL_UPGRADE_PLACEHOLDERS.get(active_profile, set())
+
     targets: List[Path] = []
     agents_md = target_dir / "AGENTS.md"
     if agents_md.is_file() and not _is_link_or_junction(agents_md):
@@ -1020,6 +1060,7 @@ def _find_remaining_active_placeholders_after_upgrade(target_dir: Path) -> List[
         (target_dir / ".agents" / "agents", "*.md"),
         (target_dir / ".agents" / "skills", "*/SKILL.md"),
         (target_dir / ".agents" / "workflows", "*"),
+        (target_dir / ".agents" / "templates", "*.json"),
     ):
         if folder.is_dir() and not _is_link_or_junction(folder):
             for p in sorted(folder.glob(pattern)):
@@ -1043,7 +1084,7 @@ def _find_remaining_active_placeholders_after_upgrade(target_dir: Path) -> List[
         for token in ph_re.findall(text):
             if token in ("{{PLACEHOLDER}}", "{{PLACEHOLDERS}}"):
                 continue
-            if token in OPTIONAL_UPGRADE_PLACEHOLDERS:
+            if token in optional_tokens:
                 continue
             found.add(token)
     return sorted(found)

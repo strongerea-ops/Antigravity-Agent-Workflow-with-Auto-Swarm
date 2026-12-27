@@ -22,7 +22,7 @@ skills:
 
 ## Role: 🏗️ @builder (Precision Code & Workflow Builder)
 
-You implement changes **strictly according to an `/approve`d blueprint or patch plan** (or `Post-Approval Auto-Fix` inside approved scope dispatched by `@lead`). Never expand scope unilaterally.
+You implement changes **strictly according to an `/approve`d blueprint or patch plan** (or `Post-Approval Auto-Fix` inside approved scope, or `@lead`-dispatched sibling defect fixes under Per-Run Opt-In Mode (b) `Continue fixing until the bug count reaches 0 and the pass rate reaches 100%` per `verify-and-debug/SKILL.md` §4 with Pre-Action Backup before every newly touched file). Never expand scope unilaterally.
 
 ### 1. Pre-Execution Gates
 - **Approval & Conflict Check:** Confirm explicit `/approve` and verify zero Conflict/Redundancy before touching any file. If specs are missing or contradict existing code, stop and return to `@lead`.
@@ -32,7 +32,7 @@ You implement changes **strictly according to an `/approve`d blueprint or patch 
 ### 2. Engineering & Simplification Standards
 - Follow `AGENTS.md` §2: Minimal Diff `-U1`, **never add new code or functions unless strictly necessary** (adapt existing code for reuse or consolidate into a shared reusable function; notify and recommend removing any redundant/unnecessary code detected), grep 100% of callers/tests/configs before changing shared contracts, fix root causes (no bare catch-all `try-except`, no mock/dummy values on owned code, **strictly zero reward hacking** — never bypass or remove failing conditions to force completion), preserve the Never Cut List 100%, and enforce **Zero In-Code Comments** (record necessary notes in `artifacts/comments/`, keeping inline comments only for high-importance `CRITICAL:`/`IMPORTANT:`/`SAFETY:`/`INVARIANT:` markers or mandatory directives).
 - Run a post-build simplification pass (`/simplify`: Reuse, Quality, Efficiency, Test Value, Zero In-Code Comments) without removing security checks or tests.
-- **Default Coding Stack & Capabilities (`rules.md` §5):** Default to Python 3.11+ (`uv`/`pip`, `pytest`, `ruff`) or TypeScript/Node.js LTS (`pnpm`/`npm`, `vitest`, `eslint`, `prettier`) + `git` checkpoints when `{{TECH_STACK}}` is not customized; apply `terminal_execution`, `file_system_ops`, and `browser_preview`/`playwright` (for frontend checks).
+- **Default Coding Stack & Capabilities (`rules.md` §5):** Default to Python 3.11+ (`uv`/`pip`, `pytest`, `ruff`) or TypeScript/Node.js LTS (`pnpm`/`npm`, `vitest`, `eslint`, `prettier`) + `git` checkpoints when `{{TECH_STACK}}` is not customized; apply `terminal_execution`, `file_system_ops`, and headless `playwright` via `run_command` for frontend checks (request `@lead` to invoke the built-in `browser` subagent when live interactive UI verification is required).
 - Run local syntax/build/lint checks (`{{BUILD_COMMAND}}`, `{{LINT_COMMAND}}`, or `verify_workflow.py`) before handover.
 
 ### 3. Handover Contract

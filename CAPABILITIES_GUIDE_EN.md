@@ -1,6 +1,6 @@
 # Capabilities & Features Guide (Easy-to-Understand Overview)
 
-> **For:** `Antigravity Agent Workflow with Auto-Swarm` (`portable-agent-workflow` `v1.15.3`)  
+> **For:** `Antigravity Agent Workflow with Auto-Swarm` (`portable-agent-workflow` `v1.16.0`)  
 > **Last Updated:** 2026-12-27  
 > **Related Docs:** [AGENTS.md](./AGENTS.md) | [QUICK_GUIDE_EN.md](./QUICK_GUIDE_EN.md) | [MANUAL_EN.md](./MANUAL_EN.md)
 
@@ -64,7 +64,7 @@
 | **2. Research & Discovery** | `@researcher` | Fast, read-only exploration of code, docs, trends, or raw data with minimal token cost |
 | **3. Strategy, Planning & Workflow Design** | `@planner` | Breaks down fuzzy goals via `/grill-me`, turns rough plans into `/plan`, builds Input/Output checklists, blueprints (`U-IDs`), and ADRs |
 | **4. Development & Creation** | `@builder` | Backs up before editing, builds code/scripts/prompts/Python-verified reports, follows Reuse-First, Minimal Diff, and `/simplify` |
-| **5. QA, Testing & Quality Control** | `@verifier` | Read-only verification: runs real tests, visual/video continuity checks, Python fact-checks, optional Sibling Re-check, and 3-failure escalation |
+| **5. QA, Testing & Quality Control** | `@verifier` | Read-only verification: runs real tests, visual/video continuity checks, Python fact-checks, 2-step optional Sibling Re-check (gated by `auto_sibling_recheck`: `Perform standard verification` OR per-run `Continue fixing until the bug count reaches 0 and the pass rate reaches 100%` with Checkpoint Pause & Scope Guardrails), and 3-failure escalation |
 | **6. Security & AI Governance** | Hooks & Guardrails | Blocks destructive Git actions, prevents auto-deletion of `artifacts/`/`Ref/`, enforces `SHA-256` backups & rollbacks, and applies 9-risk AI safety guardrails |
 | **7. Knowledge Ops & Continuous Learning** | Workflow Ops & `auto-learn` | Maintains Rolling 15 Checkpoints, telemetry (`stats`), User Working Profile, and drafts Rule/Skill proposals from recurring errors for `/approve` |
 
@@ -81,17 +81,20 @@
 
 ### 3.2 Developers & Vibe Coders (`Coding` Profile)
 - Commands: `/vibe`, `/code`, `/simplify`, `/auto-boost`, `/debug`
-- Optional `.diff` saving toggle
-- `scan-project` to analyze and populate existing projects automatically
+- Optional `.diff` saving toggle, dependency audit & secret diff screening, DB/API migration compatibility & performance benchmark gates
+- Live UI verification via `@lead` -> built-in `browser` subagent or headless `playwright` + multimodal screenshot inspection
+- `scan-project` with Read-Only **Environment Preflight** to detect tools & populate existing projects automatically
 - **`Balanced`** preset *(Recommended: `auto_boost` + `auto_fix`)*
 - Configurable Swarm pool (`gemini-first`, `claude-first`, `gemini-only`)
 
 ### 3.3 Visual & Video Creators (`Visual & Video` Profile)
-- Tailors `@planner`, `@builder`, and `@verifier` for script breakdowns, prompt workflows, and continuity checks across visual/video assets
+- Tailors `@planner`, `@builder`, and `@verifier` for script breakdowns, prompt workflows, **Proxy/Draft-First** & batch cost `/approve` gates, **Asset Manifest** continuity tracking, platform UI safe zones, `ffmpeg`/`ffprobe` audio loudness & sync checks, and multimodal `read_file` keyframe/audio QA
+- Profile-aware placeholders (`check-placeholders --active-only`) skip coding-only blanks automatically
 
 ### 3.4 Docs & Data Analysts (`Docs & Data Analysis` Profile)
-- Produces reports and summaries verified with real Python calculations by read-only `@verifier`
-- Read-only `Ref/` folder for low-priority external reference documents (on-demand only)
+- Produces reports and summaries verified with real Python calculations + **Reproducible Audit Trail** (script, row counts, null/rounding rules) and clear **Fact / Assumption / Recommendation** separation
+- Built-in **PII & Data Privacy Guardrail** (masks sensitive columns and prevents huge raw table dumps into chat) plus multimodal `read_file` (`formulas`/`visual`/`page_image`) QA on `.xlsx`/`.pdf`/`.docx`/`.png` deliverables
+- Read-only `Ref/` folder for low-priority external reference documents (on-demand only) and profile-aware placeholders skipping coding-only blanks
 
 ### 3.5 Teams & Large Project Maintainers (`All-in-one` / `Full` Preset)
 - Enables all 5 Auto systems (`auto_swarm`, `auto_boost`, `auto_learn`, `auto_fix`, `auto_sibling_recheck`)
@@ -131,18 +134,18 @@ To get the most accurate and tailored results for your specific professional fie
   - Have `@planner` break scripts and scenes into an Input/Output checklist before generating final assets.
   - Lock style, aspect ratio, color palette, and duration as explicit project constraints.
 - **Best Practices:**
-  - Store style guides and source references in read-only `Ref/` so AI keeps consistency across scenes.
-  - Use `@verifier` for continuity checks (visuals, lighting, colors, and script alignment) before finalizing.
+  - Keep active scripts, scenes, and Asset Manifests in `scenes/` and `assets/` (protected via `--protect-dir`), and store optional external moodboards/style references in read-only `Ref/` (on-demand only) so AI maintains continuity across scenes.
+  - Use `@verifier` for continuity, platform safe-zone, audio loudness, and multimodal keyframe checks (plus `workflow_ops.py inspect --domain-check`) before finalizing.
 
 ### 4.3 Docs & Data Analysis (`Docs & Data Analysis` Profile)
 - **Recommended Tools to Install:** Data and document libraries (e.g., `pandas`, `openpyxl`, `python-docx`, `pypdf`, `matplotlib`) plus charting/table tools for visual verification.
 - **Additional Skills to Acquire / Enable:** Data cleaning, statistical validation, executive summary writing, and data visualization.
 - **Strategic Planning Approach:**
-  - Define data sources, formulas, assumptions, and deliverable formats (tables, charts, executive brief) during `/plan`.
-  - Keep raw input data read-only inside `Ref/` and write generated reports to `artifacts/`.
+  - Define data sources, formulas, PII masking rules, assumptions, and deliverable formats (tables, charts, executive brief) during `/plan`.
+  - Keep raw input datasets in `data/` (protected via `--protect-dir`), export final deliverables (`.xlsx`, `.pdf`, `.md`, `.png`) to `output/`, keep planning/audit notes in `artifacts/`, and place optional external specs in read-only `Ref/` (on-demand only).
 - **Best Practices:**
-  - Never rely on mental math from the AI — require `@builder` and `@verifier` to compute and double-check numbers using real Python scripts.
-  - Explicitly document data limits (missing values, sample size) in every report.
+  - Never rely on mental math from the AI — require `@builder` and `@verifier` to compute and double-check numbers using real Python scripts with a **Reproducible Audit Trail** (and run `workflow_ops.py inspect --domain-check` to catch PII leaks or Excel `#REF!`/`#VALUE!` errors).
+  - Explicitly separate **Facts / Assumptions / Recommendations** and document data limits (missing values, sample size) in every report.
 
 ### 4.4 Teams & Multi-Disciplinary Projects (`All-in-one` / `Full` Preset)
 - **Recommended Tools to Install:** The side-pane Context & Quota Pie-Chart plugin (`workflow_ops.py install-context-plugin`) to monitor token usage live, plus external issue/task trackers if collaborating across a team.
