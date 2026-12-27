@@ -1067,16 +1067,65 @@ class TestAutoInstaller(unittest.TestCase):
         with self.assertRaises(ValueError):
             install.download_zip("file:///etc/passwd")
         self.assertRegex(install.REPO_VERSION, r"^v\d+\.\d+\.\d+$")
-        self.assertIn(f"/archive/refs/tags/{install.REPO_VERSION}.zip", install.REPO_ZIP_URL)
+        expected_asset_suffix = (
+            f"/releases/download/{install.REPO_VERSION}/"
+            f"Antigravity-Agent-Workflow-with-Auto-Swarm-{install.REPO_VERSION}.zip"
+        )
+        self.assertTrue(install.REPO_ZIP_URL.endswith(expected_asset_suffix), install.REPO_ZIP_URL)
+        self.assertTrue(
+            install.REPO_SHA256SUMS_URL.endswith(f"/releases/download/{install.REPO_VERSION}/SHA256SUMS.txt"),
+            install.REPO_SHA256SUMS_URL,
+        )
+        self.assertIn(f"/archive/refs/tags/{install.REPO_VERSION}.zip", install.REPO_FALLBACK_TAG_ZIP_URL)
         self.assertNotIn("refs/heads/main.zip", install.REPO_ZIP_URL)
         with self.assertRaises(ValueError):
             install.install_from_zip_bytes(sample_zip, Path(tempfile.gettempdir()), expected_sha256="0" * 64, skip_verify=True)
         good_sha = hashlib.sha256(sample_zip).hexdigest()
+        sums_body = f"{good_sha}  {install.REPO_ARCHIVE_NAME}\n"
+        self.assertEqual(install.parse_sha256sums_text(sums_body), good_sha.lower())
+        self.assertEqual(
+            install.parse_sha256sums_text(f"{good_sha.upper()} *{install.REPO_ARCHIVE_NAME}\n"),
+            good_sha.lower(),
+        )
+        with self.assertRaises(ValueError):
+            install.parse_sha256sums_text(f"{good_sha}  other-file.zip\n")
+        with self.assertRaises(ValueError):
+            install.parse_sha256sums_text(f"not-a-sha  {install.REPO_ARCHIVE_NAME}\n")
+
+        import urllib.error
+        from unittest import mock
+
+        def _fake_fetch_404_then_ok(url: str, timeout: int = 30, max_bytes: int = install.MAX_DOWNLOAD_BYTES) -> bytes:
+            if url == install.REPO_ZIP_URL:
+                raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+            return sample_zip
+
+        with mock.patch.object(install, "_fetch_https_bytes", side_effect=_fake_fetch_404_then_ok):
+            fb_bytes = install.download_zip(
+                install.REPO_ZIP_URL,
+                fallback_url=install.REPO_FALLBACK_TAG_ZIP_URL,
+            )
+            self.assertEqual(fb_bytes, sample_zip)
+            with self.assertRaises(urllib.error.HTTPError):
+                install.download_zip(
+                    install.REPO_ZIP_URL,
+                    expected_sha256=good_sha,
+                    fallback_url=install.REPO_FALLBACK_TAG_ZIP_URL,
+                )
+
         with tempfile.TemporaryDirectory() as tmp2:
             self.assertEqual(
                 install.install_from_zip_bytes(sample_zip, Path(tmp2), expected_sha256=good_sha, skip_verify=True),
                 0,
             )
+            with mock.patch.object(install, "fetch_release_sha256", return_value=good_sha), mock.patch.object(
+                install, "download_zip", return_value=sample_zip
+            ):
+                with self.assertRaises(ValueError):
+                    install.main(["--target", tmp2, "--verify-release", "--url", "https://example.com/custom.zip"])
+                with self.assertRaises(ValueError):
+                    install.main(["--target", tmp2, "--verify-release", "--sha256", "0" * 64])
+            self.assertTrue((TEMPLATE_ROOT / ".gitattributes").is_file())
 
         big_buf = io.BytesIO()
         with zipfile.ZipFile(big_buf, "w") as zf:

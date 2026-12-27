@@ -10,6 +10,15 @@
 
 All notable changes to **Antigravity Agent Workflow with Auto-Swarm** are documented in this file in reverse chronological order.
 
+### [v1.16.2] — 2026-12-27 — Permanent Checksum Alignment (Immutable Release Asset URL, `--verify-release`, CI Checksum Smoke-Test & `.gitattributes` LF Lock)
+
+#### Fixed & Hardened
+- **Immutable Release Asset Alignment (`install.py`):** Pointed default `REPO_ZIP_URL` directly to the deterministic GitHub Release asset (`.../releases/download/v1.16.2/Antigravity-Agent-Workflow-with-Auto-Swarm-v1.16.2.zip`) matching `SHA256SUMS.txt` 100%, added `--verify-release` (fetches `SHA256SUMS.txt` from the matching release for fail-closed SHA-256 verification), and added a safe HTTP 404 fallback to the tag source archive strictly when no checksum verification is requested.
+- **CI End-to-End Checksum Smoke-Test (`.github/workflows/release.yml`):** Updated URL pinning assertions to verify the release asset & `SHA256SUMS.txt` URLs, and added an automated smoke-test step that parses `dist/SHA256SUMS.txt` and runs `install.install_from_zip_bytes(..., expected_sha256=...)` against the built release archive before uploading assets.
+- **Cross-Platform Line Ending Stability (`.gitattributes`, `workflow_ops.py`, `workflow_hooks.py`, `test_workflow_ops_and_hooks.py`):** Added `.gitattributes` enforcing `eol=lf` for code/docs/JSON/YAML and `binary` for images/archives to prevent Windows `LF <-> CRLF` drift from invalidating SHA-256 backup/archive checksums, registered `.gitattributes` in project-scan ignore lists, and added unit tests covering `SHA256SUMS.txt` parsing, `--verify-release` fail-closed guards, and 404 fallback behavior.
+
+---
+
 ### [v1.16.1] — 2026-12-27 — Windows 8.3 Short-Path Fix in `inspect --domain-check`
 
 #### Fixed
@@ -343,6 +352,15 @@ All notable changes to **Antigravity Agent Workflow with Auto-Swarm** are docume
 ## ภาษาไทย
 
 บันทึกการเปลี่ยนแปลงสำคัญทั้งหมดของโปรเจกต์ **Antigravity Agent Workflow with Auto-Swarm** เรียงจากรุ่นล่าสุดลงไปครับ
+
+### [v1.16.2] — 2026-12-27 — แก้ปัญหา Checksum ถาวร (ชี้ Release Asset ตรงกับ `SHA256SUMS.txt`, แฟล็ก `--verify-release`, ด่าน Smoke-Test ใน CI & ล็อก `LF` ด้วย `.gitattributes`)
+
+#### แก้ไขและขันน็อต (Fixed & Hardened)
+- **ชี้แหล่งดาวน์โหลดตรงกับ `SHA256SUMS.txt` (`install.py`):** เปลี่ยน `REPO_ZIP_URL` เริ่มต้นให้ดาวน์โหลดไฟล์ Release Asset ถาวร (`.../releases/download/v1.16.2/Antigravity-Agent-Workflow-with-Auto-Swarm-v1.16.2.zip`) ตรงกับไฟล์ที่ `SHA256SUMS.txt` คำนวณแฮชจริง 100%, เพิ่มแฟล็ก `--verify-release` ดึง `SHA256SUMS.txt` มาตรวจ SHA-256 อัตโนมัติแบบ Fail-Closed, และเพิ่ม fallback เมื่อเจอ HTTP 404 เฉพาะกรณีติดตั้งปกติที่ไม่ได้บังคับตรวจแฮช
+- **เพิ่มด่าน Checksum Smoke-Test ใน CI (`.github/workflows/release.yml`):** อัปเดตการตรวจ URL ของ Release Asset/`SHA256SUMS.txt` และเพิ่มขั้นทดสอบอ่าน `dist/SHA256SUMS.txt` แล้วรันตัวติดตั้งตรวจแฮชกับไฟล์ ZIP จริงลงโฟลเดอร์ชั่วคราวก่อนอัปโหลดขึ้น GitHub Release ทุกรอบ
+- **ล็อกมาตรฐานขึ้นบรรทัดใหม่ `LF` ข้ามแพลตฟอร์ม (`.gitattributes`, `workflow_ops.py`, `workflow_hooks.py`, `test_workflow_ops_and_hooks.py`):** เพิ่ม `.gitattributes` บังคับ `eol=lf` สำหรับโค้ด/เอกสาร/JSON/YAML และ `binary` สำหรับภาพ/ไฟล์บีบอัดเพื่อป้องกัน Windows แปลง `LF <-> CRLF` จนค่า `SHA-256` เพี้ยน, เพิ่ม `.gitattributes` ในรายการยกเว้นของตัวสแกนโปรเจกต์, และเพิ่มชุดทดสอบ Regression ครบทุกเคส
+
+---
 
 ### [v1.16.1] — 2026-12-27 — แพตช์แก้ปัญหา Windows 8.3 Short Path ใน `inspect --domain-check`
 

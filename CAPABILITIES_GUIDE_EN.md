@@ -1,6 +1,6 @@
 # Capabilities & Features Guide (Easy-to-Understand Overview)
 
-> **For:** `Antigravity Agent Workflow with Auto-Swarm` (`portable-agent-workflow` `v1.16.1`)  
+> **For:** `Antigravity Agent Workflow with Auto-Swarm` (`portable-agent-workflow` `v1.16.2`)  
 > **Last Updated:** 2026-12-27  
 > **Related Docs:** [AGENTS.md](./AGENTS.md) | [QUICK_GUIDE_EN.md](./QUICK_GUIDE_EN.md) | [MANUAL_EN.md](./MANUAL_EN.md)
 

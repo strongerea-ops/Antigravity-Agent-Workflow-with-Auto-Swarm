@@ -13,6 +13,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
@@ -20,8 +21,17 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, List, Optional, Sequence, Tuple
 
-REPO_VERSION = "v1.16.1"
+REPO_VERSION = "v1.16.2"
+REPO_ARCHIVE_NAME = f"Antigravity-Agent-Workflow-with-Auto-Swarm-{REPO_VERSION}.zip"
 REPO_ZIP_URL = (
+    "https://github.com/strongerea-ops/"
+    f"Antigravity-Agent-Workflow-with-Auto-Swarm/releases/download/{REPO_VERSION}/{REPO_ARCHIVE_NAME}"
+)
+REPO_SHA256SUMS_URL = (
+    "https://github.com/strongerea-ops/"
+    f"Antigravity-Agent-Workflow-with-Auto-Swarm/releases/download/{REPO_VERSION}/SHA256SUMS.txt"
+)
+REPO_FALLBACK_TAG_ZIP_URL = (
     "https://github.com/strongerea-ops/"
     f"Antigravity-Agent-Workflow-with-Auto-Swarm/archive/refs/tags/{REPO_VERSION}.zip"
 )
@@ -1313,18 +1323,31 @@ class _HttpsOnlyRedirectHandler(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def download_zip(
-    url: str = REPO_ZIP_URL,
-    timeout: int = 30,
-    max_bytes: int = MAX_DOWNLOAD_BYTES,
-    expected_sha256: Optional[str] = None,
-) -> bytes:
+def parse_sha256sums_text(text: str, archive_name: str = REPO_ARCHIVE_NAME) -> str:
+    expected_name = archive_name.strip()
+    if not expected_name:
+        raise ValueError("archive_name must be non-empty.")
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split(None, 1)
+        if len(parts) != 2:
+            continue
+        digest, raw_file = parts[0].strip(), parts[1].strip()
+        if raw_file.startswith("*"):
+            raw_file = raw_file[1:].strip()
+        if raw_file == expected_name:
+            if not SHA256_HEX_RE.match(digest):
+                raise ValueError(f"Invalid SHA-256 format in SHA256SUMS.txt for {expected_name}: {digest!r}")
+            return digest.lower()
+    raise ValueError(f"Archive entry '{expected_name}' not found in SHA256SUMS.txt.")
+
+
+def _fetch_https_bytes(url: str, timeout: int = 30, max_bytes: int = MAX_DOWNLOAD_BYTES) -> bytes:
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme.lower() != "https" or not parsed.netloc:
         raise ValueError(f"Refusing non-HTTPS archive URL: {url}")
-    if expected_sha256 is not None and not SHA256_HEX_RE.match(expected_sha256.strip()):
-        raise ValueError("expected_sha256 must be a valid 64-character hex string.")
-
     opener = urllib.request.build_opener(_HttpsOnlyRedirectHandler())
     req = urllib.request.Request(url, headers={"User-Agent": "Antigravity-Workflow-Installer/1.0"})
     buf = bytearray()
@@ -1339,8 +1362,40 @@ def download_zip(
             buf.extend(chunk)
             if len(buf) > max_bytes:
                 raise ValueError(f"Downloaded archive exceeds size limit ({max_bytes} bytes).")
+    return bytes(buf)
 
-    data = bytes(buf)
+
+def fetch_release_sha256(
+    url: str = REPO_SHA256SUMS_URL,
+    archive_name: str = REPO_ARCHIVE_NAME,
+    timeout: int = 30,
+) -> str:
+    raw = _fetch_https_bytes(url, timeout=timeout, max_bytes=65536)
+    return parse_sha256sums_text(raw.decode("utf-8", errors="strict"), archive_name=archive_name)
+
+
+def download_zip(
+    url: str = REPO_ZIP_URL,
+    timeout: int = 30,
+    max_bytes: int = MAX_DOWNLOAD_BYTES,
+    expected_sha256: Optional[str] = None,
+    fallback_url: Optional[str] = None,
+) -> bytes:
+    if expected_sha256 is not None and not SHA256_HEX_RE.match(expected_sha256.strip()):
+        raise ValueError("expected_sha256 must be a valid 64-character hex string.")
+
+    try:
+        data = _fetch_https_bytes(url, timeout=timeout, max_bytes=max_bytes)
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404 and fallback_url and expected_sha256 is None:
+            print(
+                f"[Installer] Release asset not ready (HTTP 404 at {url}); falling back to tag archive {fallback_url}.",
+                file=sys.stderr,
+            )
+            data = _fetch_https_bytes(fallback_url, timeout=timeout, max_bytes=max_bytes)
+        else:
+            raise
+
     if expected_sha256 is not None:
         actual_sha = hashlib.sha256(data).hexdigest()
         if actual_sha.lower() != expected_sha256.strip().lower():
@@ -1353,8 +1408,13 @@ def main(argv: Optional[List[str]] = None) -> int:
         description="Install Antigravity Agent Workflow directly into a project folder."
     )
     parser.add_argument("--target", default=".", help="Target project folder (default: current directory)")
-    parser.add_argument("--url", default=REPO_ZIP_URL, help="HTTPS archive ZIP URL (pin a tag/commit URL for immutable installs)")
+    parser.add_argument("--url", default=REPO_ZIP_URL, help="HTTPS archive ZIP URL (defaults to immutable GitHub Release asset matching SHA256SUMS.txt)")
     parser.add_argument("--sha256", default=None, help="Optional expected 64-hex SHA-256 checksum for the archive")
+    parser.add_argument(
+        "--verify-release",
+        action="store_true",
+        help="Fetch SHA256SUMS.txt from the matching GitHub Release and enforce fail-closed SHA-256 verification",
+    )
     mode_group = parser.add_mutually_exclusive_group()
     mode_group.add_argument(
         "--upgrade",
@@ -1374,7 +1434,20 @@ def main(argv: Optional[List[str]] = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    is_custom_unverified = args.url != REPO_ZIP_URL and not args.sha256 and not args.allow_unverified_scripts
+    effective_sha256: Optional[str] = args.sha256.strip() if isinstance(args.sha256, str) and args.sha256.strip() else None
+    if args.verify_release:
+        if args.url != REPO_ZIP_URL:
+            raise ValueError(
+                "--verify-release can only be used with the default release archive URL (pass --sha256 with custom --url)."
+            )
+        release_sha = fetch_release_sha256()
+        if effective_sha256 is not None and effective_sha256.lower() != release_sha.lower():
+            raise ValueError(
+                f"Provided --sha256 ({effective_sha256}) does not match release SHA256SUMS.txt ({release_sha})."
+            )
+        effective_sha256 = release_sha
+
+    is_custom_unverified = args.url != REPO_ZIP_URL and not effective_sha256 and not args.allow_unverified_scripts
     if is_custom_unverified and args.upgrade:
         raise ValueError(
             "Refusing --upgrade from custom --url without --sha256 (pass --sha256 or --allow-unverified-scripts)."
@@ -1387,14 +1460,15 @@ def main(argv: Optional[List[str]] = None) -> int:
             file=sys.stderr,
         )
 
-    zip_bytes = download_zip(args.url, expected_sha256=args.sha256)
+    fallback = REPO_FALLBACK_TAG_ZIP_URL if (args.url == REPO_ZIP_URL and effective_sha256 is None) else None
+    zip_bytes = download_zip(args.url, expected_sha256=effective_sha256, fallback_url=fallback)
     return install_from_zip_bytes(
         zip_bytes,
         target_dir=Path(args.target),
         force=args.force,
         upgrade=args.upgrade,
         skip_verify=effective_skip_verify,
-        expected_sha256=args.sha256,
+        expected_sha256=effective_sha256,
     )
 
 

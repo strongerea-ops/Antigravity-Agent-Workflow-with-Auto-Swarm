@@ -1,6 +1,6 @@
 # คู่มือความสามารถและฟีเจอร์ฉบับเข้าใจง่าย (Capabilities & Features Guide)
 
-> **สำหรับ:** `Antigravity Agent Workflow with Auto-Swarm` (`portable-agent-workflow` รุ่น `v1.16.1`)  
+> **สำหรับ:** `Antigravity Agent Workflow with Auto-Swarm` (`portable-agent-workflow` รุ่น `v1.16.2`)  
 > **อัปเดตล่าสุด:** 2026-12-27  
 > **เอกสารที่เกี่ยวข้อง:** [AGENTS.md](./AGENTS.md) | [QUICK_GUIDE_TH.md](./QUICK_GUIDE_TH.md) | [MANUAL_TH.md](./MANUAL_TH.md)
 

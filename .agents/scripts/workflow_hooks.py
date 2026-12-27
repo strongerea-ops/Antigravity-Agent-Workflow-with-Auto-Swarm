@@ -897,6 +897,7 @@ EXISTING_PROJECT_IGNORED_FILES = {
     "CAPABILITIES_GUIDE_TH.md",
     "install.py",
     ".gitignore",
+    ".gitattributes",
     "LICENSE",
 }
 STARTER_KIT_DOC_FILES = {"README.md", "CHANGELOG.md", "CONTRIBUTING.md"}
