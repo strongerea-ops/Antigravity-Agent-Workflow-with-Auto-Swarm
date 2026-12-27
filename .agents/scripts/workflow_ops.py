@@ -3856,6 +3856,7 @@ def _scan_xlsx_formula_errors(xlsx_path: Path) -> List[str]:
 
 
 def _run_domain_check(root: Path, profile: str) -> Tuple[int, str]:
+    root = root.resolve()
     issues: List[str] = []
     notes: List[str] = []
     domains = ("coding", "visual-video", "docs-data") if profile == "all-in-one" else (profile,)

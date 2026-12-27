@@ -10,6 +10,13 @@
 
 All notable changes to **Antigravity Agent Workflow with Auto-Swarm** are documented in this file in reverse chronological order.
 
+### [v1.16.1] — 2026-12-27 — Windows 8.3 Short-Path Fix in `inspect --domain-check`
+
+#### Fixed
+- **Windows 8.3 Short-Path Normalization (`workflow_ops.py`):** Added `root = root.resolve()` at the entry of `_run_domain_check` so resolving `assets/manifest.json` targets against temporary or Windows 8.3 short paths (such as `<TempDir>/RUNNER~1/...` on GitHub Actions `windows-latest`) matches the canonical repo root cleanly without false `path outside repo root` errors.
+
+---
+
 ### [v1.16.0] — 2026-12-27 — Three-Workflow Capability Upgrades, Profile-Aware Placeholders, Environment Preflight & Profile Integrity Guard
 
 #### Added & Changed
@@ -336,6 +343,13 @@ All notable changes to **Antigravity Agent Workflow with Auto-Swarm** are docume
 ## ภาษาไทย
 
 บันทึกการเปลี่ยนแปลงสำคัญทั้งหมดของโปรเจกต์ **Antigravity Agent Workflow with Auto-Swarm** เรียงจากรุ่นล่าสุดลงไปครับ
+
+### [v1.16.1] — 2026-12-27 — แพตช์แก้ปัญหา Windows 8.3 Short Path ใน `inspect --domain-check`
+
+#### แก้ไข (Fixed)
+- **รองรับ Windows 8.3 Short Path (`workflow_ops.py`):** เพิ่ม `root = root.resolve()` ที่ต้นฟังก์ชัน `_run_domain_check` เพื่อให้การตรวจพาธใน `assets/manifest.json` ทำงานถูกต้องบน Windows ที่ใช้ชื่อโฟลเดอร์แบบย่อ 8.3 (เช่น `<TempDir>/RUNNER~1/...` บน GitHub Actions `windows-latest`) โดยไม่เกิด false positive `path outside repo root`
+
+---
 
 ### [v1.16.0] — 2026-12-27 — ยกระดับความสามารถทั้ง 3 เวิร์กโฟลว์, ช่องว่างตั้งค่าตามสายงาน, ตรวจความพร้อมเครื่องมือ และตัวตรวจความสอดคล้องโปรไฟล์
 
