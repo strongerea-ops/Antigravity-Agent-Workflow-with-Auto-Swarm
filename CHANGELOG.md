@@ -10,6 +10,15 @@
 
 All notable changes to **Antigravity Agent Workflow with Auto-Swarm** are documented in this file in reverse chronological order.
 
+### [v1.15.2] — 2026-12-27 — Bilingual Capabilities & Field Guides, Plain-Language Quick Guides & Documentation Hub Refresh
+
+#### Added & Changed
+- **Capabilities & Field Guides (`CAPABILITIES_GUIDE_EN.md`, `CAPABILITIES_GUIDE_TH.md`):** Added comprehensive, easy-to-understand English and Thai guides covering what the workflow can do, how it helps, target audiences, suited task types, competencies organized by job function, features grouped by user type, and field-specific recommendations (tools, complementary skills, strategic planning approaches, and best practices) for `Coding`, `Visual & Video`, `Docs & Data Analysis`, and `All-in-one` projects.
+- **Plain-Language Quick Guides (`QUICK_GUIDE_EN.md`, `QUICK_GUIDE_TH.md`):** Added Section 7 (*"Who Is This For? / Quick Field Tips"*) matching each profile to simple, actionable advice with direct links to the new Capabilities & Field Guides.
+- **Documentation Hub & Manual Cross-Links (`README.md`, `MANUAL_EN.md`, `MANUAL_TH.md`):** Added quick-access links to `CAPABILITIES_GUIDE_EN.md` and `CAPABILITIES_GUIDE_TH.md` in the top navigation bar, Documentation Hub table, and manual headers while retaining all existing technical details intact.
+
+---
+
 ### [v1.15.1] — 2026-12-27 — Backward-Compatibility Patch (`tasks.json` Legacy Safety, Pre-`v1.11.0` `--upgrade` Language Fallback & Ubuntu CI Parity)
 
 #### Fixed & Hardened
@@ -306,6 +315,15 @@ All notable changes to **Antigravity Agent Workflow with Auto-Swarm** are docume
 ## ภาษาไทย
 
 บันทึกการเปลี่ยนแปลงสำคัญทั้งหมดของโปรเจกต์ **Antigravity Agent Workflow with Auto-Swarm** เรียงจากรุ่นล่าสุดลงไปครับ
+
+### [v1.15.2] — 2026-12-27 — คู่มือความสามารถและฟีเจอร์แยกตามสายงาน (EN/TH) และปรับปรุงสารบัญเอกสาร
+
+#### เพิ่มเติมและปรับปรุง
+- **คู่มือความสามารถแยกตามสายงาน (`CAPABILITIES_GUIDE_EN.md`, `CAPABILITIES_GUIDE_TH.md`):** เพิ่มคู่มือฉบับเข้าใจง่ายทั้งภาษาอังกฤษและภาษาไทย ครอบคลุมภาพรวมความสามารถ, ประโยชน์, กลุ่มเป้าหมาย, ประเภทงานที่เหมาะสม, ความสามารถแยกตามสายงาน/บทบาทหน้าที่, ฟีเจอร์แยกตามประเภทผู้ใช้ และคำแนะนำเฉพาะสายงาน (เครื่องมือที่ควรติดตั้ง, สกิลที่ควรเสริม, แนวทางวางแผนเชิงกลยุทธ์ และ Best Practices) สำหรับ `Coding`, `Visual & Video`, `Docs & Data Analysis`, และ `All-in-one`
+- **คู่มือฉบับย่อภาษาง่าย (`QUICK_GUIDE_EN.md`, `QUICK_GUIDE_TH.md`):** เพิ่มหัวข้อที่ 7 *"เหมาะกับใคร & เคล็ดลับเลือกใช้ให้ตรงสายงาน / Who Is This For?"* พร้อมลิงก์เชื่อมต่อไปยังคู่มือความสามารถแยกตามสายงาน
+- **อัปเดตสารบัญเอกสาร (`README.md`, `MANUAL_EN.md`, `MANUAL_TH.md`):** เพิ่มลิงก์เข้าถึง `CAPABILITIES_GUIDE_EN.md` และ `CAPABILITIES_GUIDE_TH.md` ในแถบหัวเรื่อง ตาราง Documentation Hub และส่วนหัวของ `MANUAL` โดยคงรายละเอียดทางเทคนิคเดิมไว้ครบถ้วน
+
+---
 
 ### [v1.15.1] — 2026-12-27 — แพตช์ความเข้ากันได้ย้อนหลัง (กัน `KeyError` ใน `tasks.json` รุ่นเก่า, เติมภาษาอัตโนมัติ `--upgrade` รุ่นก่อน `v1.11.0` & CI Ubuntu)
 

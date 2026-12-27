@@ -20,7 +20,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, List, Optional, Sequence, Tuple
 
-REPO_VERSION = "v1.15.1"
+REPO_VERSION = "v1.15.2"
 REPO_ZIP_URL = (
     "https://github.com/strongerea-ops/"
     f"Antigravity-Agent-Workflow-with-Auto-Swarm/archive/refs/tags/{REPO_VERSION}.zip"

@@ -1,6 +1,6 @@
 # System Manual & Beginner-Friendly Onboarding Guide (English Edition)
 
-> **Quick Guide (3-Minute Beginner Version):** [QUICK_GUIDE_EN.md](./QUICK_GUIDE_EN.md) | **Thai Edition (คู่มือฉบับภาษาไทย):** [MANUAL_TH.md](./MANUAL_TH.md)  
+> **Quick Guide (3-Minute Beginner Version):** [QUICK_GUIDE_EN.md](./QUICK_GUIDE_EN.md) | **Capabilities & Field Guide:** [CAPABILITIES_GUIDE_EN.md](./CAPABILITIES_GUIDE_EN.md) | **Thai Edition (คู่มือฉบับภาษาไทย):** [MANUAL_TH.md](./MANUAL_TH.md)  
 > **Master Rulebook:** [AGENTS.md](./AGENTS.md) | **Task-Based Rules:** [.agents/rules/rules.md](./.agents/rules/rules.md)
 
 ## Table of Contents

@@ -1,6 +1,6 @@
 # คู่มือระบบและการเริ่มต้นใช้งานแบบเข้าใจง่าย (ฉบับภาษาไทย)
 
-> **คู่มือฉบับย่อ (สำหรับคนทั่วไป อ่านจบใน 3 นาที):** [QUICK_GUIDE_TH.md](./QUICK_GUIDE_TH.md) | **ฉบับภาษาอังกฤษ (English Edition):** [MANUAL_EN.md](./MANUAL_EN.md)  
+> **คู่มือฉบับย่อ (สำหรับคนทั่วไป อ่านจบใน 3 นาที):** [QUICK_GUIDE_TH.md](./QUICK_GUIDE_TH.md) | **คู่มือความสามารถแยกตามสายงาน:** [CAPABILITIES_GUIDE_TH.md](./CAPABILITIES_GUIDE_TH.md) | **ฉบับภาษาอังกฤษ (English Edition):** [MANUAL_EN.md](./MANUAL_EN.md)  
 > **คู่มือกฎหลัก:** [AGENTS.md](./AGENTS.md) | **สารบัญกฎแยกตามงาน:** [.agents/rules/rules.md](./.agents/rules/rules.md)
 
 ## สารบัญ

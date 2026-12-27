@@ -4,6 +4,7 @@
 
 > **Language / เลือกภาษา:** [English](#english) | [ภาษาไทย](#ภาษาไทย) | [Changelog / ประวัติการเปลี่ยนแปลง](./CHANGELOG.md) | [Sponsor / สนับสนุนโปรเจกต์](#support-this-project)  
 > **Quick Guides (3-Min Start) / คู่มือฉบับย่อ (เริ่มใน 3 นาที):** [QUICK_GUIDE_EN.md](./QUICK_GUIDE_EN.md) (English) | [QUICK_GUIDE_TH.md](./QUICK_GUIDE_TH.md) (ภาษาไทย)  
+> **Capabilities & Field Guides / คู่มือความสามารถแยกตามสายงาน:** [CAPABILITIES_GUIDE_EN.md](./CAPABILITIES_GUIDE_EN.md) (English) | [CAPABILITIES_GUIDE_TH.md](./CAPABILITIES_GUIDE_TH.md) (ภาษาไทย)  
 > **Complete Manuals / คู่มือฉบับสมบูรณ์:** [MANUAL_EN.md](./MANUAL_EN.md) (English) | [MANUAL_TH.md](./MANUAL_TH.md) (ภาษาไทย)  
 > **Installation / วิธีติดตั้ง:** [1-Minute Auto-Install (English)](#1-minute-auto-install-no-technical-background-needed) | [ติดตั้งอัตโนมัติใน 1 นาที (ภาษาไทย)](#ติดตั้งอัตโนมัติใน-1-นาที-ไม่ต้องมีพื้นฐานเทคนิค)  
 > **Upgrade / วิธีอัปเกรด:** [Safe 1-Minute Upgrade (English)](#safe-1-minute-upgrade-existing-projects) | [อัปเกรดอย่างปลอดภัยใน 1 นาที (ภาษาไทย)](#อัปเกรดเวอร์ชันอย่างปลอดภัยใน-1-นาที-สำหรับโปรเจกต์ที่ติดตั้งไว้แล้ว)
@@ -130,6 +131,8 @@ Run one line inside **your project's main folder** *(note the `-` before `--upgr
 |---|---|---|
 | [QUICK_GUIDE_EN.md](./QUICK_GUIDE_EN.md) | **English** | 3-minute jargon-free starter guide for general audiences (3 steps, 7 shortcuts, 4-color traffic light & FAQ) |
 | [QUICK_GUIDE_TH.md](./QUICK_GUIDE_TH.md) | **Thai** | คู่มือฉบับย่อ 3 นาทีสำหรับคนทั่วไป ไร้ศัพท์เทคนิค (เริ่มใน 3 ขั้น, 7 คำสั่งลัด, ไฟจราจรความจำ & FAQ) |
+| [CAPABILITIES_GUIDE_EN.md](./CAPABILITIES_GUIDE_EN.md) | **English** | Easy-to-understand overview of capabilities by job function, user type & field recommendations |
+| [CAPABILITIES_GUIDE_TH.md](./CAPABILITIES_GUIDE_TH.md) | **Thai** | คู่มือความสามารถและฟีเจอร์แยกตามสายงาน ประเภทผู้ใช้ และคำแนะนำเฉพาะทาง |
 | [MANUAL_EN.md](./MANUAL_EN.md) | **English** | Beginner-friendly complete guide: plain-English glossary, all features, every command, and step-by-step setup |
 | [MANUAL_TH.md](./MANUAL_TH.md) | **Thai** | คู่มือฉบับภาษาไทยอ่านง่าย: คำศัพท์พื้นฐาน, ความสามารถทั้งหมด, คำสั่งทุกตัว, และวิธีเริ่มต้นทีละขั้น |
 | [CHANGELOG.md](./CHANGELOG.md) | **English & Thai** | Complete release history and notable changes in both English and Thai |

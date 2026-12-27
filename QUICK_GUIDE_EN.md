@@ -107,6 +107,20 @@ Very long chats can make any AI slow or forgetful. This workflow watches your ch
 
 ---
 
+## 7. Who Is This For? (Quick Field Tips)
+
+You don't need the exact same setup for every line of work. Pick the profile that matches your job:
+
+- **Beginners & Non-Technical Users:** Start with the **`Minimal`** preset and talk in plain language — no commands to memorize.
+- **Developers (`Coding`):** Use **`Balanced`**, add your real test/lint commands, and keep `.diff` saving on so every edit is easy to review.
+- **Visual & Video Creators (`Visual & Video`):** Put moodboards, style guides, and scripts in `Ref/` so the AI keeps scenes consistent.
+- **Docs & Data Analysts (`Docs & Data Analysis`):** Keep raw files in `Ref/` and let the AI verify all important numbers with real Python scripts.
+- **Teams & Big Projects (`All-in-one`):** Turn on **`Full`** and add the side-pane memory gauge so long projects stay organized.
+
+For recommended tools, bonus skills, and planning tips for each field, see [CAPABILITIES_GUIDE_EN.md](./CAPABILITIES_GUIDE_EN.md).
+
+---
+
 ## Want to Go Deeper?
 
 When you're ready to customize agents, add custom rules, inspect all `30` project settings, or learn advanced CLI tools, open the full manual:
