@@ -18,7 +18,12 @@ Commands:
   check-placeholders  Scan workflow templates for remaining {{PLACEHOLDER}} tokens (profile-aware --active-only & --profile)
   set-placeholders    Safely fill one or more {{PLACEHOLDER}} tokens across workflow files
   task                Add, update, list, or complete cross-session tasks (.agents/ck/tasks.json)
-  learn               Bounded recursive self-improvement CLI (.agents/ck/learning_memory.json)
+  learn               Evolutionary learning & recall CLI (.agents/ck/learning_memory.json v1.2.0)
+  bug                 Structured Bug Ledger CLI (.agents/ck/bugs.json + artifacts/bug-reports/README.md)
+  check-command       Classify shell command risk (Red/Amber/Green) with 4-part plain guidance
+  check-swarm         Evaluate Tier 2 Auto-Swarm criteria (auto_swarm, swarm_criteria, swarm_pool)
+  audit-diff          Anti-Quick-Fix diff gate scanning 5 shortcut/weakening anti-patterns
+  suggest-tools       Recommend and check tools across 4 layers (CLI/local helpers, Harness, Preflight stack, Plugins/MCP)
   adr                 Record an Architecture Decision Record (ADR-NNN) in artifacts/project-memory/
   stats               Show quantitative workflow telemetry (tasks, bugs, confessions, backups, ADR, learning, context)
   context-usage       Report 4-level context memory usage from transcript.jsonl
@@ -47,9 +52,28 @@ import xml.etree.ElementTree as ET
 import zipfile
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple, Union
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+_SCRIPT_DIR = Path(__file__).resolve().parent
+
+
+def _import_workflow_learning() -> Any:
+    sdir = str(_SCRIPT_DIR)
+    if sdir not in sys.path:
+        sys.path.insert(0, sdir)
+    import workflow_learning
+
+    return workflow_learning
+
+
+def _import_workflow_risk() -> Any:
+    sdir = str(_SCRIPT_DIR)
+    if sdir not in sys.path:
+        sys.path.insert(0, sdir)
+    import workflow_risk
+
+    return workflow_risk
 MAX_CHECKPOINTS = 15
 BACKUP_MAX_RETENTION_DAYS = 30
 SIBLING_RECHECK_FILE_THRESHOLD = 11
@@ -60,11 +84,14 @@ ALLOWED_INSPECT_SCRIPT_ROOTS: Tuple[Tuple[str, ...], ...] = (
     (".agents", "scripts"),
 )
 VALID_WORKFLOW_PROFILES: Tuple[str, ...] = ("coding", "visual-video", "docs-data", "all-in-one")
+VALID_AMBER_POLICIES: Tuple[str, ...] = ("ask", "force_ask", "off")
+DEFAULT_AMBER_POLICY = "ask"
 PERSISTENT_CONTEXT_KEYS: Tuple[str, ...] = (
     "chat_language",
     "workflow_profile",
     "save_diff",
     "auto_features",
+    "amber_policy",
     "swarm_pool",
     "swarm_criteria",
     "setup_completed",
@@ -380,6 +407,7 @@ IGNORED_SCAN_DIRS = {
     ".agents",
     "artifacts",
     "backup",
+    "manual",
     "ref",
     "node_modules",
     ".venv",
@@ -731,7 +759,7 @@ def should_trigger_swarm(
     repo_root: Optional[Path] = None,
 ) -> Tuple[bool, str]:
     root = (repo_root or REPO_ROOT).resolve()
-    if not _is_auto_feature_enabled(root, "auto_swarm", default=True):
+    if not _is_auto_feature_enabled(root, "auto_swarm", default=False):
         return False, "auto_swarm is disabled in .agents/ck/context.json"
     ck = _load_context_json(root)
     criteria = _resolve_swarm_criteria(ck)
@@ -743,12 +771,7 @@ def should_trigger_swarm(
             False,
             f"fallback/sole pool quota {fallback_quota_pct}% is below minimum threshold ({min_quota}%)",
         )
-    ignored_lower = tuple(prefix.casefold() for prefix in SIBLING_RECHECK_IGNORED_PREFIXES)
-    meaningful = [
-        p.replace("\\", "/")
-        for p in modified_files
-        if not any(_normalize_sibling_path(p).startswith(prefix) for prefix in ignored_lower)
-    ]
+    meaningful = _collect_meaningful_paths(modified_files)
     if len(meaningful) >= min_files:
         return True, f"{len(meaningful)} non-artifact files >= min_files ({min_files})"
     if disjoint_streams >= min_streams:
@@ -810,7 +833,7 @@ def _resolve_safe_output_path(raw_path: Path, repo_root: Path) -> Path:
         raise ValueError(f"Refusing unsafe output path: {raw_path}")
     root = repo_root.resolve()
     candidate = raw_path if raw_path.is_absolute() else root / raw_path
-    if _is_junction_or_symlink(candidate):
+    if _has_ancestor_link_or_junction(candidate, root):
         raise ValueError(f"Refusing symlink output path: {raw_path}")
     resolved = candidate.resolve()
     try:
@@ -821,7 +844,8 @@ def _resolve_safe_output_path(raw_path: Path, repo_root: Path) -> Path:
         rel = "/".join(p if p in (".", "..") else p.rstrip(". ") for p in rel.split("/"))
     rel_cmp = _norm_case_path(rel)
     if rel_cmp in {_norm_case_path(p) for p in PROTECTED_OUTPUT_EXACT} or any(
-        rel_cmp.startswith(_norm_case_path(p)) for p in PROTECTED_OUTPUT_PREFIXES
+        rel_cmp == _norm_case_path(p.rstrip("/")) or rel_cmp.startswith(_norm_case_path(p))
+        for p in PROTECTED_OUTPUT_PREFIXES
     ):
         raise ValueError(f"Refusing to overwrite protected path: {rel}")
     if rel_cmp.startswith(_norm_case_path("artifacts/")) and resolved.name.lower() == "readme.md":
@@ -863,6 +887,7 @@ DIFF_CREDENTIAL_COLON_UNQUOTED_RE = re.compile(
 )
 DIFF_PEM_BEGIN_RE = re.compile(r"^([ +-]?)\s*-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")
 DIFF_PEM_END_RE = re.compile(r"-----END [A-Z0-9 ]*PRIVATE KEY-----")
+DIFF_PEM_HEADER_RE = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")
 DIFF_PEM_INLINE_RE = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*")
 DIFF_STRUCTURAL_HEADER_RE = re.compile(r"^(?:diff --git |--- |\+\+\+ |@@ )")
 DIFF_MINUS_PATH_RE = re.compile(r"^--- (?:a/)?(.+)$")
@@ -878,6 +903,62 @@ def _is_yaml_or_env_diff_path(path_str: str) -> bool:
     if name == ".env" or name.startswith(".env.") or name.endswith(".env"):
         return True
     return name.endswith((".yml", ".yaml"))
+
+
+def _inline_pem_continues_multiline(raw_line: str) -> bool:
+    if DIFF_PEM_END_RE.search(raw_line):
+        return False
+    stripped_body = raw_line[1:].lstrip() if raw_line[:1] in ("+", "-", " ") else raw_line.lstrip()
+    if stripped_body.startswith(("#", "//")):
+        return False
+    m_hdr = DIFF_PEM_HEADER_RE.search(raw_line)
+    if not m_hdr:
+        return False
+    prefix = raw_line[: m_hdr.start()]
+    after = raw_line[m_hdr.end() :]
+    open_quote: Optional[str] = None
+    idx = 0
+    plen = len(prefix)
+    while idx < plen:
+        ch = prefix[idx]
+        if open_quote is None:
+            if prefix[idx : idx + 3] in ("'''", '"""'):
+                open_quote = prefix[idx : idx + 3]
+                idx += 3
+                continue
+            if ch in ('"', "'", "`"):
+                open_quote = ch
+                idx += 1
+                continue
+        else:
+            if len(open_quote) == 3:
+                if prefix[idx : idx + 3] == open_quote:
+                    open_quote = None
+                    idx += 3
+                    continue
+                if ch == "\\":
+                    idx += 2
+                    continue
+            else:
+                if ch == "\\":
+                    idx += 2
+                    continue
+                if ch == open_quote:
+                    open_quote = None
+                    idx += 1
+                    continue
+        idx += 1
+    if open_quote == "'''":
+        return not bool(re.search(r"(?<!\\)(?:\\\\)*'''", after))
+    if open_quote == '"""':
+        return not bool(re.search(r'(?<!\\)(?:\\\\)*"""', after))
+    if open_quote == "`":
+        return not bool(re.search(r"(?<!\\)(?:\\\\)*`", after))
+    if open_quote == '"':
+        return not bool(re.search(r'(?<!\\)(?:\\\\)*"', after))
+    if open_quote == "'":
+        return not bool(re.search(r"(?<!\\)(?:\\\\)*'", after))
+    return True
 
 
 def _redact_secrets_in_diff(diff_text: str) -> Tuple[str, List[str]]:
@@ -927,6 +1008,8 @@ def _redact_secrets_in_diff(diff_text: str) -> Tuple[str, List[str]]:
         if not DIFF_STRUCTURAL_HEADER_RE.match(line):
             if DIFF_PEM_INLINE_RE.search(line):
                 _mark("private_key_block")
+                if _inline_pem_continues_multiline(raw_line):
+                    in_pem_block = True
                 line = DIFF_PEM_INLINE_RE.sub("[REDACTED_PRIVATE_KEY_INLINE]", line)
             for label, pattern in LEARNING_SECRET_PATTERNS:
                 if label in ("private_key_block", "credential_assignment"):
@@ -952,7 +1035,9 @@ def _redact_secrets_in_diff(diff_text: str) -> Tuple[str, List[str]]:
                 if (
                     len(raw_val) < 6
                     or raw_val[0] in ("'", '"', "$", "!", "&", "*", "{", "[", "<", "|", ">")
-                    or any(ch in raw_val for ch in ("=", "(", ")", "[", "]", "{", "}", "|", ";", "<", ">"))
+                    or any(ch in raw_val for ch in ("(", ")", "[", "]", "{", "}", "|", ";", "<", ">"))
+                    or re.search(r"(?:\s==\s|\s=\s|!=)", raw_val)
+                    or ("=" in raw_val and not re.fullmatch(r"[A-Za-z0-9+/._-]+={0,2}", raw_val))
                     or raw_val.lower() in ("none", "null", "true", "false", "undefined", "string", "number", "boolean", "object", "unknown", "never", "secret", "changeme", "placeholder", "example", "redacted")
                     or raw_val.startswith(("os.", "env.", "process."))
                     or "{{" in raw_val
@@ -1083,22 +1168,39 @@ def _find_latest_backup(repo_root: Path) -> Path:
 
 
 def _normalize_sibling_path(path_str: str) -> str:
-    norm = path_str.replace("\\", "/")
+    norm = re.sub(r"/+", "/", str(path_str or "").strip().replace("\\", "/"))
     while norm.startswith("./"):
         norm = norm[2:]
+    if norm in ("", "."):
+        return ""
     return norm.casefold()
+
+
+def _collect_meaningful_paths(
+    paths: Sequence[str],
+    extra_ignored: Tuple[str, ...] = (),
+) -> List[str]:
+    ignored_lower = tuple(
+        prefix.casefold() for prefix in (*SIBLING_RECHECK_IGNORED_PREFIXES, *extra_ignored)
+    )
+    seen: set[str] = set()
+    meaningful: List[str] = []
+    for raw in paths:
+        norm = _normalize_sibling_path(raw)
+        if not norm or any(norm.startswith(prefix) for prefix in ignored_lower):
+            continue
+        if norm in seen:
+            continue
+        seen.add(norm)
+        meaningful.append(str(raw).strip().replace("\\", "/"))
+    return meaningful
 
 
 def should_suggest_sibling_recheck(
     changed_paths: Sequence[str],
     threshold: int = SIBLING_RECHECK_FILE_THRESHOLD,
 ) -> Tuple[bool, List[str]]:
-    ignored_lower = tuple(prefix.casefold() for prefix in SIBLING_RECHECK_IGNORED_PREFIXES)
-    meaningful = [
-        p
-        for p in changed_paths
-        if not any(_normalize_sibling_path(p).startswith(prefix) for prefix in ignored_lower)
-    ]
+    meaningful = _collect_meaningful_paths(changed_paths)
     return len(meaningful) >= threshold, meaningful
 
 
@@ -1119,6 +1221,7 @@ def run_diff(
     repo_root: Optional[Path] = None,
     force: bool = False,
     allow_external_backup: bool = False,
+    print_stdout: bool = True,
 ) -> str:
     """Generates unified diff (-U1) against a Pre-Action Backup manifest (honoring save_diff preference)."""
     root = (repo_root or REPO_ROOT).resolve()
@@ -1234,13 +1337,28 @@ def run_diff(
         display_out = out_path.relative_to(root).as_posix()
         print(f"[Diff] Wrote {len(diff_lines)} lines to {display_out}")
     elif diff_text:
-        print(diff_text, end="")
-    else:
+        if print_stdout:
+            print(diff_text, end="")
+    elif print_stdout:
         print(f"[Diff] No differences vs {bdir.name}")
 
     if suggest_recheck:
         _emit_sibling_recheck_hint(len(meaningful_changed))
     return diff_text
+
+
+def generate_backup_diff_text(
+    backup_dir: Optional[Path] = None,
+    repo_root: Optional[Path] = None,
+) -> str:
+    """Returns unified diff text against a backup manifest without printing to stdout."""
+    return run_diff(
+        backup_dir=backup_dir,
+        output=None,
+        repo_root=repo_root,
+        force=True,
+        print_stdout=False,
+    )
 
 
 def _summarize_tasks_for_context(root: Path) -> Optional[str]:
@@ -1336,6 +1454,8 @@ def save_checkpoint(
     root = (repo_root or REPO_ROOT).resolve()
     ck_dir = root / ".agents" / "ck"
     history_dir = ck_dir / "history"
+    if _has_ancestor_link_or_junction(history_dir, root):
+        raise ValueError(f"Refusing checkpoint write through symlink/junction: {history_dir}")
     history_dir.mkdir(parents=True, exist_ok=True)
 
     with _file_lock(ck_dir / ".context.lock"):
@@ -1397,9 +1517,11 @@ def save_checkpoint(
 
 
 def _insert_readme_bullet(readme_path: Path, bullet: str, default_heading: str = "# Conversations Vault") -> None:
+    if _is_junction_or_symlink(readme_path) or _is_junction_or_symlink(readme_path.parent):
+        raise ValueError(f"Refusing README update through symlink/junction: {readme_path}")
     readme_path.parent.mkdir(parents=True, exist_ok=True)
     if not readme_path.exists():
-        readme_path.write_text(f"{default_heading}\n\n{bullet}\n", encoding="utf-8")
+        _atomic_write_text(readme_path, f"{default_heading}\n\n{bullet}\n")
         return
     lines = readme_path.read_text(encoding="utf-8").splitlines()
     insert_idx = 0
@@ -1412,7 +1534,7 @@ def _insert_readme_bullet(readme_path: Path, bullet: str, default_heading: str =
     if tail and tail[0].strip() != "":
         new_lines.append("")
     new_lines.extend(tail)
-    readme_path.write_text("\n".join(new_lines).rstrip() + "\n", encoding="utf-8")
+    _atomic_write_text(readme_path, "\n".join(new_lines).rstrip() + "\n")
 
 
 def run_log_turn(
@@ -1437,8 +1559,10 @@ def run_log_turn(
     ymd = now.strftime("%Y%m%d")
 
     conv_dir = root / "artifacts" / "Conversations" / date_str
-    conv_dir.mkdir(parents=True, exist_ok=True)
     conv_file = conv_dir / f"{ymd}_conversations.md"
+    if _has_ancestor_link_or_junction(conv_file, root):
+        raise ValueError(f"Refusing conversation log write through symlink/junction: {conv_file}")
+    conv_dir.mkdir(parents=True, exist_ok=True)
 
     touched_list = touched or []
     decisions_list = decisions or []
@@ -1487,7 +1611,7 @@ def run_log_turn(
         updated = f"{existing}\n\n---\n\n{entry_block}" if existing else entry_block
     else:
         updated = f"# Conversation Log ({date_str})\n\n{entry_block}"
-    conv_file.write_text(updated, encoding="utf-8")
+    _atomic_write_text(conv_file, updated)
 
     readme_path = root / "artifacts" / "Conversations" / "README.md"
     safe_title = re.sub(r"[\r\n]+", " ", str(title)).strip().replace("[", r"\[").replace("]", r"\]")
@@ -1510,7 +1634,7 @@ def run_log_turn(
         if adr_summary["latest_date"] != date_str:
             adr_reminder = True
             _safe_print(
-                "[ADR Reminder] Workflow/architectural files changed without a same-day ADR in artifacts/project-memory/. "
+                "[ADR Reminder] Major/architectural change or multiple minor changes (>=3 files) detected without a same-day ADR in artifacts/project-memory/. "
                 'Run: python .agents/scripts/workflow_ops.py adr --title "<title>" --context "<why>" --decision "<what>"'
             )
 
@@ -1581,12 +1705,16 @@ def run_handoff(
     criteria_list = [_clean_handoff_inline(item) for item in criteria_raw]
 
     handoff_dir = root / "artifacts" / "handoffs" / date_str
+    if _has_ancestor_link_or_junction(handoff_dir, root):
+        raise ValueError(f"Refusing handoff write through symlink/junction: {handoff_dir}")
     handoff_dir.mkdir(parents=True, exist_ok=True)
     handoff_file = handoff_dir / f"{ts_basic}_handoff.md"
     seq = 1
     while handoff_file.exists():
         handoff_file = handoff_dir / f"{ts_basic}_{seq:02d}_handoff.md"
         seq += 1
+    if _is_junction_or_symlink(handoff_file):
+        raise ValueError(f"Refusing handoff write through symlink/junction: {handoff_file}")
 
     conv_id = _validate_conversation_id(conversation_id)
     lines: List[str] = [
@@ -1644,11 +1772,13 @@ def run_handoff(
         ]
     )
     content = "\n".join(lines)
-    handoff_file.write_text(content, encoding="utf-8")
+    _atomic_write_text(handoff_file, content)
 
     active_pointer = root / ".agents" / "ck" / "HANDOFF.md"
+    if _has_ancestor_link_or_junction(active_pointer, root):
+        raise ValueError(f"Refusing HANDOFF.md write through symlink/junction: {active_pointer}")
     active_pointer.parent.mkdir(parents=True, exist_ok=True)
-    active_pointer.write_text(content, encoding="utf-8")
+    _atomic_write_text(active_pointer, content)
 
     handoffs_readme = root / "artifacts" / "handoffs" / "README.md"
     rel_from_cat = handoff_file.relative_to(root / "artifacts" / "handoffs").as_posix()
@@ -1657,11 +1787,11 @@ def run_handoff(
     _insert_readme_bullet(handoffs_readme, bullet, default_heading="# Session Handoffs Vault")
 
     root_art_readme = root / "artifacts" / "README.md"
-    if root_art_readme.is_file():
+    if root_art_readme.is_file() and not _has_ancestor_link_or_junction(root_art_readme, root):
         art_text = root_art_readme.read_text(encoding="utf-8")
         if "handoffs" not in art_text:
             art_text = art_text.rstrip() + "\n- [handoffs](./handoffs/README.md) — New-window session handoff packets (`/handoff`)\n"
-            root_art_readme.write_text(art_text, encoding="utf-8")
+            _atomic_write_text(root_art_readme, art_text)
 
     history_file = save_checkpoint(
         objective=safe_objective,
@@ -1841,6 +1971,7 @@ def run_setup(
     swarm_min_files: Optional[int] = None,
     swarm_min_streams: Optional[int] = None,
     swarm_min_quota: Optional[int] = None,
+    amber_policy: Optional[str] = None,
     dry_run: bool = False,
     repo_root: Optional[Path] = None,
     create_backup: bool = True,
@@ -2002,11 +2133,24 @@ def run_setup(
         )
 
     effective_profile_name = profile_id or str(existing_ck.get("workflow_profile") or "coding")
+    effective_amber_policy: str
+    if amber_policy is not None:
+        cleaned_ap = amber_policy.strip().lower()
+        if cleaned_ap not in VALID_AMBER_POLICIES:
+            raise ValueError(
+                f"Invalid --amber-policy '{amber_policy}'. Expected one of: {', '.join(VALID_AMBER_POLICIES)}"
+            )
+        effective_amber_policy = cleaned_ap
+    elif isinstance(existing_ck.get("amber_policy"), str) and existing_ck["amber_policy"].strip().lower() in VALID_AMBER_POLICIES:
+        effective_amber_policy = existing_ck["amber_policy"].strip().lower()
+    else:
+        effective_amber_policy = DEFAULT_AMBER_POLICY
     if dry_run:
         enabled_auto = [k for k in AUTO_FEATURE_KEYS if pre_auto_features.get(k)]
         print(
             f"[Setup Dry-Run] lang='{lang or 'unset'}', profile='{effective_profile_name}', "
-            f"save_diff={effective_save_diff}, auto=[{','.join(enabled_auto) or 'none'}], "
+            f"save_diff={effective_save_diff}, amber_policy='{effective_amber_policy}', "
+            f"auto=[{','.join(enabled_auto) or 'none'}], "
             f"protected={existing_prefixes}, would_update={len(touched_rel)} file(s)."
         )
         return {
@@ -2014,6 +2158,7 @@ def run_setup(
             "language": lang,
             "profile": effective_profile_name,
             "save_diff": effective_save_diff,
+            "amber_policy": effective_amber_policy,
             "auto_features": pre_auto_features,
             "swarm_pool": pre_swarm_pool,
             "swarm_criteria": pre_swarm_criteria,
@@ -2086,6 +2231,7 @@ def run_setup(
             ck.pop("swarm_criteria", None)
 
         ck["save_diff"] = effective_save_diff
+        ck["amber_policy"] = effective_amber_policy
         ck["auto_features"] = effective_auto_features
         ck["setup_completed"] = True
         if ck.get("post_upgrade_placeholders_pending") and not scan_placeholders(
@@ -2116,6 +2262,7 @@ def run_setup(
         "language": ck.get("chat_language"),
         "profile": ck["workflow_profile"],
         "save_diff": ck["save_diff"],
+        "amber_policy": ck.get("amber_policy", DEFAULT_AMBER_POLICY),
         "auto_features": effective_auto_features,
         "swarm_pool": effective_swarm_pool,
         "swarm_criteria": effective_swarm_criteria,
@@ -3955,12 +4102,29 @@ def _run_domain_check(root: Path, profile: str) -> Tuple[int, str]:
     return 0, f"[DomainCheck PASS] profile='{profile}' (0 issues){note_suffix}"
 
 
+QUICK_INSPECT_TEST_FILTERS: Tuple[str, ...] = (
+    "TestWorkflowHooks",
+    "TestVerifyWorkflow",
+    "test_backup_and_diff_existing_and_new_files",
+    "test_rollback_dry_run_apply_and_sha256_mismatch",
+    "test_log_turn_and_rolling_15_checkpoints",
+    "test_learn_recall",
+    "test_command_risk",
+    "test_audit_diff",
+    "test_bug_ledger",
+    "test_suggest_tools",
+)
+
+
 def run_inspect(
     mode: str = "quick",
     tools: Optional[Sequence[str]] = None,
     timeout: int = 240,
     fail_fast: bool = False,
     domain_check: bool = False,
+    audit_diff: bool = False,
+    audit_diff_base: Optional[str] = None,
+    test_filter: Optional[str] = None,
     json_output: bool = False,
     report: Optional[Path] = None,
     repo_root: Optional[Path] = None,
@@ -3968,6 +4132,7 @@ def run_inspect(
     """Runs standardized workflow health gates and optional --tool scripts in one command."""
     root = (repo_root or REPO_ROOT).resolve()
     gates: List[Tuple[str, str, List[str]]] = []
+    applied_test_filters: List[str] = []
 
     if mode in ("quick", "full"):
         verifier = root / ".agents" / "scripts" / "verify_workflow.py"
@@ -3975,13 +4140,26 @@ def run_inspect(
             gates.append(("verify_workflow", "workflow", [sys.executable, str(verifier), "--root", str(root)]))
         scripts_dir = root / ".agents" / "scripts"
         if scripts_dir.is_dir() and list(scripts_dir.glob("test_*.py")):
-            gates.append(
-                (
-                    "workflow_unittest",
-                    "test",
-                    [sys.executable, "-m", "unittest", "discover", "-s", ".agents/scripts", "-p", "test_*.py"],
-                )
-            )
+            unittest_cmd = [
+                sys.executable,
+                "-m",
+                "unittest",
+                "discover",
+                "-s",
+                ".agents/scripts",
+                "-p",
+                "test_*.py",
+            ]
+            if test_filter is not None and test_filter.strip():
+                patterns = [p.strip() for p in test_filter.split(",") if p.strip()]
+                for pat in patterns:
+                    unittest_cmd.extend(["-k", pat])
+                applied_test_filters = patterns
+            elif mode == "quick" and (scripts_dir / "test_workflow_ops_and_hooks.py").is_file():
+                for pat in QUICK_INSPECT_TEST_FILTERS:
+                    unittest_cmd.extend(["-k", pat])
+                applied_test_filters = list(QUICK_INSPECT_TEST_FILTERS)
+            gates.append(("workflow_unittest", "test", unittest_cmd))
     if mode == "full":
         ops_script = root / ".agents" / "scripts" / "workflow_ops.py"
         if ops_script.is_file():
@@ -4055,12 +4233,50 @@ def run_inspect(
         if dc_status != "PASS":
             failed += 1
 
+    if audit_diff and not (fail_fast and failed > 0):
+        t0 = time.monotonic()
+        try:
+            ad_rep = _import_workflow_risk().evaluate_audit_diff(
+                base=audit_diff_base,
+                repo_root=root,
+            )
+            ad_exit = int(ad_rep["exit_code"])
+            ad_status = str(ad_rep["status"])
+            ad_counts = ad_rep["counts"]
+            ad_lines = [
+                f"[Audit Diff {ad_status}] source={ad_rep.get('source', '')} "
+                f"files={len(ad_rep['files_audited'])} findings={ad_counts['total']} "
+                f"(critical={ad_counts['critical']}, major={ad_counts['major']})"
+            ]
+            for f_item in ad_rep["findings"][:10]:
+                ad_lines.append(
+                    f"  - [{f_item['severity'].upper()}] {f_item['rule']} @ {f_item['file']}:{f_item['line']}"
+                )
+            ad_tail = "\n".join(ad_lines)
+        except Exception as exc:
+            ad_exit = 1
+            ad_status = "FAIL"
+            ad_tail = f"audit-diff error: {exc}"
+        results.append(
+            {
+                "name": "audit_diff",
+                "category": "quality",
+                "status": ad_status,
+                "exit_code": ad_exit,
+                "duration_sec": round(time.monotonic() - t0, 3),
+                "tail_output": ad_tail,
+            }
+        )
+        if ad_status != "PASS":
+            failed += 1
+
     wf_info = _load_workflow_version(root)
     summary: Dict[str, Any] = {
         "timestamp": _format_rfc3339_utc(_utc_now()),
         "workflow_name": wf_info["workflow_name"],
         "workflow_version": wf_info["workflow_version"],
         "mode": mode,
+        "test_filters": applied_test_filters,
         "overall_status": "PASS" if failed == 0 else "FAIL",
         "exit_code": 0 if failed == 0 else 1,
         "total_gates": len(results),
@@ -4148,6 +4364,21 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Run optional pure-stdlib domain QA gate (Asset Manifest, PII/Excel errors in output/, or secret screening)",
     )
+    ins.add_argument(
+        "--audit-diff",
+        action="store_true",
+        help="Run Anti-Quick-Fix diff screening as an additional inspect gate",
+    )
+    ins.add_argument(
+        "--audit-diff-base",
+        default=None,
+        help="Optional git ref or backup directory for --audit-diff",
+    )
+    ins.add_argument(
+        "--test-filter",
+        default=None,
+        help="Optional unittest -k pattern (comma-separated) to run targeted workflow tests",
+    )
     ins.add_argument("--json", action="store_true", dest="json_output", help="Output JSON report to stdout")
     ins.add_argument("--report", default=None, help="Optional output path to save JSON report")
     ins.add_argument("--repo-root", default=None, help="Override repository root")
@@ -4225,6 +4456,12 @@ def build_parser() -> argparse.ArgumentParser:
     su.add_argument("--swarm-min-files", type=int, default=None, help="Override minimum non-artifact modified files to trigger swarm (>= 2)")
     su.add_argument("--swarm-min-streams", type=int, default=None, help="Override minimum disjoint workstreams to trigger swarm (>= 2)")
     su.add_argument("--swarm-min-quota", type=int, default=None, help="Override minimum fallback/sole pool quota percentage (0-90)")
+    su.add_argument(
+        "--amber-policy",
+        choices=VALID_AMBER_POLICIES,
+        default=None,
+        help="Runtime PreToolUse policy for Tier Amber commands: ask (default), force_ask (strict), or off (prompt-only)",
+    )
     su.add_argument("--no-backup", action="store_true", help="Skip automatic Pre-Action Backup before applying")
     su.add_argument("--repo-root", default=None, help="Override repository root")
 
@@ -4342,15 +4579,25 @@ def build_parser() -> argparse.ArgumentParser:
 
     lrn = subparsers.add_parser(
         "learn",
-        help="Bounded Recursive Self-Improvement CLI (.agents/ck/learning_memory.json)",
+        help="Evolutionary Learning & Recall CLI (.agents/ck/learning_memory.json v1.2.0)",
     )
     lrn.add_argument("action", choices=LEARNING_VALID_ACTIONS, help="Learning memory action")
     lrn.add_argument("--type", dest="error_type", default=None, help="Error type/category (for record-error)")
-    lrn.add_argument("--context", default=None, help="Normalized error context (for record-error)")
+    lrn.add_argument("--context", default=None, help="Error context (auto-normalized for fingerprinting)")
     lrn.add_argument("--resolution", default=None, help="Verified resolution or fix note (for record-error)")
+    lrn.add_argument("--root-cause", dest="root_cause", default=None, help="Verified underlying root cause")
+    lrn.add_argument("--tags", nargs="*", default=None, help="Optional tags (space or comma separated)")
+    lrn.add_argument("--files", nargs="*", default=None, help="Affected relative file paths (space or comma separated)")
+    lrn.add_argument("--file", dest="recall_files", action="append", default=None, help="Target file path for learn recall (repeatable)")
+    lrn.add_argument("--failed-approach", dest="failed_approach", action="append", default=None, help="Dead-end approach that failed (repeatable; prevents retrying)")
+    lrn.add_argument("--verify-cmd", dest="verify_cmd", default=None, help="Command used to verify the fix")
+    lrn.add_argument("--severity", choices=LEARNING_VALID_SEVERITIES, default=None, help="Severity level (critical|major|minor|info)")
     lrn.add_argument("--category", default=None, help="Correction category (for record-correction)")
     lrn.add_argument("--mistake", default=None, help="What the agent got wrong (for record-correction)")
     lrn.add_argument("--preferred", default=None, help="Preferred user behavior/rule (for record-correction)")
+    lrn.add_argument("--query", default=None, help="Search query text (for learn recall)")
+    lrn.add_argument("--limit", type=int, default=5, help="Max results for learn recall (default: 5)")
+    lrn.add_argument("--include-retired", action="store_true", help="Include RETIRED entries in learn recall")
     lrn.add_argument("--id", dest="entry_id", default=None, help="Learning entry ID (COR-*, ERR-*, or PAT-*)")
     lrn.add_argument("--target", choices=LEARNING_VALID_TARGETS, default=None, help="Promotion target")
     lrn.add_argument("--result", dest="outcome", choices=LEARNING_VALID_OUTCOMES, default=None, help="Outcome result (for verify-outcome)")
@@ -4359,13 +4606,71 @@ def build_parser() -> argparse.ArgumentParser:
     lrn.add_argument("--rule", dest="profile_rule", default=None, help="User preference rule text (for profile --op set)")
     lrn.add_argument("--note", default=None, help="Optional note for promote/dismiss/verify-outcome")
     lrn.add_argument("--min-count", type=int, default=3, help="Candidate threshold for learn mine (default: 3)")
-    lrn.add_argument("--candidates-only", action="store_true", help="List only AUTO_LEARN_CANDIDATE entries")
+    lrn.add_argument("--candidates-only", action="store_true", help="List AUTO_LEARN_CANDIDATE and PROMOTED_RECURRING entries")
     lrn.add_argument("--save-solution", action="store_true", help="Write artifacts/solutions/ note on promote")
     lrn.add_argument("--stale-days", type=int, default=60, help="Stale threshold in days for prune (default: 60)")
     lrn.add_argument("--apply", action="store_true", help="Apply prune deletions (default is dry-run)")
     lrn.add_argument("--force", action="store_true", help="Re-evaluate PROMOTED/DISMISSED/RETIRED status")
     lrn.add_argument("--json", action="store_true", dest="json_output", help="Output JSON")
     lrn.add_argument("--repo-root", default=None, help="Override repository root")
+
+    bg = subparsers.add_parser(
+        "bug",
+        help="Structured Bug Ledger CLI (.agents/ck/bugs.json + artifacts/bug-reports/README.md sync)",
+    )
+    bg.add_argument("action", choices=BUG_VALID_ACTIONS, help="Bug ledger action")
+    bg.add_argument("--id", dest="bug_id", default=None, help="Bug ID (e.g., BUG-001)")
+    bg.add_argument("--title", default=None, help="Bug title (for add)")
+    bg.add_argument("--severity", choices=BUG_VALID_SEVERITIES, default=None, help="Bug severity (critical|major|minor)")
+    bg.add_argument("--status", choices=BUG_VALID_STATUSES, default=None, help="Bug status filter or update value")
+    bg.add_argument("--symptom", default=None, help="Observed bug symptom/repro")
+    bg.add_argument("--root-cause", dest="root_cause", default=None, help="Verified root cause (required to close critical/major)")
+    bg.add_argument("--resolution", default=None, help="Fix description")
+    bg.add_argument("--verify-cmd", dest="verify_cmd", default=None, help="Verification command (required to close critical/major)")
+    bg.add_argument("--files", nargs="*", default=None, help="Affected relative file paths")
+    bg.add_argument("--tags", nargs="*", default=None, help="Bug tags")
+    bg.add_argument("--failed-approach", dest="failed_approach", action="append", default=None, help="Failed fix approach to avoid repeating (repeatable)")
+    bg.add_argument("--record-learning", action="store_true", help="Record closed bug into learning_memory.json")
+    bg.add_argument("--json", action="store_true", dest="json_output", help="Output JSON")
+    bg.add_argument("--repo-root", default=None, help="Override repository root")
+
+    cc = subparsers.add_parser(
+        "check-command",
+        help="Classify shell command risk (Red/Amber/Green) with 4-part guidance (what, risk, dry-run, rollback)",
+    )
+    cc.add_argument("command_text", help="Shell command string to evaluate")
+    cc.add_argument("--fail-on", choices=("red", "amber"), default=None, help="Exit non-zero on matching or higher risk tier")
+    cc.add_argument("--json", action="store_true", dest="json_output", help="Output JSON")
+
+    cs = subparsers.add_parser(
+        "check-swarm",
+        help="Evaluate Tier 2 Auto-Swarm trigger criteria from .agents/ck/context.json",
+    )
+    cs.add_argument("--files", nargs="*", default=[], help="Planned target file paths")
+    cs.add_argument("--streams", type=int, default=1, help="Number of disjoint parallel workstreams (default: 1)")
+    cs.add_argument("--quota", type=int, default=None, help="Optional known fallback/sole pool quota percentage (0-100)")
+    cs.add_argument("--json", action="store_true", dest="json_output", help="Output JSON")
+    cs.add_argument("--repo-root", default=None, help="Override repository root")
+
+    ad = subparsers.add_parser(
+        "audit-diff",
+        help="Anti-Quick-Fix Diff Gate: scan added/modified lines for 5 shortcut anti-patterns",
+    )
+    ad.add_argument("--base", default=None, help="Optional git ref (e.g. HEAD) or backup directory path")
+    ad.add_argument("--diff-file", default=None, help="Optional path to a unified diff file to audit directly")
+    ad.add_argument("--json", action="store_true", dest="json_output", help="Output JSON")
+    ad.add_argument("--repo-root", default=None, help="Override repository root")
+
+    st_tools = subparsers.add_parser(
+        "suggest-tools",
+        help="Recommend and verify appropriate tools for a user task across 4 layers (CLI/local, Harness, Preflight stack, Plugins/MCP)",
+    )
+    st_tools.add_argument("--task", required=True, help="Plain-language description of the user task or problem")
+    st_tools.add_argument("--profile", choices=VALID_WORKFLOW_PROFILES, default=None, help="Override workflow profile")
+    st_tools.add_argument("--check-env", action="store_true", help="Probe real local tool availability via preflight")
+    st_tools.add_argument("--python", dest="python_exe", default=None, help="Optional project Python executable for venv detection")
+    st_tools.add_argument("--json", action="store_true", dest="json_output", help="Output JSON")
+    st_tools.add_argument("--repo-root", default=None, help="Override repository root")
 
     adr = subparsers.add_parser(
         "adr",
@@ -4719,11 +5024,12 @@ def run_task(
         raise ValueError(f"Unsupported task action: {action}")
 
 
-LEARNING_MEMORY_SCHEMA_VERSION = "1.1.0"
+LEARNING_MEMORY_SCHEMA_VERSION = "1.2.0"
 LEARNING_VALID_TARGETS: Tuple[str, ...] = ("test", "hook", "rule", "skill", "cli", "solution")
 LEARNING_VALID_ACTIONS: Tuple[str, ...] = (
     "record-error",
     "record-correction",
+    "recall",
     "mine",
     "list",
     "promote",
@@ -4733,75 +5039,19 @@ LEARNING_VALID_ACTIONS: Tuple[str, ...] = (
     "prune",
 )
 LEARNING_VALID_OUTCOMES: Tuple[str, ...] = ("effective", "recurred", "obsolete")
+LEARNING_VALID_SEVERITIES: Tuple[str, ...] = ("critical", "major", "minor", "info")
 LEARNING_PROFILE_OPS: Tuple[str, ...] = ("set", "remove", "list")
 LEARNING_PROFILE_MAX_ITEMS = 10
-LEARNING_SECRET_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = (
-    ("github_token", re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b")),
-    ("github_pat", re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b")),
-    ("gitlab_pat", re.compile(r"\bglpat-[A-Za-z0-9_-]{16,}\b")),
-    ("npm_token", re.compile(r"\bnpm_[A-Za-z0-9]{20,}\b")),
-    ("pypi_token", re.compile(r"\bpypi-[A-Za-z0-9_-]{20,}\b")),
-    ("sendgrid_key", re.compile(r"\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\b")),
-    ("huggingface_token", re.compile(r"\bhf_[A-Za-z0-9]{20,}\b")),
-    ("google_oauth_token", re.compile(r"\bya29\.[0-9A-Za-z_-]{20,}\b")),
-    ("slack_token", re.compile(r"\bxox[baprs]-[0-9A-Za-z-]{10,}\b")),
-    ("stripe_key", re.compile(r"\b(?:sk|rk|pk)_(?:live|test)_[0-9A-Za-z]{16,}\b")),
-    ("openai_or_api_key", re.compile(r"\bsk-[A-Za-z0-9_-]{16,}\b")),
-    ("google_api_key", re.compile(r"\bAIza[0-9A-Za-z_-]{20,}\b")),
-    ("aws_access_key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
-    ("jwt_token", re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b")),
-    ("url_credentials", re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^/\s:@]+:[^/\s@]+@[^\s]+")),
-    ("private_key_block", re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")),
-    (
-        "credential_assignment",
-        re.compile(
-            r"(?i)\b[A-Za-z0-9_]*(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|client[_-]?secret|private[_-]?key|token)['\"]?\s*[:=]\s*['\"]?[^\s'\",;}{]{4,}"
-        ),
-    ),
-    ("bearer_token", re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._-]{16,}\b")),
-    (
-        "basic_auth_token",
-        re.compile(r"\b(?i:basic)\s+(?=[A-Za-z0-9+/=]{8,}(?=$|[\s'\",;)|&]))(?:(?=[A-Za-z0-9+/=]*[a-z][A-Z])|(?=[A-Za-z0-9+/=]*[0-9+/=]))[A-Za-z0-9+/=]{8,}(?=$|[\s'\",;)|&])"),
-    ),
-    ("basic_auth_header", re.compile(r"(?i)Authorization:\s*Basic\s+[A-Za-z0-9+/=]{8,}")),
-)
-LEARNING_MINE_RULES: Tuple[Tuple[str, str, re.Pattern[str], str, str], ...] = (
-    (
-        "PAT-hook-guardrail",
-        "PreToolUse hooks and security guardrails",
-        re.compile(r"(?:pretooluse|hooks?\.json|workflow_hooks|guard|security)", re.IGNORECASE),
-        "hook",
-        "Consolidate recurring guard conditions into PreToolUse or add regression tests (0 token/turn).",
-    ),
-    (
-        "PAT-verifier-gate",
-        "Workflow audit and regression test gates",
-        re.compile(r"(?:verify_workflow|inspect|unittest|pytest|regression|audit)", re.IGNORECASE),
-        "test",
-        "Convert recurring manual checks into deterministic assertions in verify_workflow.py or tests.",
-    ),
-    (
-        "PAT-handoff-context",
-        "Context management, handoff, and checkpoints",
-        re.compile(r"(?:handoff|checkpoint|context-usage|context_meter|rehydration)", re.IGNORECASE),
-        "cli",
-        "Refine checkpoint/handoff CLI automation to keep cross-window recovery O(1).",
-    ),
-    (
-        "PAT-backup-rollback",
-        "Backup, unified diff, and rollback operations",
-        re.compile(r"(?:backup|rollback|unified diff|\.diff|pre-action)", re.IGNORECASE),
-        "cli",
-        "Harden backup/diff/rollback scripts and cover edge cases with deterministic unit tests.",
-    ),
-    (
-        "PAT-bug-rca",
-        "Root-cause debugging and bug reports",
-        re.compile(r"(?:\brca\b|bug-report|sibling risk|confession|regression)", re.IGNORECASE),
-        "solution",
-        "Archive verified fixes in artifacts/solutions/ and add a regression test to prevent recurrence.",
-    ),
-)
+if (_SCRIPT_DIR / "workflow_learning.py").is_file():
+    _wl_mod = _import_workflow_learning()
+    LEARNING_SECRET_PATTERNS = _wl_mod.LEARNING_SECRET_PATTERNS
+    LEARNING_MINE_RULES = _wl_mod.LEARNING_MINE_RULES
+else:
+    LEARNING_SECRET_PATTERNS = (("secret", PLACEHOLDER_SECRET_RE),)
+    LEARNING_MINE_RULES = ()
+BUG_VALID_ACTIONS: Tuple[str, ...] = ("add", "list", "update", "close", "summary")
+BUG_VALID_SEVERITIES: Tuple[str, ...] = ("critical", "major", "minor")
+BUG_VALID_STATUSES: Tuple[str, ...] = ("open", "in_progress", "resolved", "wontfix")
 ADR_ARCH_EXACT = {"AGENTS.md", ".agents/hooks.json", ".agents/version.json"}
 ADR_ARCH_PREFIXES: Tuple[str, ...] = (
     ".agents/rules/",
@@ -4811,247 +5061,40 @@ ADR_ARCH_PREFIXES: Tuple[str, ...] = (
     ".agents/workflows/",
     ".agents/templates/",
 )
+ADR_MINOR_CHANGE_MIN_FILES = 3
 
 
 def _assert_no_secrets(*values: Optional[str]) -> None:
+    if (_SCRIPT_DIR / "workflow_learning.py").is_file():
+        _import_workflow_learning().assert_no_secrets(*values)
+        return
     for val in values:
-        if not val:
-            continue
-        text = str(val)
-        for label, pat in LEARNING_SECRET_PATTERNS:
-            if pat.search(text):
-                raise ValueError(
-                    f"Refused to store entry: potential secret detected ({label})."
-                )
+        if val and PLACEHOLDER_SECRET_RE.search(str(val)):
+            raise ValueError("Refused to store entry: potential secret detected.")
 
 
 def _learning_memory_path(repo_root: Path) -> Path:
-    return repo_root / ".agents" / "ck" / "learning_memory.json"
+    return _import_workflow_learning().learning_memory_path(repo_root)
 
 
 def _load_learning_memory(mem_path: Path) -> Dict[str, Any]:
-    if _is_junction_or_symlink(mem_path) or _is_junction_or_symlink(mem_path.parent):
-        raise ValueError(f"Refused to read learning memory through symlink/junction: {mem_path}")
-    if not mem_path.exists():
-        return {
-            "schema_version": LEARNING_MEMORY_SCHEMA_VERSION,
-            "updated_at": _format_rfc3339_utc(_utc_now()),
-            "errors": {},
-            "patterns": {},
-            "corrections": {},
-            "user_profile": {},
-            "guardrail_blocks": {},
-        }
-    try:
-        data = json.loads(mem_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise ValueError(f"Corrupted learning memory file ({mem_path}): {exc}") from exc
-    if not isinstance(data, dict) or not isinstance(data.get("errors"), dict) or not isinstance(data.get("patterns"), dict):
-        raise ValueError(f"Invalid learning memory schema in {mem_path}: expected object with 'errors' and 'patterns'.")
-    for extra_key in ("corrections", "user_profile", "guardrail_blocks"):
-        if extra_key not in data:
-            data[extra_key] = {}
-        elif not isinstance(data[extra_key], dict):
-            raise ValueError(f"Invalid learning memory schema in {mem_path}: '{extra_key}' must be an object.")
-    data.setdefault("schema_version", LEARNING_MEMORY_SCHEMA_VERSION)
-    return data
+    return _import_workflow_learning().load_learning_memory(mem_path)
 
 
 def _save_learning_memory(mem_path: Path, store: Dict[str, Any]) -> None:
-    mem_path.parent.mkdir(parents=True, exist_ok=True)
-    if _is_junction_or_symlink(mem_path) or _is_junction_or_symlink(mem_path.parent):
-        raise ValueError(f"Refused to write learning memory through symlink/junction: {mem_path}")
-    store["schema_version"] = LEARNING_MEMORY_SCHEMA_VERSION
-    store["updated_at"] = _format_rfc3339_utc(_utc_now())
-    _atomic_write_text(mem_path, json.dumps(store, indent=2, ensure_ascii=False) + "\n")
+    _import_workflow_learning().save_learning_memory(mem_path, store)
 
 
 def _compute_error_signature(error_type: str, context: str) -> str:
-    norm_type = re.sub(r"\s+", " ", error_type.strip().lower())
-    norm_ctx = re.sub(r"\s+", " ", context.strip().lower())
-    return hashlib.sha256(f"{norm_type}::{norm_ctx}".encode("utf-8")).hexdigest()[:12]
-
-
-def _parse_iso_timestamp(raw: str) -> Optional[datetime]:
-    val = str(raw or "").strip()
-    if not val:
-        return None
-    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", val):
-        try:
-            d = date.fromisoformat(val)
-            return datetime(d.year, d.month, d.day, tzinfo=timezone.utc)
-        except ValueError:
-            return None
-    try:
-        dt = datetime.fromisoformat(val.replace("Z", "+00:00"))
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
-        return dt.astimezone(timezone.utc)
-    except ValueError:
-        return None
-
-
-def _ensure_solutions_linked_in_artifacts_readme(root: Path) -> None:
-    artifacts_readme = root / "artifacts" / "README.md"
-    if not artifacts_readme.is_file() or _is_junction_or_symlink(artifacts_readme):
-        return
-    text = artifacts_readme.read_text(encoding="utf-8", errors="replace")
-    if "./solutions/README.md" in text:
-        return
-    bullet = "- [solutions](./solutions/README.md) — Verified fixes for recurring problems and promoted lessons"
-    lines = text.splitlines()
-    lines.append(bullet)
-    artifacts_readme.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
-
-
-def _save_promoted_solution(
-    root: Path,
-    entry_kind: str,
-    entry: Dict[str, Any],
-    target: str,
-    note: str,
-) -> Path:
-    now = _utc_now()
-    date_str = now.strftime("%Y-%m-%d")
-    date_compact = now.strftime("%Y%m%d")
-    entry_id = str(entry.get("id") or "item")
-    label = str(entry.get("error_type") or entry.get("category") or entry.get("label") or entry_id)
-    slug = _sanitize_slug(f"{date_compact}_{entry_id}_{label}")
-    sol_dir = root / "artifacts" / "solutions" / date_str
-    sol_dir.mkdir(parents=True, exist_ok=True)
-    sol_path = sol_dir / f"{slug}.md"
-
-    context_text = str(entry.get("context") or entry.get("mistake") or entry.get("proposal") or "-")
-    resolution_text = str(entry.get("resolution") or entry.get("preferred") or note or entry.get("proposal") or "-")
-    count = int(entry.get("count") or 0)
-    content = (
-        f"# Solution: {label} (`{entry_id}`)\n\n"
-        f"- **Date:** `{date_str}`\n"
-        f"- **Kind:** `{entry_kind}`\n"
-        f"- **Occurrences:** `{count}`\n"
-        f"- **Promoted To:** `{target}`\n\n"
-        f"## Context / Recurring Cause\n"
-        f"{context_text}\n\n"
-        f"## Resolution & Guardrail\n"
-        f"{resolution_text}\n"
-    )
-    if note and note != resolution_text:
-        content += f"\n## Additional Notes\n{note}\n"
-    sol_path.write_text(content, encoding="utf-8")
-
-    rel_from_solutions = f"{date_str}/{sol_path.name}"
-    sol_readme = root / "artifacts" / "solutions" / "README.md"
-    already_listed = False
-    if sol_readme.is_file():
-        existing = sol_readme.read_text(encoding="utf-8", errors="replace")
-        already_listed = f"./{rel_from_solutions})" in existing or rel_from_solutions in existing
-    if not already_listed:
-        safe_label = re.sub(r"[\r\n\[\]]+", " ", label).strip()
-        bullet = f"- {date_str} — [`{entry_id}` {safe_label} (`{target}`)](./{rel_from_solutions})"
-        _insert_readme_bullet(
-            sol_readme,
-            bullet,
-            default_heading="# Solutions Vault",
-        )
-    _ensure_solutions_linked_in_artifacts_readme(root)
-    return sol_path
-
-
-def _collect_mine_records(root: Path) -> List[Tuple[str, str]]:
-    records: List[Tuple[str, str]] = []
-    for sub in ("Conversations", "bug-reports"):
-        readme = root / "artifacts" / sub / "README.md"
-        if readme.is_file() and not _is_junction_or_symlink(readme):
-            for raw_line in readme.read_text(encoding="utf-8", errors="replace").splitlines():
-                m = re.match(r"^\s*-\s*(\d{4}-\d{2}-\d{2})\b(.*)$", raw_line)
-                if m:
-                    records.append((m.group(1), m.group(2).strip()))
-
-    tasks_path = root / ".agents" / "ck" / "tasks.json"
-    if tasks_path.is_file() and not _is_junction_or_symlink(tasks_path):
-        try:
-            tdata = _load_tasks_store(tasks_path)
-            for bucket in ("tasks", "archived_tasks"):
-                for item in tdata.get(bucket, []):
-                    if not isinstance(item, dict):
-                        continue
-                    dt_raw = str(item.get("updated_at") or "")[:10]
-                    date_str = dt_raw if re.fullmatch(r"\d{4}-\d{2}-\d{2}", dt_raw) else ""
-                    text = " ".join(
-                        str(item.get(k) or "") for k in ("title", "blocker", "next_step", "blueprint_ref")
-                    ).strip()
-                    if text:
-                        records.append((date_str, text))
-        except ValueError:
-            pass
-    return records
+    return _import_workflow_learning().compute_error_signature(error_type, context)
 
 
 def _summarize_learning_counts(root: Path) -> Dict[str, Any]:
-    mem_path = _learning_memory_path(root)
-    summary: Dict[str, Any] = {
-        "candidates": 0,
-        "promoted": 0,
-        "dismissed": 0,
-        "retired": 0,
-        "recurring_promotions": 0,
-        "corrections_tracked": 0,
-        "errors_tracked": 0,
-        "patterns_tracked": 0,
-        "user_profile_count": 0,
-        "guardrail_blocks_total": 0,
-        "guardrail_blocks": {},
-    }
-    if not mem_path.is_file() or _is_junction_or_symlink(mem_path):
-        return summary
-    try:
-        store = _load_learning_memory(mem_path)
-    except ValueError:
-        return summary
-    corrections = store.get("corrections", {})
-    errors = store.get("errors", {})
-    patterns = store.get("patterns", {})
-    user_profile = store.get("user_profile", {})
-    guardrail_blocks = store.get("guardrail_blocks", {})
-    summary["corrections_tracked"] = len(corrections)
-    summary["errors_tracked"] = len(errors)
-    summary["patterns_tracked"] = len(patterns)
-    summary["user_profile_count"] = len(user_profile)
-    block_counts: Dict[str, int] = {}
-    for code, info in guardrail_blocks.items():
-        if isinstance(info, dict):
-            cnt = int(info.get("count") or 0)
-            if cnt > 0:
-                block_counts[str(code)] = cnt
-    summary["guardrail_blocks"] = block_counts
-    summary["guardrail_blocks_total"] = sum(block_counts.values())
-    for bucket in (corrections, errors, patterns):
-        for item in bucket.values():
-            if not isinstance(item, dict):
-                continue
-            st = str(item.get("status") or "").strip()
-            if st == "AUTO_LEARN_CANDIDATE":
-                summary["candidates"] += 1
-            elif st == "PROMOTED":
-                summary["promoted"] += 1
-                if int(item.get("recurred_after_promotion") or 0) >= 2:
-                    summary["recurring_promotions"] += 1
-            elif st == "DISMISSED":
-                summary["dismissed"] += 1
-            elif st == "RETIRED":
-                summary["retired"] += 1
-    return summary
+    return _import_workflow_learning().summarize_learning_counts(root)
 
 
 def _find_learning_entry(store: Dict[str, Any], raw_id: str) -> Tuple[str, str]:
-    for kind, bucket_name in (("correction", "corrections"), ("error", "errors"), ("pattern", "patterns")):
-        bucket = store[bucket_name]
-        if raw_id in bucket:
-            return kind, raw_id
-        for key in bucket.keys():
-            if key.casefold() == raw_id.casefold():
-                return kind, key
-    return "", ""
+    return _import_workflow_learning().find_learning_entry(store, raw_id)
 
 
 def run_learn(
@@ -5059,9 +5102,19 @@ def run_learn(
     error_type: Optional[str] = None,
     context: Optional[str] = None,
     resolution: Optional[str] = None,
+    root_cause: Optional[str] = None,
+    tags: Optional[Sequence[str]] = None,
+    files: Optional[Sequence[str]] = None,
+    failed_approach: Optional[Union[str, Sequence[str]]] = None,
+    failed_approaches: Optional[Sequence[str]] = None,
+    verify_cmd: Optional[str] = None,
+    severity: Optional[str] = None,
     category: Optional[str] = None,
     mistake: Optional[str] = None,
     preferred: Optional[str] = None,
+    query: Optional[str] = None,
+    limit: int = 5,
+    include_retired: bool = False,
     entry_id: Optional[str] = None,
     target: Optional[str] = None,
     outcome: Optional[str] = None,
@@ -5076,510 +5129,695 @@ def run_learn(
     apply: bool = False,
     force: bool = False,
     json_output: bool = False,
+    quiet: bool = False,
     repo_root: Optional[Path] = None,
     now_utc: Optional[datetime] = None,
 ) -> Dict[str, Any]:
-    """Bounded Recursive Self-Improvement CLI: record-error, record-correction, mine, list, promote, dismiss, verify-outcome, profile, prune."""
-    if action not in LEARNING_VALID_ACTIONS:
-        raise ValueError(f"Unsupported learn action: {action}")
+    """Delegates Evolutionary Learning & Recall CLI operations to workflow_learning.py."""
+    return _import_workflow_learning().run_learn(
+        action=action,
+        error_type=error_type,
+        context=context,
+        resolution=resolution,
+        root_cause=root_cause,
+        tags=tags,
+        files=files,
+        failed_approach=failed_approach,
+        failed_approaches=failed_approaches,
+        verify_cmd=verify_cmd,
+        severity=severity,
+        category=category,
+        mistake=mistake,
+        preferred=preferred,
+        query=query,
+        limit=limit,
+        include_retired=include_retired,
+        entry_id=entry_id,
+        target=target,
+        outcome=outcome,
+        profile_op=profile_op,
+        profile_key=profile_key,
+        profile_rule=profile_rule,
+        note=note,
+        min_count=min_count,
+        candidates_only=candidates_only,
+        save_solution=save_solution,
+        stale_days=stale_days,
+        apply=apply,
+        force=force,
+        json_output=json_output,
+        quiet=quiet,
+        repo_root=(repo_root or REPO_ROOT),
+        now_utc=now_utc,
+        load_tasks_fn=_load_tasks_store,
+    )
+
+
+def run_bug(
+    action: str,
+    bug_id: Optional[str] = None,
+    title: Optional[str] = None,
+    severity: Optional[str] = None,
+    status: Optional[str] = None,
+    symptom: Optional[str] = None,
+    root_cause: Optional[str] = None,
+    resolution: Optional[str] = None,
+    verify_cmd: Optional[str] = None,
+    files: Optional[Sequence[str]] = None,
+    tags: Optional[Sequence[str]] = None,
+    failed_approach: Optional[Union[str, Sequence[str]]] = None,
+    record_learning: bool = False,
+    json_output: bool = False,
+    repo_root: Optional[Path] = None,
+    now_utc: Optional[datetime] = None,
+) -> Dict[str, Any]:
+    """Delegates structured Bug Ledger CLI operations to workflow_learning.py."""
+    return _import_workflow_learning().run_bug(
+        action=action,
+        bug_id=bug_id,
+        title=title,
+        severity=severity,
+        status=status,
+        symptom=symptom,
+        root_cause=root_cause,
+        resolution=resolution,
+        verify_cmd=verify_cmd,
+        files=files,
+        tags=tags,
+        failed_approach=failed_approach,
+        record_learning=record_learning,
+        json_output=json_output,
+        repo_root=(repo_root or REPO_ROOT),
+        now_utc=now_utc,
+    )
+
+
+def run_check_command(
+    command: str,
+    fail_on: Optional[str] = None,
+    json_output: bool = False,
+) -> Dict[str, Any]:
+    """Delegates 3-tier command risk classification to workflow_risk.py."""
+    return _import_workflow_risk().run_check_command(
+        command=command,
+        fail_on=fail_on,
+        json_output=json_output,
+    )
+
+
+def run_check_swarm(
+    files: Sequence[str],
+    streams: int = 1,
+    quota: Optional[int] = None,
+    json_output: bool = False,
+    repo_root: Optional[Path] = None,
+) -> Dict[str, Any]:
+    if streams < 1:
+        raise ValueError("--streams must be >= 1")
+    if quota is not None and not (0 <= quota <= 100):
+        raise ValueError("--quota must be between 0 and 100")
     root = (repo_root or REPO_ROOT).resolve()
-    mem_path = _learning_memory_path(root)
-    if _is_junction_or_symlink(mem_path) or _is_junction_or_symlink(mem_path.parent):
-        raise ValueError(f"Refused to access learning memory through symlink/junction: {mem_path}")
-    with _file_lock(mem_path.parent / ".learning_memory.lock"):
-        return _run_learn_locked(
-            action=action,
-            error_type=error_type,
-            context=context,
-            resolution=resolution,
-            category=category,
-            mistake=mistake,
-            preferred=preferred,
-            entry_id=entry_id,
-            target=target,
-            outcome=outcome,
-            profile_op=profile_op,
-            profile_key=profile_key,
-            profile_rule=profile_rule,
-            note=note,
-            min_count=min_count,
-            candidates_only=candidates_only,
-            save_solution=save_solution,
-            stale_days=stale_days,
-            apply=apply,
-            force=force,
-            json_output=json_output,
-            root=root,
-            mem_path=mem_path,
-            now_utc=now_utc,
+    ok, reason = should_trigger_swarm(
+        modified_files=files,
+        disjoint_streams=streams,
+        fallback_quota_pct=quota,
+        repo_root=root,
+    )
+    ck = _load_context_json(root)
+    meaningful = _collect_meaningful_paths(files)
+    pool = str(ck.get("swarm_pool") or DEFAULT_SWARM_POOL).strip().lower()
+    if pool not in VALID_SWARM_POOLS:
+        pool = DEFAULT_SWARM_POOL
+    criteria = _resolve_swarm_criteria(ck)
+    report: Dict[str, Any] = {
+        "should_swarm": ok,
+        "reason": reason,
+        "auto_swarm_enabled": _is_auto_feature_enabled(root, "auto_swarm", default=False),
+        "non_artifact_file_count": len(meaningful),
+        "disjoint_streams": streams,
+        "fallback_quota_pct": quota,
+        "swarm_pool": pool,
+        "swarm_criteria": criteria,
+        "skill_path": ".agents/skills/auto-swarm/SKILL.md",
+        "next_step": (
+            "Read .agents/skills/auto-swarm/SKILL.md and invoke swarm after /approve and Pre-Action Backup."
+            if ok
+            else "Stay in Tier 0/1 (in-line or invoke_subagent) unless the user explicitly invokes /swarm."
+        ),
+    }
+    if json_output:
+        print(json.dumps(report, indent=2, ensure_ascii=False))
+    else:
+        status = "TRIGGER" if ok else "SKIP"
+        print(f"[CheckSwarm {status}] {reason} | pool={pool}")
+        print(f"  Next: {report['next_step']}")
+    return report
+
+
+def run_audit_diff(
+    base: Optional[str] = None,
+    diff_file: Optional[Path] = None,
+    json_output: bool = False,
+    repo_root: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Delegates Anti-Quick-Fix diff auditing to workflow_risk.py."""
+    return _import_workflow_risk().run_audit_diff(
+        base=base,
+        diff_file=diff_file,
+        json_output=json_output,
+        repo_root=(repo_root or REPO_ROOT),
+    )
+
+
+TOOL_PROVISIONING_CATALOG: Dict[str, Dict[str, str]] = {
+    "git": {
+        "purpose": "Version history, diff inspection, and safe checkpoints",
+        "install_cmd": "Install Git from https://git-scm.com/downloads (or winget/brew/apt install git)",
+        "fallback": "Use `workflow_ops.py backup` + `workflow_ops.py diff` for non-Git projects",
+    },
+    "ruff": {
+        "purpose": "Fast Python linting, formatting, and static bug screening",
+        "install_cmd": "python -m pip install ruff",
+        "fallback": "Use `python -m py_compile` and `verify_workflow.py` for syntax checks",
+    },
+    "pytest": {
+        "purpose": "Python unit and integration test execution",
+        "install_cmd": "python -m pip install pytest",
+        "fallback": "Use built-in `python -m unittest discover` (zero dependencies)",
+    },
+    "uv": {
+        "purpose": "Fast isolated Python environment and dependency manager",
+        "install_cmd": "python -m pip install uv",
+        "fallback": "Use built-in `python -m venv .venv` and `pip`",
+    },
+    "node": {
+        "purpose": "JavaScript/TypeScript runtime and frontend tooling",
+        "install_cmd": "Install Node.js LTS from https://nodejs.org/",
+        "fallback": "Use Python stdlib tools for backend/data workflows",
+    },
+    "npm": {
+        "purpose": "Node.js package manager and script runner",
+        "install_cmd": "Bundled with Node.js LTS (https://nodejs.org/)",
+        "fallback": "Use pnpm or built-in runtime scripts if already present",
+    },
+    "pnpm": {
+        "purpose": "Fast disk-efficient Node.js package manager",
+        "install_cmd": "corepack enable pnpm (or npm install -g pnpm)",
+        "fallback": "Use `npm` bundled with Node.js",
+    },
+    "eslint": {
+        "purpose": "JavaScript/TypeScript static analysis and linting",
+        "install_cmd": "npm install --save-dev eslint",
+        "fallback": "Use `tsc --noEmit` for TypeScript static checks",
+    },
+    "vitest": {
+        "purpose": "Fast JavaScript/TypeScript unit and component tests",
+        "install_cmd": "npm install --save-dev vitest",
+        "fallback": "Use built-in `node --test` (Node 18+)",
+    },
+    "playwright": {
+        "purpose": "Headless browser automation, E2E testing, and UI screenshots",
+        "install_cmd": "npm install --save-dev @playwright/test && npx playwright install",
+        "fallback": "Delegate live visual UI inspection to Antigravity's built-in `browser` subagent",
+    },
+    "ffmpeg": {
+        "purpose": "Video/audio transcoding, trimming, muxing, and frame extraction",
+        "install_cmd": "winget install Gyan.FFmpeg (Windows) | brew install ffmpeg (macOS) | apt install ffmpeg (Linux)",
+        "fallback": "Inspect short videos/audio directly with multimodal `read_file`",
+    },
+    "ffprobe": {
+        "purpose": "Inspect exact video/audio resolution, FPS, codecs, and duration",
+        "install_cmd": "Bundled with FFmpeg installation",
+        "fallback": "Inspect media directly with multimodal `read_file`",
+    },
+    "pillow": {
+        "purpose": "Programmatic image resizing, cropping, format conversion, and layout checks",
+        "install_cmd": "python -m pip install pillow",
+        "fallback": "Use `image-generator` subagent or multimodal `read_file` for visual inspection",
+    },
+    "moviepy": {
+        "purpose": "Scriptable Python video editing and compositing",
+        "install_cmd": "python -m pip install moviepy",
+        "fallback": "Use direct `ffmpeg` CLI commands",
+    },
+    "google-genai": {
+        "purpose": "Official Google Gemini SDK for multimodal, image, audio, and video generation",
+        "install_cmd": "python -m pip install google-genai",
+        "fallback": "Use Antigravity's built-in `image-generator` subagent or `gemini-api` plugin CLI",
+    },
+    "pandas": {
+        "purpose": "Tabular data cleaning, joins, aggregation, and CSV/Excel analysis",
+        "install_cmd": "python -m pip install pandas",
+        "fallback": "Use Python stdlib `csv`, `json`, and `statistics` for small datasets",
+    },
+    "numpy": {
+        "purpose": "Fast vectorized numerical and statistical computation",
+        "install_cmd": "python -m pip install numpy",
+        "fallback": "Use Python stdlib `math` and `statistics`",
+    },
+    "openpyxl": {
+        "purpose": "Read, write, and format `.xlsx` spreadsheets with formulas",
+        "install_cmd": "python -m pip install openpyxl",
+        "fallback": "Inspect spreadsheets with multimodal `read_file` or export to CSV",
+    },
+    "duckdb": {
+        "purpose": "Fast local SQL analytics over CSV, Parquet, and JSON files",
+        "install_cmd": "python -m pip install duckdb",
+        "fallback": "Use Python stdlib `sqlite3` for local relational SQL queries",
+    },
+    "matplotlib": {
+        "purpose": "Static publication-ready charts and plots from Python",
+        "install_cmd": "python -m pip install matplotlib",
+        "fallback": "Render interactive inline charts using `generative_ui`",
+    },
+    "seaborn": {
+        "purpose": "Statistical data visualizations built on Matplotlib",
+        "install_cmd": "python -m pip install seaborn",
+        "fallback": "Use `matplotlib` or interactive `generative_ui` charts",
+    },
+    "plotly": {
+        "purpose": "Interactive HTML dashboards and zoomable data visualizations",
+        "install_cmd": "python -m pip install plotly",
+        "fallback": "Render interactive inline charts using `generative_ui`",
+    },
+    "pypdf": {
+        "purpose": "PDF text extraction, splitting, and merging",
+        "install_cmd": "python -m pip install pypdf",
+        "fallback": "Inspect PDF pages directly with multimodal `read_file`",
+    },
+    "pdfplumber": {
+        "purpose": "Accurate PDF table and layout extraction",
+        "install_cmd": "python -m pip install pdfplumber",
+        "fallback": "Inspect PDF pages visually with multimodal `read_file`",
+    },
+    "python-docx": {
+        "purpose": "Generate and edit Microsoft Word (`.docx`) documents",
+        "install_cmd": "python -m pip install python-docx",
+        "fallback": "Read `.docx` via multimodal `read_file` or author Markdown reports",
+    },
+    "python-pptx": {
+        "purpose": "Generate and edit PowerPoint (`.pptx`) slide decks",
+        "install_cmd": "python -m pip install python-pptx",
+        "fallback": "Read `.pptx` via multimodal `read_file` or render interactive slides via `generative_ui`",
+    },
+    "reportlab": {
+        "purpose": "Programmatic PDF report generation from Python",
+        "install_cmd": "python -m pip install reportlab",
+        "fallback": "Generate clean Markdown or HTML reports",
+    },
+}
+
+_TASK_CLI_RULES: Tuple[Tuple[re.Pattern[str], str, str], ...] = (
+    (
+        re.compile(r"(?:bug|fix|error|fail|crash|debug|rca|broken|บั๊ก|แก้บั๊ก|ผิดพลาด|พัง|ล้มเหลว)", re.IGNORECASE),
+        "python .agents/scripts/workflow_ops.py learn recall --query \"<symptom>\" && python .agents/scripts/workflow_ops.py bug add --title \"<title>\" --severity major",
+        "Recall prior verified fixes/dead-ends first and track defects in the structured Bug Ledger.",
+    ),
+    (
+        re.compile(r"(?:diff|audit|review|quality|refactor|shortcut|quick[- ]?fix|ตรวจ|ออดิท|รีวิว|แก้โค้ด)", re.IGNORECASE),
+        "python .agents/scripts/workflow_ops.py audit-diff && python .agents/scripts/workflow_ops.py inspect --mode quick",
+        "Run deterministic Anti-Quick-Fix diff screening and fast workflow verification.",
+    ),
+    (
+        re.compile(r"(?:deploy|migrate|migration|database|sql|drop|delete|publish|terraform|kubectl|docker|release|force|สิทธิ์|ลบ|ฐานข้อมูล)", re.IGNORECASE),
+        "python .agents/scripts/workflow_ops.py check-command \"<cmd>\" && python .agents/scripts/workflow_ops.py backup --topic \"<topic>\" <files...>",
+        "Classify command risk (Red/Amber/Green) with dry-run & rollback guidance and create a SHA-256 backup before mutating.",
+    ),
+    (
+        re.compile(r"(?:setup|onboard|existing|scan|init|config|placeholder|ตั้งค่า|โปรเจกต์เดิม|สำรวจ)", re.IGNORECASE),
+        "python .agents/scripts/workflow_ops.py scan-project && python .agents/scripts/workflow_ops.py preflight",
+        "Auto-detect project structure/stack and verify local tool readiness before configuring.",
+    ),
+    (
+        re.compile(r"(?:architecture|design|blueprint|schema|adr|decision|สถาปัตย์|ออกแบบ|พิมพ์เขียว)", re.IGNORECASE),
+        "python .agents/scripts/workflow_ops.py learn recall --query \"<topic>\" && python .agents/scripts/workflow_ops.py adr --title \"<t>\" --context \"<c>\" --decision \"<d>\"",
+        "Check prior ADRs/lessons before designing and record architectural decisions cleanly.",
+    ),
+    (
+        re.compile(r"(?:context|handoff|long|quota|compact|session|task|งานค้าง|ส่งต่องาน|โควตา)", re.IGNORECASE),
+        "python .agents/scripts/workflow_ops.py context-usage && python .agents/scripts/workflow_ops.py task list --sort priority",
+        "Check 4-level context usage and prioritize cross-session tasks before handing off.",
+    ),
+    (
+        re.compile(r"(?:large|many files|parallel|team|multi-module|migrate all|swarm|หลายไฟล์|ขนาน|โปรเจกต์ใหญ่)", re.IGNORECASE),
+        "python .agents/scripts/workflow_ops.py check-swarm --files <f...> --streams <N> --json",
+        "Evaluate Tier 2 Auto-Swarm criteria (auto_swarm, swarm_criteria, swarm_pool) before reading .agents/skills/auto-swarm/SKILL.md.",
+    ),
+)
+
+_TASK_HARNESS_RULES: Tuple[Tuple[re.Pattern[str], str, str, str], ...] = (
+    (
+        re.compile(r"(?:unclear|idea|explore|brainstorm|requirement|spec|ไม่ชัด|เริ่มโปรเจกต์|ความต้องการ|ไอเดีย)", re.IGNORECASE),
+        "/grill-me",
+        "native_slash_command",
+        "Interactive requirement interview to surface hidden edge cases and decisions before planning (user types `/grill-me` + Enter).",
+    ),
+    (
+        re.compile(r"(?:plan|architecture|design|blueprint|roadmap|multi-step|วางแผน|ออกแบบ|พิมพ์เขียว|โครงสร้าง)", re.IGNORECASE),
+        "/plan",
+        "native_slash_command",
+        "Step-by-step planning mode before editing files (user types `/plan` + Enter, or delegate to `@planner`).",
+    ),
+    (
+        re.compile(r"(?:hard|complex|stuck|intermittent|race|persistent|deep|ซับซ้อน|แก้ไม่ตก|บั๊กยาก|วนซ้ำ)", re.IGNORECASE),
+        "/auto-boost (or native /boost after 3 failed attempts)",
+        "workflow_skill_or_native",
+        "Runs 2-angle parallel investigation + deep synthesis + bounded 3-round verify loop before escalating to native `/boost`.",
+    ),
+    (
+        re.compile(r"(?:web|website|ui|frontend|page|click|login|form|browser|playwright|react|next|vue|เว็บ|หน้าเว็บ|เบราว์เซอร์)", re.IGNORECASE),
+        "browser subagent (/browser)",
+        "builtin_subagent",
+        "Operates the built-in webview browser to test live interactive UI, clicks, forms, and visual rendering.",
+    ),
+    (
+        re.compile(r"(?:image|poster|thumbnail|mockup|logo|banner|graphic|illustration|ภาพ|รูปภาพ|ออกแบบภาพ|โลโก้)", re.IGNORECASE),
+        "image-generator subagent + multimodal read_file",
+        "builtin_subagent",
+        "Generates/edits visual assets from a brief and inspects rendered outputs visually.",
+    ),
+    (
+        re.compile(r"(?:chart|graph|diagram|dashboard|interactive|demo|prototype|visualize|กราฟ|แผนภาพ|แดชบอร์ด|สาธิต)", re.IGNORECASE),
+        "generative_ui",
+        "builtin_skill",
+        "Renders interactive HTML widgets, charts, or visual walkthroughs inline in chat without mutating project files.",
+    ),
+    (
+        re.compile(r"(?:pdf|docx|pptx|xlsx|csv|excel|spreadsheet|video|audio|mp4|mp3|เอกสาร|สเปรดชีต|วิดีโอ|เสียง)", re.IGNORECASE),
+        "multimodal read_file",
+        "builtin_tool",
+        "Directly inspects PDFs, Word/PowerPoint/Excel files, images, audio, and video frames natively.",
+    ),
+    (
+        re.compile(r"(?:schedule|cron|every day|recurring|daily|weekly|timer|automate|ตั้งเวลา|ประจำวัน|อัตโนมัติ)", re.IGNORECASE),
+        "/schedule (automation)",
+        "native_slash_command",
+        "Schedules recurring cron jobs or one-shot background timers (user types `/schedule` + Enter).",
+    ),
+    (
+        re.compile(r"(?:large|many files|parallel|team|multi-module|migrate all|หลายไฟล์|ขนาน|โปรเจกต์ใหญ่)", re.IGNORECASE),
+        "/teamwork (or Tier 2 swarm when auto_swarm=on)",
+        "native_slash_command",
+        "Coordinates parallel agents across disjoint workstreams for large multi-file initiatives.",
+    ),
+)
+
+_TASK_MARKETPLACE_RULES: Tuple[Tuple[re.Pattern[str], str, str], ...] = (
+    (
+        re.compile(r"(?:github|\bpr\b|pull request|github actions|issue|repo|release|กิตฮับ)", re.IGNORECASE),
+        "GitHub Plugin (`gh` CLI)",
+        "Manage PRs, issues, CI runs, and releases cleanly instead of brittle web scraping or manual curl calls.",
+    ),
+    (
+        re.compile(r"(?:figma|design token|component spec|ฟิกมา)", re.IGNORECASE),
+        "Figma Plugin / MCP (`antigravity-plugins-partners/plugin/figma`)",
+        "Inspect live Figma frames, tokens, and Code Connect mappings directly.",
+    ),
+    (
+        re.compile(r"(?:canva|social post|brand kit|แคนวา)", re.IGNORECASE),
+        "Canva Plugin / MCP (`antigravity-plugins-partners/plugin/canva`)",
+        "Create, resize, and brand-check Canva designs directly.",
+    ),
+    (
+        re.compile(r"(?:notion|workspace wiki|โนชัน)", re.IGNORECASE),
+        "Notion Plugin / MCP (`antigravity-plugins-partners/plugin/notion`)",
+        "Read and update Notion docs, specs, and databases directly.",
+    ),
+    (
+        re.compile(r"(?:supabase|postgres|rls|pgvector|ซูพาเบส)", re.IGNORECASE),
+        "Supabase Plugin / MCP (`antigravity-plugins-partners/plugin/supabase`)",
+        "Manage Supabase schemas, auth, storage, and Postgres queries safely.",
+    ),
+    (
+        re.compile(r"(?:cloudflare|wrangler|workers|durable object|turnstile|\bd1\b|\br2\b|\bkv\b|คลาวด์แฟลร์)", re.IGNORECASE),
+        "Cloudflare Plugin (`cf` CLI / `wrangler`)",
+        "Build, profile, and deploy Workers, D1, KV, R2, and Turnstile with official tooling.",
+    ),
+    (
+        re.compile(r"(?:google drive|gdrive|google sheets|gsheets|gmail|google docs|google slides|กูเกิลชีต|กูเกิลไดรฟ์)", re.IGNORECASE),
+        "Google Workspace Plugins (`gdrive` / `gsheets`)",
+        "Read/write Google Drive files and Sheets via sanctioned OAuth plugins rather than manual exports.",
+    ),
+    (
+        re.compile(r"(?:devtools|lighthouse|core web vitals|puppeteer|web perf|performance profile|ความเร็วเว็บ)", re.IGNORECASE),
+        "Chrome DevTools Plugin (`antigravity-plugins-official/plugin/chrome-devtools-plugin`)",
+        "Run deep Chrome DevTools traces, Lighthouse audits, and DOM/network debugging.",
+    ),
+    (
+        re.compile(r"(?:vercel|netlify|deploy web|โฮสติ้ง|ดีพลอย)", re.IGNORECASE),
+        "Vercel / Netlify Hosting Plugin",
+        "Inspect deployments, environment variables, and edge logs directly.",
+    ),
+    (
+        re.compile(r"(?:stripe|payment|billing|checkout|ชำระเงิน)", re.IGNORECASE),
+        "Stripe Plugin (`antigravity-plugins-partners/plugin/stripe`)",
+        "Inspect Stripe objects, webhooks, and test-mode billing safely.",
+    ),
+    (
+        re.compile(r"(?:linear|jira|ticket|sprint|ทิกเก็ต)", re.IGNORECASE),
+        "Linear Plugin (`antigravity-plugins-partners/plugin/linear`)",
+        "Sync issues, cycles, and project tracking directly.",
+    ),
+    (
+        re.compile(r"(?:gemini api|live api|tts|speech|genie|omni|embedding|rag|เจมิไน)", re.IGNORECASE),
+        "Gemini API Plugin (`gemini-api` CLI + Docs MCP)",
+        "Use up-to-date Google GenAI SDK docs and CLI media/research tooling.",
+    ),
+)
+
+_DOMAIN_SIGNAL_PATTERNS: Dict[str, re.Pattern[str]] = {
+    "visual-video": re.compile(
+        r"(?:video|audio|ffmpeg|ffprobe|mp4|mov|render|storyboard|thumbnail|image|poster|graphic|design|animation|clip|subtitle|วิดีโอ|ตัดต่อ|ภาพ|เสียง|แอนิเมชัน)",
+        re.IGNORECASE,
+    ),
+    "docs-data": re.compile(
+        r"(?:csv|excel|xlsx|spreadsheet|pandas|duckdb|dataframe|dataset|analytics|statistics|chart|plot|pdf|docx|pptx|report|slide|sql|ข้อมูล|วิเคราะห์|รายงาน|ตาราง|สเปรดชีต|กราฟ|เอกสาร)",
+        re.IGNORECASE,
+    ),
+    "coding": re.compile(
+        r"(?:code|api|backend|frontend|app|web|script|bug|test|lint|refactor|python|typescript|javascript|node|react|next|git|cli|hook|โค้ด|บั๊ก|ทดสอบ|เว็บ|ระบบ|สคริปต์)",
+        re.IGNORECASE,
+    ),
+}
+
+
+def _scan_local_tools_catalog(root: Path, task_text: str) -> List[Dict[str, Any]]:
+    tools_dir = root / "artifacts" / "tools"
+    if not tools_dir.is_dir() or _is_junction_or_symlink(tools_dir):
+        return []
+    readme_lines: List[str] = []
+    readme = tools_dir / "README.md"
+    if readme.is_file() and not _is_junction_or_symlink(readme):
+        readme_lines = readme.read_text(encoding="utf-8", errors="replace").splitlines()
+
+    task_tokens = set(re.findall(r"[a-z0-9_]{2,}|[\u0E00-\u0E7F]{2,}", task_text.lower()))
+    found: List[Dict[str, Any]] = []
+    for item in sorted(tools_dir.rglob("*")):
+        if not item.is_file() or item.name.lower() == "readme.md" or _is_junction_or_symlink(item):
+            continue
+        if item.suffix.lower() not in {".py", ".sh", ".ps1", ".js", ".mjs", ".ts"}:
+            continue
+        rel = item.relative_to(root).as_posix()
+        desc = ""
+        for ln in readme_lines:
+            if item.name in ln or rel in ln:
+                desc = re.sub(r"^\s*[-*]\s*", "", ln).strip()
+                break
+        haystack = f"{item.stem} {rel} {desc}".lower()
+        hay_tokens = set(re.findall(r"[a-z0-9_]{2,}|[\u0E00-\u0E7F]{2,}", haystack))
+        overlap = sorted(task_tokens.intersection(hay_tokens))
+        found.append(
+            {
+                "path": rel,
+                "name": item.name,
+                "description": desc or f"Reusable local helper script ({rel})",
+                "run_cmd": f"python .agents/scripts/workflow_ops.py inspect --mode tools-only --tool {rel}"
+                if item.suffix.lower() == ".py"
+                else rel,
+                "matched_tokens": overlap,
+                "relevance": len(overlap),
+            }
+        )
+    found.sort(key=lambda x: (-int(x["relevance"]), x["path"]))
+    return found
+
+
+def run_suggest_tools(
+    task: str,
+    profile: Optional[str] = None,
+    check_env: bool = False,
+    python_exe: Optional[str] = None,
+    json_output: bool = False,
+    repo_root: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Recommends and verifies tools for a task across 4 layers (CLI/local, Harness, Preflight stack, Plugins/MCP)."""
+    clean_task = str(task or "").strip()
+    if not clean_task:
+        raise ValueError("suggest-tools requires a non-empty --task description.")
+    root = (repo_root or REPO_ROOT).resolve()
+    active_profile = _resolve_active_profile(root, profile=profile)
+
+    matched_domains = [dom for dom, pat in _DOMAIN_SIGNAL_PATTERNS.items() if pat.search(clean_task)]
+    if active_profile == "all-in-one":
+        effective_domains = matched_domains or ["coding", "visual-video", "docs-data"]
+    elif profile is not None:
+        effective_domains = [active_profile] + [d for d in matched_domains if d != active_profile]
+    else:
+        effective_domains = matched_domains or [active_profile]
+
+    if len(set(matched_domains)) >= 2:
+        recommended_profile = "all-in-one"
+    elif len(matched_domains) == 1:
+        recommended_profile = matched_domains[0]
+    else:
+        recommended_profile = active_profile
+
+    workflow_cli: List[Dict[str, str]] = []
+    seen_cli: set[str] = set()
+    for pat, cmd_str, why in _TASK_CLI_RULES:
+        if pat.search(clean_task) and cmd_str not in seen_cli:
+            seen_cli.add(cmd_str)
+            workflow_cli.append({"command": cmd_str, "why": why})
+    if not workflow_cli:
+        workflow_cli.append(
+            {
+                "command": "python .agents/scripts/workflow_ops.py learn recall --query \"<topic>\" && python .agents/scripts/workflow_ops.py inspect --mode quick",
+                "why": "Check past lessons first and confirm workflow health before making edits.",
+            }
         )
 
+    local_helpers = _scan_local_tools_catalog(root, clean_task)
 
-def _run_learn_locked(
-    *,
-    action: str,
-    error_type: Optional[str],
-    context: Optional[str],
-    resolution: Optional[str],
-    category: Optional[str],
-    mistake: Optional[str],
-    preferred: Optional[str],
-    entry_id: Optional[str],
-    target: Optional[str],
-    outcome: Optional[str],
-    profile_op: Optional[str],
-    profile_key: Optional[str],
-    profile_rule: Optional[str],
-    note: Optional[str],
-    min_count: int,
-    candidates_only: bool,
-    save_solution: bool,
-    stale_days: int,
-    apply: bool,
-    force: bool,
-    json_output: bool,
-    root: Path,
-    mem_path: Path,
-    now_utc: Optional[datetime],
-) -> Dict[str, Any]:
-    now = (now_utc or _utc_now()).astimezone(timezone.utc)
-    now_iso = _format_rfc3339_utc(now)
-
-    if action == "record-error":
-        et = (error_type or "").strip()
-        ctx = (context or "").strip()
-        res = (resolution or "").strip()
-        if not et or not ctx:
-            raise ValueError("learn record-error requires non-empty --type and --context.")
-        _assert_no_secrets(et, ctx, res)
-        store = _load_learning_memory(mem_path)
-        sig = _compute_error_signature(et, ctx)
-        eid = f"ERR-{sig}"
-        existing = store["errors"].get(eid)
-        if isinstance(existing, dict):
-            existing["count"] = int(existing.get("count") or 0) + 1
-            existing["last_seen"] = now_iso
-            if res:
-                existing["resolution"] = res
-            prev_status = str(existing.get("status") or "OBSERVING")
-            if prev_status == "PROMOTED" and not force:
-                existing["status"] = "PROMOTED"
-                existing["recurred_after_promotion"] = int(existing.get("recurred_after_promotion") or 0) + 1
-            elif prev_status in ("DISMISSED", "RETIRED") and not force:
-                existing["status"] = prev_status
-            else:
-                existing["status"] = "AUTO_LEARN_CANDIDATE" if existing["count"] >= 2 else "OBSERVING"
-            entry = existing
-        else:
-            entry = {
-                "id": eid,
-                "signature": sig,
-                "error_type": et,
-                "context": ctx,
-                "resolution": res,
-                "count": 1,
-                "first_seen": now_iso,
-                "last_seen": now_iso,
-                "status": "OBSERVING",
-                "promoted_to": "",
-                "promoted_at": "",
-                "recurred_after_promotion": 0,
-                "verified_useful_count": 0,
-                "last_verified_useful_at": "",
-                "note": "",
+    native_harness: List[Dict[str, str]] = []
+    seen_harness: set[str] = set()
+    for pat, name, kind, why in _TASK_HARNESS_RULES:
+        if pat.search(clean_task) and name not in seen_harness:
+            seen_harness.add(name)
+            native_harness.append({"tool": name, "kind": kind, "why": why})
+    if not native_harness:
+        native_harness.append(
+            {
+                "tool": "/plan (or /grill-me if scope is unclear)",
+                "kind": "native_slash_command",
+                "why": "Clarify goals and align on an approved checklist before modifying files.",
             }
-            store["errors"][eid] = entry
-        _save_learning_memory(mem_path, store)
-        result: Dict[str, Any] = {"action": "record-error", "entry": entry}
-        if json_output:
-            _safe_print(json.dumps(result, indent=2, ensure_ascii=False))
-        else:
-            rec_suffix = (
-                f" recurred_after_promotion={entry.get('recurred_after_promotion', 0)}"
-                if entry.get("status") == "PROMOTED" and int(entry.get("recurred_after_promotion") or 0) > 0
-                else ""
-            )
-            _safe_print(
-                f"[Learn] {eid} ({entry['error_type']}) count={entry['count']} status={entry['status']}{rec_suffix}"
-            )
-        return result
+        )
 
-    if action == "record-correction":
-        cat = (category or "workflow").strip()
-        mst = (mistake or "").strip()
-        pref = (preferred or "").strip()
-        if not mst or not pref:
-            raise ValueError("learn record-correction requires non-empty --mistake and --preferred.")
-        _assert_no_secrets(cat, mst, pref)
-        store = _load_learning_memory(mem_path)
-        sig = _compute_error_signature(cat, mst)
-        cid = f"COR-{sig}"
-        existing = store["corrections"].get(cid)
-        if isinstance(existing, dict):
-            existing["count"] = int(existing.get("count") or 0) + 1
-            existing["last_seen"] = now_iso
-            existing["preferred"] = pref
-            prev_status = str(existing.get("status") or "OBSERVING")
-            if prev_status == "PROMOTED" and not force:
-                existing["status"] = "PROMOTED"
-                existing["recurred_after_promotion"] = int(existing.get("recurred_after_promotion") or 0) + 1
-            elif prev_status in ("DISMISSED", "RETIRED") and not force:
-                existing["status"] = prev_status
-            else:
-                existing["status"] = "AUTO_LEARN_CANDIDATE" if existing["count"] >= 2 else "OBSERVING"
-            entry = existing
-        else:
-            entry = {
-                "id": cid,
-                "signature": sig,
-                "category": cat,
-                "mistake": mst,
-                "preferred": pref,
-                "count": 1,
-                "first_seen": now_iso,
-                "last_seen": now_iso,
-                "status": "OBSERVING",
-                "promoted_to": "",
-                "promoted_at": "",
-                "recurred_after_promotion": 0,
-                "verified_useful_count": 0,
-                "last_verified_useful_at": "",
-                "note": "",
-            }
-            store["corrections"][cid] = entry
-        _save_learning_memory(mem_path, store)
-        result = {"action": "record-correction", "entry": entry}
-        if json_output:
-            _safe_print(json.dumps(result, indent=2, ensure_ascii=False))
-        else:
-            _safe_print(
-                f"[Learn Correction] {cid} ({entry['category']}) count={entry['count']} status={entry['status']}"
-            )
-        return result
+    probe_profile = "all-in-one" if len(effective_domains) > 1 else effective_domains[0]
+    preflight_data: Optional[Dict[str, Any]] = None
+    available_set: set[str] = set()
+    missing_set: set[str] = set()
+    if check_env:
+        preflight_data = _probe_environment_preflight(
+            probe_profile, repo_root=root, python_exe=python_exe
+        )
+        available_set = set(preflight_data.get("available") or [])
+        missing_set = set(preflight_data.get("missing_recommended") or [])
 
-    if action == "mine":
-        if min_count < 1:
-            raise ValueError("--min-count must be >= 1.")
-        store = _load_learning_memory(mem_path)
-        records = _collect_mine_records(root)
-        mined_list: List[Dict[str, Any]] = []
-        for pat_id, label, regex, rec_tier, proposal in LEARNING_MINE_RULES:
-            matches = [d for d, txt in records if regex.search(txt)]
-            if not matches:
+    task_low = clean_task.lower()
+    domain_stack: List[Dict[str, Any]] = []
+    seen_tools: set[str] = set()
+    for dom in effective_domains:
+        spec = PROFILE_PREFLIGHT_SPECS.get(dom, {})
+        ordered_labels: List[str] = []
+        for group_key in ("binaries", "python_binaries", "node_binaries", "python_modules"):
+            for _raw_cmd, label in spec.get(group_key, ()):
+                if label not in ordered_labels:
+                    ordered_labels.append(label)
+        for label in ordered_labels:
+            if label in seen_tools:
                 continue
-            count = len(matches)
-            dated = [d for d in matches if d]
-            latest_date = max(dated) if dated else now.strftime("%Y-%m-%d")
-            existing = store["patterns"].get(pat_id)
-            prev_status = str(existing.get("status") or "") if isinstance(existing, dict) else ""
-            if prev_status in ("PROMOTED", "DISMISSED", "RETIRED") and not force:
-                status = prev_status
-                promoted_to = str(existing.get("promoted_to") or "")
-                promoted_at = str(existing.get("promoted_at") or "")
-                prev_note = str(existing.get("note") or "")
-            else:
-                status = "AUTO_LEARN_CANDIDATE" if count >= min_count else "OBSERVING"
-                promoted_to = ""
-                promoted_at = ""
-                prev_note = str(existing.get("note") or "") if isinstance(existing, dict) else ""
-            entry = {
-                "id": pat_id,
-                "label": label,
-                "count": count,
-                "latest_date": latest_date,
-                "recommended_tier": rec_tier,
-                "proposal": proposal,
-                "status": status,
-                "promoted_to": promoted_to,
-                "promoted_at": promoted_at,
-                "recurred_after_promotion": int(existing.get("recurred_after_promotion") or 0) if isinstance(existing, dict) else 0,
-                "verified_useful_count": int(existing.get("verified_useful_count") or 0) if isinstance(existing, dict) else 0,
-                "last_verified_useful_at": str(existing.get("last_verified_useful_at") or "") if isinstance(existing, dict) else "",
-                "note": prev_note,
-                "updated_at": now_iso,
-            }
-            store["patterns"][pat_id] = entry
-            mined_list.append(entry)
-        mined_list.sort(key=lambda x: (-int(x["count"]), str(x["id"])))
-        _save_learning_memory(mem_path, store)
-        candidates = [p for p in mined_list if p["status"] == "AUTO_LEARN_CANDIDATE"]
-        result = {
-            "action": "mine",
-            "records_scanned": len(records),
-            "min_count": min_count,
-            "patterns": mined_list,
-            "candidates": len(candidates),
-        }
-        if json_output:
-            _safe_print(json.dumps(result, indent=2, ensure_ascii=False))
-        else:
-            _safe_print(
-                f"[Learn Mine] Scanned {len(records)} records -> {len(mined_list)} patterns ({len(candidates)} candidates)"
+            seen_tools.add(label)
+            meta = TOOL_PROVISIONING_CATALOG.get(
+                label,
+                {
+                    "purpose": f"Recommended {dom} stack tool",
+                    "install_cmd": f"Install `{label}` using your package manager",
+                    "fallback": "Use built-in language or Antigravity tools",
+                },
             )
-            for item in mined_list:
-                _safe_print(
-                    f"  - {item['id']} [{item['status']}] count={item['count']} tier={item['recommended_tier']} | {item['label']}"
-                )
-        return result
-
-    if action == "list":
-        store = _load_learning_memory(mem_path)
-        kind_order = {"correction": 0, "error": 1, "pattern": 2}
-        items: List[Dict[str, Any]] = []
-        for kind, bucket in (
-            ("correction", store["corrections"]),
-            ("error", store["errors"]),
-            ("pattern", store["patterns"]),
-        ):
-            for item in bucket.values():
-                if not isinstance(item, dict):
-                    continue
-                if candidates_only and item.get("status") != "AUTO_LEARN_CANDIDATE":
-                    continue
-                row = dict(item)
-                row["kind"] = kind
-                items.append(row)
-        items.sort(key=lambda x: (kind_order.get(x["kind"], 9), -int(x.get("count") or 0), str(x.get("id") or "")))
-        result = {
-            "action": "list",
-            "candidates_only": candidates_only,
-            "count": len(items),
-            "items": items,
-            "user_profile": store.get("user_profile", {}),
-            "guardrail_blocks": store.get("guardrail_blocks", {}),
-        }
-        if json_output:
-            _safe_print(json.dumps(result, indent=2, ensure_ascii=False))
-        else:
-            if not items:
-                _safe_print("[Learn] No matching learning memory entries.")
-            else:
-                _safe_print(f"[Learn] {len(items)} entry(s):")
-                for item in items:
-                    title = (
-                        f"{item.get('category')}: {item.get('mistake')}"
-                        if item["kind"] == "correction"
-                        else (item.get("error_type") or item.get("label") or item.get("id"))
-                    )
-                    rec = int(item.get("recurred_after_promotion") or 0)
-                    rec_tag = f" [RECURRED x{rec}]" if item.get("status") == "PROMOTED" and rec > 0 else ""
-                    _safe_print(
-                        f"  - {item['id']} ({item['kind']}) [{item.get('status')}]{rec_tag} count={item.get('count', 0)} | {title}"
-                    )
-            if not candidates_only:
-                prof = store.get("user_profile", {})
-                blocks = store.get("guardrail_blocks", {})
-                if prof:
-                    _safe_print(f"  User profile preferences: {len(prof)}/{LEARNING_PROFILE_MAX_ITEMS}")
-                if blocks:
-                    block_summary = ", ".join(
-                        f"{k}={int(v.get('count') or 0)}"
-                        for k, v in sorted(blocks.items(), key=lambda kv: -int((kv[1] or {}).get("count") or 0))
-                        if isinstance(v, dict)
-                    )
-                    if block_summary:
-                        _safe_print(f"  Guardrail blocks: {block_summary}")
-        return result
-
-    if action in ("promote", "dismiss"):
-        eid_raw = (entry_id or "").strip()
-        if not eid_raw:
-            raise ValueError(f"learn {action} requires --id.")
-        clean_note = (note or "").strip()
-        _assert_no_secrets(clean_note)
-        store = _load_learning_memory(mem_path)
-        found_kind, found_key = _find_learning_entry(store, eid_raw)
-        if not found_key:
-            raise ValueError(f"Learning memory entry not found: {eid_raw}")
-        bucket_map = {"correction": "corrections", "error": "errors", "pattern": "patterns"}
-        entry = store[bucket_map[found_kind]][found_key]
-
-        solution_rel: Optional[str] = None
-        if action == "promote":
-            tgt = (target or "").strip().lower()
-            if tgt not in LEARNING_VALID_TARGETS:
-                raise ValueError(f"learn promote requires --target in {LEARNING_VALID_TARGETS}.")
-            entry["status"] = "PROMOTED"
-            entry["promoted_to"] = tgt
-            entry["promoted_at"] = now_iso
-            entry["recurred_after_promotion"] = 0
-            entry.setdefault("verified_useful_count", 0)
-            entry.setdefault("last_verified_useful_at", "")
-            if clean_note:
-                entry["note"] = clean_note
-            if save_solution:
-                sol_path = _save_promoted_solution(root, found_kind, entry, tgt, clean_note)
-                solution_rel = sol_path.relative_to(root).as_posix()
-        else:
-            entry["status"] = "DISMISSED"
-            if clean_note:
-                entry["note"] = clean_note
-
-        _save_learning_memory(mem_path, store)
-        result = {"action": action, "kind": found_kind, "entry": entry}
-        if solution_rel:
-            result["solution_file"] = solution_rel
-        if json_output:
-            _safe_print(json.dumps(result, indent=2, ensure_ascii=False))
-        else:
-            suffix = f" | solution={solution_rel}" if solution_rel else ""
-            _safe_print(f"[Learn {action.title()}] {found_key} -> {entry['status']}{suffix}")
-        return result
-
-    if action == "verify-outcome":
-        eid_raw = (entry_id or "").strip()
-        res_val = (outcome or "").strip().lower()
-        if not eid_raw:
-            raise ValueError("learn verify-outcome requires --id.")
-        if res_val not in LEARNING_VALID_OUTCOMES:
-            raise ValueError(f"learn verify-outcome requires --result in {LEARNING_VALID_OUTCOMES}.")
-        clean_note = (note or "").strip()
-        _assert_no_secrets(clean_note)
-        store = _load_learning_memory(mem_path)
-        found_kind, found_key = _find_learning_entry(store, eid_raw)
-        if not found_key:
-            raise ValueError(f"Learning memory entry not found: {eid_raw}")
-        bucket_map = {"correction": "corrections", "error": "errors", "pattern": "patterns"}
-        entry = store[bucket_map[found_kind]][found_key]
-        if res_val == "effective":
-            entry["verified_useful_count"] = int(entry.get("verified_useful_count") or 0) + 1
-            entry["last_verified_useful_at"] = now_iso
-        elif res_val == "recurred":
-            if str(entry.get("status") or "") != "PROMOTED":
-                raise ValueError(
-                    f"Cannot record 'recurred' outcome for {found_key} with status='{entry.get('status')}' (must be PROMOTED)."
-                )
-            entry["recurred_after_promotion"] = int(entry.get("recurred_after_promotion") or 0) + 1
-            if found_kind == "pattern":
-                entry["updated_at"] = now_iso
-            else:
-                entry["last_seen"] = now_iso
-        elif res_val == "obsolete":
-            entry["status"] = "RETIRED"
-            entry["retired_at"] = now_iso
-        if clean_note:
-            entry["note"] = clean_note
-        _save_learning_memory(mem_path, store)
-        result = {"action": "verify-outcome", "kind": found_kind, "outcome": res_val, "entry": entry}
-        if json_output:
-            _safe_print(json.dumps(result, indent=2, ensure_ascii=False))
-        else:
-            _safe_print(
-                f"[Learn Outcome] {found_key} result={res_val} status={entry.get('status')} "
-                f"(useful={entry.get('verified_useful_count', 0)}, recurred={entry.get('recurred_after_promotion', 0)})"
+            direct_hit = label.lower() in task_low or any(
+                kw in task_low for kw in meta["purpose"].lower().split()[:4] if len(kw) >= 4
             )
-        return result
-
-    if action == "profile":
-        op = (profile_op or "list").strip().lower()
-        if op not in LEARNING_PROFILE_OPS:
-            raise ValueError(f"learn profile requires --op in {LEARNING_PROFILE_OPS}.")
-        store = _load_learning_memory(mem_path)
-        prof = store["user_profile"]
-        if op == "list":
-            ordered = [prof[k] for k in sorted(prof.keys()) if isinstance(prof[k], dict)]
-            result = {"action": "profile", "op": "list", "count": len(ordered), "preferences": ordered}
-            if json_output:
-                _safe_print(json.dumps(result, indent=2, ensure_ascii=False))
-            else:
-                if not ordered:
-                    _safe_print("[Learn Profile] No user working preferences saved.")
+            if check_env:
+                if label in available_set:
+                    status = "ready"
+                elif label in missing_set:
+                    status = "missing"
                 else:
-                    _safe_print(f"[Learn Profile] {len(ordered)}/{LEARNING_PROFILE_MAX_ITEMS} preference(s):")
-                    for p in ordered:
-                        _safe_print(f"  - {p['key']}: {p['rule']}")
-            return result
-
-        raw_key = (profile_key or "").strip()
-        clean_key = re.sub(r"[^a-zA-Z0-9._-]+", "-", raw_key).strip("-").lower()
-        if not clean_key:
-            raise ValueError(f"learn profile --op {op} requires a valid --key.")
-        if op == "set":
-            rule_text = (profile_rule or "").strip()
-            if not rule_text:
-                raise ValueError("learn profile --op set requires non-empty --rule.")
-            _assert_no_secrets(clean_key, rule_text)
-            if clean_key not in prof and len(prof) >= LEARNING_PROFILE_MAX_ITEMS:
-                raise ValueError(
-                    f"User profile limit reached (max {LEARNING_PROFILE_MAX_ITEMS} preferences). Remove an existing key first."
-                )
-            pref_entry = {"key": clean_key, "rule": rule_text, "updated_at": now_iso}
-            prof[clean_key] = pref_entry
-            _save_learning_memory(mem_path, store)
-            result = {"action": "profile", "op": "set", "preference": pref_entry, "count": len(prof)}
-            if json_output:
-                _safe_print(json.dumps(result, indent=2, ensure_ascii=False))
+                    status = "not_applicable"
             else:
-                _safe_print(f"[Learn Profile] Saved {clean_key} ({len(prof)}/{LEARNING_PROFILE_MAX_ITEMS})")
-            return result
-
-        if clean_key not in prof:
-            raise ValueError(f"User profile preference not found: {clean_key}")
-        removed = prof.pop(clean_key)
-        _save_learning_memory(mem_path, store)
-        result = {"action": "profile", "op": "remove", "removed": removed, "count": len(prof)}
-        if json_output:
-            _safe_print(json.dumps(result, indent=2, ensure_ascii=False))
-        else:
-            _safe_print(f"[Learn Profile] Removed {clean_key} ({len(prof)}/{LEARNING_PROFILE_MAX_ITEMS})")
-        return result
-
-    if action == "prune":
-        if stale_days < 1:
-            raise ValueError("--stale-days must be >= 1.")
-        store = _load_learning_memory(mem_path)
-        cutoff = now - timedelta(days=stale_days)
-        stale_corrections: List[str] = []
-        stale_errors: List[str] = []
-        stale_patterns: List[str] = []
-        for cid, item in list(store["corrections"].items()):
-            if not isinstance(item, dict) or item.get("status") != "OBSERVING":
-                continue
-            ts = _parse_iso_timestamp(str(item.get("last_seen") or item.get("first_seen") or ""))
-            if ts and ts < cutoff:
-                stale_corrections.append(cid)
-        for eid, item in list(store["errors"].items()):
-            if not isinstance(item, dict) or item.get("status") != "OBSERVING":
-                continue
-            ts = _parse_iso_timestamp(str(item.get("last_seen") or item.get("first_seen") or ""))
-            if ts and ts < cutoff:
-                stale_errors.append(eid)
-        for pid, item in list(store["patterns"].items()):
-            if not isinstance(item, dict) or item.get("status") != "OBSERVING":
-                continue
-            ts = _parse_iso_timestamp(str(item.get("latest_date") or item.get("updated_at") or ""))
-            if ts and ts < cutoff:
-                stale_patterns.append(pid)
-
-        if apply and (stale_corrections or stale_errors or stale_patterns):
-            for cid in stale_corrections:
-                store["corrections"].pop(cid, None)
-            for eid in stale_errors:
-                store["errors"].pop(eid, None)
-            for pid in stale_patterns:
-                store["patterns"].pop(pid, None)
-            _save_learning_memory(mem_path, store)
-
-        result = {
-            "action": "prune",
-            "mode": "apply" if apply else "dry-run",
-            "stale_days": stale_days,
-            "pruned_corrections": stale_corrections,
-            "pruned_errors": stale_errors,
-            "pruned_patterns": stale_patterns,
-            "total": len(stale_corrections) + len(stale_errors) + len(stale_patterns),
-        }
-        if json_output:
-            _safe_print(json.dumps(result, indent=2, ensure_ascii=False))
-        else:
-            tag = "APPLIED" if apply else "DRY-RUN"
-            _safe_print(
-                f"[Learn Prune {tag}] stale>{stale_days}d OBSERVING entries: {result['total']} "
-                f"(corrections={len(stale_corrections)}, errors={len(stale_errors)}, patterns={len(stale_patterns)})"
+                status = "not_checked"
+            domain_stack.append(
+                {
+                    "tool": label,
+                    "domain": dom,
+                    "status": status,
+                    "direct_match": direct_hit,
+                    "purpose": meta["purpose"],
+                    "install_cmd": meta["install_cmd"],
+                    "fallback": meta["fallback"],
+                }
             )
-        return result
+    domain_stack.sort(
+        key=lambda item: (
+            0 if item["direct_match"] else 1,
+            0 if item["status"] == "ready" else (1 if item["status"] == "missing" else 2),
+            item["domain"],
+            item["tool"],
+        )
+    )
 
-    raise ValueError(f"Unhandled learn action: {action}")
+    marketplace_and_mcp: List[Dict[str, str]] = []
+    seen_mp: set[str] = set()
+    for pat, plugin_name, why in _TASK_MARKETPLACE_RULES:
+        if pat.search(clean_task) and plugin_name not in seen_mp:
+            seen_mp.add(plugin_name)
+            marketplace_and_mcp.append({"plugin_or_mcp": plugin_name, "why": why})
+
+    result: Dict[str, Any] = {
+        "task": clean_task,
+        "active_profile": active_profile,
+        "recommended_profile": recommended_profile,
+        "matched_domains": effective_domains,
+        "env_checked": check_env,
+        "layers": {
+            "workflow_cli": workflow_cli,
+            "local_helpers": local_helpers,
+            "native_harness": native_harness,
+            "domain_stack": domain_stack,
+            "marketplace_and_mcp": marketplace_and_mcp,
+        },
+    }
+    if preflight_data is not None:
+        result["preflight"] = preflight_data
+
+    if json_output:
+        _safe_print(json.dumps(result, indent=2, ensure_ascii=False))
+    else:
+        _safe_print(
+            f"[Suggest Tools] profile={active_profile} (recommended={recommended_profile}, domains={','.join(effective_domains)})"
+        )
+        _safe_print("  1. Workflow CLI:")
+        for c in workflow_cli:
+            _safe_print(f"     - {c['command']}  # {c['why']}")
+        if local_helpers:
+            _safe_print("  1b. Existing Local Helpers (artifacts/tools/ — reuse first):")
+            for lh in local_helpers[:5]:
+                _safe_print(f"     - {lh['path']} ({lh['description']})")
+        _safe_print("  2. Native Antigravity Tools / Slash Commands:")
+        for nh in native_harness:
+            _safe_print(f"     - {nh['tool']} [{nh['kind']}]: {nh['why']}")
+        _safe_print("  3. Domain Stack & Readiness:")
+        for ds in domain_stack[:8]:
+            st_tag = f"[{ds['status'].upper()}]"
+            extra = f" | Install: {ds['install_cmd']}" if ds["status"] == "missing" else ""
+            _safe_print(f"     - {ds['tool']} ({ds['domain']}) {st_tag}: {ds['purpose']}{extra}")
+        if marketplace_and_mcp:
+            _safe_print("  4. Marketplace Plugins / MCP Guidance:")
+            for mp in marketplace_and_mcp:
+                _safe_print(f"     - {mp['plugin_or_mcp']}: {mp['why']}")
+    return result
 
 
 def _touched_triggers_adr_reminder(touched_files: Sequence[str]) -> bool:
@@ -5588,11 +5826,13 @@ def _touched_triggers_adr_reminder(touched_files: Sequence[str]) -> bool:
     exact_cmp = {_norm_case_path(p) for p in ADR_ARCH_EXACT}
     prefixes_cmp = tuple(_norm_case_path(p) for p in ADR_ARCH_PREFIXES)
     for raw in touched_files:
-        norm = str(raw or "").strip().replace("\\", "/")
-        if norm.startswith("./"):
+        norm = re.sub(r"/+", "/", str(raw or "").strip().replace("\\", "/"))
+        while norm.startswith("./"):
             norm = norm[2:]
+        if norm in ("", "."):
+            continue
         cmp_norm = _norm_case_path(norm)
-        low = norm.lower()
+        low = norm.casefold()
         if low.startswith("artifacts/project-memory/"):
             has_adr_update = True
         if (
@@ -5601,7 +5841,10 @@ def _touched_triggers_adr_reminder(touched_files: Sequence[str]) -> bool:
             or low.endswith(".diff")
         ):
             has_arch_change = True
-    return has_arch_change and not has_adr_update
+    non_artifact_files = _collect_meaningful_paths(touched_files, extra_ignored=("backup/",))
+    return (
+        has_arch_change or len(non_artifact_files) >= ADR_MINOR_CHANGE_MIN_FILES
+    ) and not has_adr_update
 
 
 def _summarize_adr_catalog(root: Path) -> Dict[str, Any]:
@@ -5677,10 +5920,10 @@ def run_adr(
     date_str = now.strftime("%Y-%m-%d")
     ymd = now.strftime("%Y%m%d")
     day_dir = pm_dir / date_str
-    day_dir.mkdir(parents=True, exist_ok=True)
     adr_file = day_dir / f"{ymd}_project-memory.md"
-    if _is_junction_or_symlink(adr_file):
+    if _has_ancestor_link_or_junction(adr_file, root):
         raise ValueError(f"Refused to write ADR through symlink/junction: {adr_file}")
+    day_dir.mkdir(parents=True, exist_ok=True)
 
     block_lines = [
         f"## {eid}: {clean_title}",
@@ -5700,7 +5943,7 @@ def run_adr(
         updated = f"{existing}\n\n{entry_block}" if existing else entry_block
     else:
         updated = f"# Architecture Decision Records ({date_str})\n\n{entry_block}"
-    adr_file.write_text(updated, encoding="utf-8")
+    _atomic_write_text(adr_file, updated)
 
     readme_path = pm_dir / "README.md"
     rel_from_pm = f"{date_str}/{ymd}_project-memory.md"
@@ -5763,16 +6006,33 @@ def run_stats(
         except ValueError:
             pass
 
+    wl_mod = _import_workflow_learning()
+    bug_ledger_summary = wl_mod.summarize_bug_ledger(root)
+    bug_resolved = int(bug_ledger_summary["resolved"])
+    bug_unresolved = int(bug_ledger_summary["open"]) + int(bug_ledger_summary["in_progress"])
+    bug_wontfix = int(bug_ledger_summary["wontfix"])
+    seen_bug_ids: set[str] = set()
+    bugs_json_path = wl_mod.bugs_store_path(root)
+    if bugs_json_path.is_file() and not _is_junction_or_symlink(bugs_json_path):
+        try:
+            bstore = wl_mod.load_bugs_store(bugs_json_path)
+            seen_bug_ids = {str(k).upper() for k in bstore.get("bugs", {}).keys()}
+        except ValueError:
+            seen_bug_ids = set()
+
     bug_readme = root / "artifacts" / "bug-reports" / "README.md"
-    bug_resolved = 0
-    bug_unresolved = 0
     if bug_readme.is_file() and not _is_junction_or_symlink(bug_readme):
         for raw_line in bug_readme.read_text(encoding="utf-8", errors="replace").splitlines():
+            bid_m = re.search(r"\b(BUG-\d+)\b", raw_line, re.IGNORECASE)
+            if bid_m and bid_m.group(1).upper() in seen_bug_ids:
+                continue
             bug_cls = workflow_hooks.classify_bug_report_line(raw_line)
             if bug_cls == "resolved":
                 bug_resolved += 1
             elif bug_cls == "unresolved":
                 bug_unresolved += 1
+            elif bug_cls == "wontfix":
+                bug_wontfix += 1
     stale_bugs = workflow_hooks._find_stale_recent_bug_reports(root)
     overdue_bugs = [b for b in stale_bugs if "OVERDUE" in b]
 
@@ -5813,8 +6073,10 @@ def run_stats(
         "bugs": {
             "resolved": bug_resolved,
             "unresolved": bug_unresolved,
+            "wontfix": bug_wontfix,
             "stale_gt_3d": len(stale_bugs),
             "overdue_gt_7d": len(overdue_bugs),
+            "open_by_severity": bug_ledger_summary["open_by_severity"],
         },
         "confessions": confession_count,
         "backups": {
@@ -5835,7 +6097,7 @@ def run_stats(
         )
         _safe_print(
             f"  Bugs: open={bug_unresolved} (stale>3d={len(stale_bugs)}, overdue>7d={len(overdue_bugs)}), "
-            f"resolved={bug_resolved} | Confessions={confession_count} | "
+            f"resolved={bug_resolved}, wontfix={bug_wontfix} | Confessions={confession_count} | "
             f"ADR={adr_counts['count']} (latest={adr_counts['latest_date'] or 'none'})"
         )
         _safe_print(
@@ -5843,6 +6105,8 @@ def run_stats(
             f"Learning: candidates={learning_counts['candidates']}, promoted={learning_counts['promoted']}, "
             f"recurring={learning_counts['recurring_promotions']}, corrections={learning_counts['corrections_tracked']}, "
             f"errors={learning_counts['errors_tracked']}, profile={learning_counts['user_profile_count']}, "
+            f"recall_hits={learning_counts['recall_hits']}, useful_rate={learning_counts['useful_rate']:.0%}, "
+            f"recurrence_rate={learning_counts['recurrence_rate']:.0%}, "
             f"guardrail_blocks={learning_counts['guardrail_blocks_total']} | "
             f"PendingAlert={stats['pending_alert']}"
         )
@@ -5942,6 +6206,17 @@ def run_install_context_plugin(
     forbidden = {target.parent, Path.home().resolve(), root}
     if target in forbidden:
         raise ValueError(f"Refusing unsafe plugin install destination: {target}")
+    try:
+        rel_in_repo = target.relative_to(root).as_posix()
+    except ValueError:
+        rel_in_repo = ""
+    if rel_in_repo:
+        rel_cmp = _norm_case_path(rel_in_repo)
+        if rel_cmp in {_norm_case_path(p) for p in PROTECTED_OUTPUT_EXACT} or any(
+            rel_cmp == _norm_case_path(p.rstrip("/")) or rel_cmp.startswith(_norm_case_path(p))
+            for p in (".agents/", "backup/", "Ref/", "artifacts/")
+        ):
+            raise ValueError(f"Refusing to install plugin into protected workspace path: {rel_in_repo}")
     if target.exists():
         if not target.is_dir():
             raise ValueError(f"Refusing to overwrite non-directory destination: {target}")
@@ -6005,6 +6280,9 @@ def main(argv: Optional[List[str]] = None) -> int:
             timeout=args.timeout,
             fail_fast=args.fail_fast,
             domain_check=args.domain_check,
+            audit_diff=args.audit_diff,
+            audit_diff_base=args.audit_diff_base,
+            test_filter=args.test_filter,
             json_output=args.json_output,
             report=Path(args.report) if args.report else None,
             repo_root=root,
@@ -6050,6 +6328,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             swarm_min_files=args.swarm_min_files,
             swarm_min_streams=args.swarm_min_streams,
             swarm_min_quota=args.swarm_min_quota,
+            amber_policy=args.amber_policy,
             dry_run=args.dry_run,
             repo_root=root,
             create_backup=not args.no_backup,
@@ -6154,14 +6433,24 @@ def main(argv: Optional[List[str]] = None) -> int:
         )
         return 0
     if args.command == "learn":
+        merged_files = list(args.files or []) + list(args.recall_files or [])
         run_learn(
             action=args.action,
             error_type=args.error_type,
             context=args.context,
             resolution=args.resolution,
+            root_cause=args.root_cause,
+            tags=args.tags,
+            files=merged_files or None,
+            failed_approach=args.failed_approach,
+            verify_cmd=args.verify_cmd,
+            severity=args.severity,
             category=args.category,
             mistake=args.mistake,
             preferred=args.preferred,
+            query=args.query,
+            limit=args.limit,
+            include_retired=args.include_retired,
             entry_id=args.entry_id,
             target=args.target,
             outcome=args.outcome,
@@ -6175,6 +6464,66 @@ def main(argv: Optional[List[str]] = None) -> int:
             stale_days=args.stale_days,
             apply=args.apply,
             force=args.force,
+            json_output=args.json_output,
+            repo_root=root,
+        )
+        return 0
+    if args.command == "bug":
+        run_bug(
+            action=args.action,
+            bug_id=args.bug_id,
+            title=args.title,
+            severity=args.severity,
+            status=args.status,
+            symptom=args.symptom,
+            root_cause=args.root_cause,
+            resolution=args.resolution,
+            verify_cmd=args.verify_cmd,
+            files=args.files,
+            tags=args.tags,
+            failed_approach=args.failed_approach,
+            record_learning=args.record_learning,
+            json_output=args.json_output,
+            repo_root=root,
+        )
+        return 0
+    if args.command == "check-command":
+        res = run_check_command(
+            command=args.command_text,
+            fail_on=args.fail_on,
+            json_output=args.json_output,
+        )
+        return int(res["exit_code"])
+    if args.command == "check-swarm":
+        try:
+            run_check_swarm(
+                files=args.files,
+                streams=args.streams,
+                quota=args.quota,
+                json_output=args.json_output,
+                repo_root=root,
+            )
+        except ValueError as exc:
+            if args.json_output:
+                print(json.dumps({"error": str(exc)}, ensure_ascii=False))
+            else:
+                print(f"[CheckSwarm Error] {exc}", file=sys.stderr)
+            return 2
+        return 0
+    if args.command == "audit-diff":
+        rep = run_audit_diff(
+            base=args.base,
+            diff_file=Path(args.diff_file) if args.diff_file else None,
+            json_output=args.json_output,
+            repo_root=root,
+        )
+        return int(rep["exit_code"])
+    if args.command == "suggest-tools":
+        run_suggest_tools(
+            task=args.task,
+            profile=args.profile,
+            check_env=args.check_env,
+            python_exe=args.python_exe,
             json_output=args.json_output,
             repo_root=root,
         )

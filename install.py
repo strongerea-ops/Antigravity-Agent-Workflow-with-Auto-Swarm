@@ -21,7 +21,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, List, Optional, Sequence, Tuple
 
-REPO_VERSION = "v1.16.2"
+REPO_VERSION = "v1.17.0"
 REPO_ARCHIVE_NAME = f"Antigravity-Agent-Workflow-with-Auto-Swarm-{REPO_VERSION}.zip"
 REPO_ZIP_URL = (
     "https://github.com/strongerea-ops/"
@@ -35,9 +35,17 @@ REPO_FALLBACK_TAG_ZIP_URL = (
     "https://github.com/strongerea-ops/"
     f"Antigravity-Agent-Workflow-with-Auto-Swarm/archive/refs/tags/{REPO_VERSION}.zip"
 )
-WORKFLOW_ITEMS = ("AGENTS.md", ".agents", "artifacts", "Ref", "QUICK_GUIDE_EN.md", "QUICK_GUIDE_TH.md", "MANUAL_EN.md", "MANUAL_TH.md", "CAPABILITIES_GUIDE_EN.md", "CAPABILITIES_GUIDE_TH.md")
+WORKFLOW_ITEMS = ("AGENTS.md", ".agents", "artifacts", "Ref", "manual")
 MERGE_ONLY_ITEMS = ("artifacts", "Ref")
-PROTECTED_EXISTING = ("AGENTS.md", ".agents", "QUICK_GUIDE_EN.md", "QUICK_GUIDE_TH.md", "MANUAL_EN.md", "MANUAL_TH.md", "CAPABILITIES_GUIDE_EN.md", "CAPABILITIES_GUIDE_TH.md")
+PROTECTED_EXISTING = ("AGENTS.md", ".agents", "manual")
+LEGACY_ROOT_MANUALS = (
+    "QUICK_GUIDE_EN.md",
+    "QUICK_GUIDE_TH.md",
+    "MANUAL_EN.md",
+    "MANUAL_TH.md",
+    "CAPABILITIES_GUIDE_EN.md",
+    "CAPABILITIES_GUIDE_TH.md",
+)
 UPGRADE_PRESERVE_AGENTS_DIRS = ("ck",)
 UPGRADE_PRESERVE_AGENTS_FILES = ("skills/project-tasks/SKILL.md",)
 GITIGNORE_ENTRIES = ("backup/", ".agents/ck/last_alert.log", ".agents/ck/*.lock", ".env")
@@ -349,7 +357,7 @@ def _preflight_upgrade_target(target_dir: Path, source_root: Optional[Path] = No
             raise ValueError(f"Refusing symlink/junction path during upgrade: {dst}")
         if not dst.exists():
             continue
-        if item in (".agents", "artifacts", "Ref"):
+        if item in (".agents", "artifacts", "Ref", "manual"):
             if not dst.is_dir():
                 raise ValueError(f"Existing non-directory path conflicts with {item}/: {dst}")
             if item in ("artifacts", "Ref"):
@@ -361,23 +369,23 @@ def _preflight_upgrade_target(target_dir: Path, source_root: Optional[Path] = No
                         cand = cur_dir / dname
                         if _is_link_or_junction(cand, target_root):
                             raise ValueError(f"Refusing symlink/junction directory inside {item}/: {cand}")
-            if item == ".agents":
+            if item in (".agents", "manual"):
                 for dirpath, dirnames, filenames in os.walk(dst, followlinks=False):
                     cur_dir = Path(dirpath)
                     if _is_link_or_junction(cur_dir, target_root):
-                        raise ValueError(f"Refusing symlink/junction directory inside .agents/: {cur_dir}")
+                        raise ValueError(f"Refusing symlink/junction directory inside {item}/: {cur_dir}")
                     for dname in dirnames:
                         cand = cur_dir / dname
                         if _is_link_or_junction(cand, target_root):
-                            raise ValueError(f"Refusing symlink/junction directory inside .agents/: {cand}")
+                            raise ValueError(f"Refusing symlink/junction directory inside {item}/: {cand}")
                     for fname in filenames:
                         cand = cur_dir / fname
                         if _is_link_or_junction(cand, target_root):
-                            raise ValueError(f"Refusing symlink/junction file inside .agents/: {cand}")
-                if source_root is not None and (source_root / ".agents").is_dir():
-                    src_agents = source_root / ".agents"
-                    for src_item in sorted(src_agents.rglob("*")):
-                        rel = src_item.relative_to(src_agents)
+                            raise ValueError(f"Refusing symlink/junction file inside {item}/: {cand}")
+                if source_root is not None and (source_root / item).is_dir():
+                    src_dir = source_root / item
+                    for src_item in sorted(src_dir.rglob("*")):
+                        rel = src_item.relative_to(src_dir)
                         dst_item = dst / rel
                         if not dst_item.exists():
                             continue
@@ -411,13 +419,20 @@ def _collect_upgrade_tracked_rel_paths(target_dir: Path, source_root: Path) -> L
             for src_item in src.rglob("*"):
                 if src_item.is_file() and "__pycache__" not in src_item.parts and src_item.suffix != ".pyc":
                     rels.add(src_item.relative_to(source_root).as_posix())
+    target_root = target_dir.resolve()
+    for legacy_name in LEGACY_ROOT_MANUALS:
+        legacy_path = target_dir / legacy_name
+        if legacy_path.is_file() and not _is_link_or_junction(legacy_path, target_root):
+            rels.add(legacy_name)
     if (target_dir / ".gitignore").is_file() or not (target_dir / ".gitignore").exists():
         rels.add(".gitignore")
     return sorted(rels)
 
 
 def _create_upgrade_backup(target_dir: Path, source_root: Path) -> Optional[Path]:
-    existing_any = any((target_dir / name).exists() for name in PROTECTED_EXISTING)
+    existing_any = any((target_dir / name).exists() for name in PROTECTED_EXISTING) or any(
+        (target_dir / name).is_file() for name in LEGACY_ROOT_MANUALS
+    )
     if not existing_any:
         return None
     target_root = target_dir.resolve()
@@ -492,6 +507,16 @@ def _restore_upgrade_backup(target_dir: Path, backup_dir: Path) -> None:
             failures.append(f"{raw_rel}: unsafe relative path")
             continue
         dest = target_dir / rel_obj
+        parent_cursor = target_dir
+        bad_parent = False
+        for part in rel_obj.parts[:-1]:
+            parent_cursor = parent_cursor / part
+            if _is_link_or_junction(parent_cursor, target_root):
+                failures.append(f"{rel_path}: ancestor directory is symlink or junction ({parent_cursor.name})")
+                bad_parent = True
+                break
+        if bad_parent:
+            continue
         try:
             dest.parent.resolve().relative_to(target_root)
         except ValueError:
@@ -513,16 +538,17 @@ def _restore_upgrade_backup(target_dir: Path, backup_dir: Path) -> None:
             if hashlib.sha256(src.read_bytes()).hexdigest().lower() != expected_sha.lower():
                 failures.append(f"{rel_path}: backup sha256 mismatch")
                 continue
-            if _is_link_or_junction(dest):
+            if _is_link_or_junction(dest, target_root):
                 failures.append(f"{rel_path}: destination is symlink or junction")
                 continue
             try:
                 dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.parent.resolve().relative_to(target_root)
                 shutil.copy2(src, dest)
-            except OSError as exc:
+            except (OSError, ValueError) as exc:
                 failures.append(f"{rel_path}: restore failed ({exc})")
         elif status == "absent":
-            if _is_link_or_junction(dest):
+            if _is_link_or_junction(dest, target_root):
                 failures.append(f"{rel_path}: absent path is symlink or junction")
                 continue
             if dest.is_file():
@@ -829,6 +855,41 @@ def _upgrade_agents_directory(src_agents: Path, dst_agents: Path) -> Tuple[List[
     for label in spliced_hooks:
         preserved.append(f".agents/scripts/workflow_hooks.py[{label}]")
     return updated, preserved, skipped_dynamic
+
+
+def _upgrade_manual_directory(src_manual: Path, dst_manual: Path) -> List[str]:
+    if _is_link_or_junction(dst_manual, expected_root=dst_manual.parent):
+        raise ValueError(f"Refusing to upgrade symlink/junction manual/ directory: {dst_manual}")
+    if dst_manual.exists() and not dst_manual.is_dir():
+        raise ValueError(f"Existing non-directory path conflicts with manual/: {dst_manual}")
+    dst_manual.mkdir(parents=True, exist_ok=True)
+    dst_root = dst_manual.resolve()
+    updated: List[str] = []
+    for src_item in sorted(src_manual.rglob("*")):
+        rel = src_item.relative_to(src_manual)
+        dst_item = dst_manual / rel
+        if _is_link_or_junction(dst_item, expected_root=dst_root):
+            raise ValueError(f"Refusing to overwrite symlink/junction during upgrade: {dst_item}")
+        parent_cursor = dst_item.parent
+        while parent_cursor != dst_manual and parent_cursor != parent_cursor.parent:
+            if _is_link_or_junction(parent_cursor, expected_root=dst_root):
+                raise ValueError(f"Refusing to traverse symlink/junction directory during upgrade: {parent_cursor}")
+            parent_cursor = parent_cursor.parent
+        try:
+            dst_item.resolve().relative_to(dst_root)
+        except ValueError as exc:
+            raise ValueError(f"Refusing upgrade write outside manual root: {dst_item}") from exc
+        if src_item.is_dir():
+            if dst_item.exists() and not dst_item.is_dir():
+                raise ValueError(f"Existing file conflicts with directory during upgrade: {dst_item}")
+            dst_item.mkdir(parents=True, exist_ok=True)
+        elif src_item.is_file():
+            if dst_item.exists() and dst_item.is_dir():
+                raise ValueError(f"Existing directory conflicts with file during upgrade: {dst_item}")
+            dst_item.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src_item, dst_item)
+            updated.append(f"manual/{rel.as_posix()}")
+    return updated
 
 
 def _valid_rel_src_dir(raw_val: Any, target_root: Path) -> Optional[str]:
@@ -1154,6 +1215,10 @@ def install_from_zip_bytes(
         for name in PROTECTED_EXISTING
         if (target_dir / name).exists() or (target_dir / name).is_symlink()
     ]
+    has_legacy_manuals = any(
+        (target_dir / name).is_file() and not _is_link_or_junction(target_dir / name, target_dir)
+        for name in LEGACY_ROOT_MANUALS
+    )
     if conflicts and not force and not upgrade:
         joined = ", ".join(conflicts)
         print(
@@ -1166,6 +1231,7 @@ def install_from_zip_bytes(
     backup_dir: Optional[Path] = None
     preserved_notes: List[str] = []
     skipped_dynamic_hooks: List[str] = []
+    cleaned_legacy_manuals: List[str] = []
     reapplied_setup = False
     reapplied_placeholders = 0
     added_ignores: List[str] = []
@@ -1180,7 +1246,7 @@ def install_from_zip_bytes(
 
         if upgrade or force:
             _preflight_upgrade_target(target_dir, source_root)
-            if conflicts:
+            if conflicts or (upgrade and has_legacy_manuals):
                 backup_dir = _create_upgrade_backup(target_dir, source_root)
 
         copied: List[str] = []
@@ -1210,6 +1276,10 @@ def install_from_zip_bytes(
                     preserved_notes.extend(kept)
                     skipped_dynamic_hooks.extend(skipped_dyn)
                     continue
+                if upgrade and item == "manual" and src.is_dir():
+                    _upgrade_manual_directory(src, dst)
+                    copied.append("manual (upgraded)")
+                    continue
                 if upgrade:
                     if dst.is_symlink() or dst.is_dir():
                         raise ValueError(f"Refusing to overwrite symlink or directory during upgrade: {dst}")
@@ -1223,6 +1293,12 @@ def install_from_zip_bytes(
                 else:
                     shutil.copy2(src, dst)
                 copied.append(item)
+            if upgrade and (source_root / "manual").is_dir():
+                for legacy_name in LEGACY_ROOT_MANUALS:
+                    legacy_path = target_dir / legacy_name
+                    if legacy_path.is_file() and not _is_link_or_junction(legacy_path, expected_root=target_dir):
+                        legacy_path.unlink()
+                        cleaned_legacy_manuals.append(legacy_name)
             added_ignores = update_gitignore(target_dir)
             patched_hooks = adjust_hooks_python(target_dir)
             if upgrade:
@@ -1251,6 +1327,11 @@ def install_from_zip_bytes(
         print(
             f"[Preserved] Kept user state ({len(preserved_notes)} item(s)): "
             f"{sample_preserved}{extra_preserved}"
+        )
+    if cleaned_legacy_manuals:
+        print(
+            f"[Migrated] Removed legacy root manual(s) now consolidated under manual/ "
+            f"(previous copies saved in backup): {', '.join(cleaned_legacy_manuals)}"
         )
     if skipped_dynamic_hooks:
         backup_hint = (
@@ -1424,7 +1505,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     mode_group.add_argument(
         "--force",
         action="store_true",
-        help="Clean overwrite of existing AGENTS.md, .agents/, QUICK_GUIDE_*.md, and MANUAL_*.md (preserves existing files in artifacts/ and Ref/)",
+        help="Clean overwrite of existing AGENTS.md, .agents/, and manual/ (preserves existing files in artifacts/ and Ref/)",
     )
     parser.add_argument("--skip-verify", action="store_true", help="Skip post-install verify_workflow.py check")
     parser.add_argument(

@@ -13,5 +13,5 @@ Describe the smallest complete change while keeping the starter kit project-agno
 
 ## Scope & Impact
 - Does this add new `{{PLACEHOLDERS}}`? (Yes / No)
-- Does this affect `AGENTS.md` byte budget ($\le 24\text{ KB}$) or 10-element agent schema? (Yes / No)
-- Does this require updating both `MANUAL_EN.md` and `MANUAL_TH.md`? (Yes / No)
+- Does this affect `AGENTS.md` byte budget ($\le 10\text{ KB}$) or 10-element agent schema? (Yes / No)
+- Does this require updating both `manual/MANUAL_EN.md` and `manual/MANUAL_TH.md`? (Yes / No)

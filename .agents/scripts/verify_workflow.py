@@ -151,6 +151,9 @@ def audit_workspace(root: Path) -> List[str]:
     for doc_path in sorted(root.glob("*.md")):
         if doc_path.is_file():
             md_files.append(doc_path)
+    manual_dir = root / "manual"
+    if manual_dir.is_dir():
+        md_files.extend(sorted(manual_dir.rglob("*.md")))
     if rules_dir.is_dir():
         md_files.extend(sorted(rules_dir.glob("*.md")))
     if agents_dir.is_dir():
@@ -247,6 +250,58 @@ def audit_workspace(root: Path) -> List[str]:
             if int(m.group(1)) != len(existing_skills):
                 errors.append(f"AGENTS.md/.agents/rules/rules.md: declared skill count '{m.group(0)}' != actual {len(existing_skills)}")
 
+    ops_script_path = root / ".agents" / "scripts" / "workflow_ops.py"
+    has_check_swarm_cli = ops_script_path.is_file() and (
+        "def run_check_swarm" in ops_script_path.read_text(encoding="utf-8", errors="replace")
+    )
+    wf_ops_skill = skills_dir / "workflow-ops" / "SKILL.md"
+    if wf_ops_skill.is_file() and existing_skills:
+        wf_ops_text = wf_ops_skill.read_text(encoding="utf-8", errors="replace")
+        for m in re.finditer(r"`?(\d+)`?\s*Skills\b", wf_ops_text):
+            if int(m.group(1)) != len(existing_skills):
+                errors.append(
+                    f".agents/skills/workflow-ops/SKILL.md: declared skill count '{m.group(0)}' != actual {len(existing_skills)}"
+                )
+    cmd_rules_file = rules_dir / "commands-and-tools.md"
+    if has_check_swarm_cli and cmd_rules_file.is_file():
+        cmd_rules_text = cmd_rules_file.read_text(encoding="utf-8", errors="replace")
+        if "check-swarm" not in cmd_rules_text:
+            errors.append(".agents/rules/commands-and-tools.md: missing CLI documentation for 'check-swarm'")
+    manual_doc_specs = (
+        (
+            root / "manual" / "MANUAL_EN.md",
+            (r"On-Demand Playbooks \(`?(\d+)`?\s*Skills\)", r"How the `?(\d+)`?\s*Agent Skills Work"),
+        ),
+        (
+            root / "manual" / "MANUAL_TH.md",
+            (r"คู่มือขั้นตอนตามงาน \(`?(\d+)`?\s*สกิล\)", r"การทำงานของ Agent Skills ทั้ง `?(\d+)`?\s*สกิล"),
+        ),
+    )
+    for m_path, m_patterns in manual_doc_specs:
+        if not m_path.is_file():
+            continue
+        m_rel = m_path.relative_to(root).as_posix()
+        m_text = m_path.read_text(encoding="utf-8", errors="replace")
+        if existing_skills:
+            for pat in m_patterns:
+                for m in re.finditer(pat, m_text):
+                    if int(m.group(1)) != len(existing_skills):
+                        errors.append(
+                            f"{m_rel}: declared skill count '{m.group(0)}' != actual {len(existing_skills)}"
+                        )
+        if has_check_swarm_cli and "check-swarm" not in m_text:
+            errors.append(f"{m_rel}: missing CLI documentation for 'check-swarm'")
+    if (root / "install.py").is_file() and (root / "README.md").is_file():
+        readme_text = (root / "README.md").read_text(encoding="utf-8", errors="replace")
+        if existing_skills:
+            for m in re.finditer(r"#\s*(\d+)\s+on-demand playbooks", readme_text):
+                if int(m.group(1)) != len(existing_skills):
+                    errors.append(
+                        f"README.md: declared skill count '{m.group(0)}' != actual {len(existing_skills)}"
+                    )
+        if has_check_swarm_cli and "check-swarm" not in readme_text:
+            errors.append("README.md: missing CLI documentation for 'check-swarm'")
+
     # Validate .agents/version.json and sync with AGENTS.md & install.py
     declared_workflow_version = ""
     if not version_json.is_file():
@@ -320,6 +375,38 @@ def audit_workspace(root: Path) -> List[str]:
                             errors.append(
                                 ".agents/hooks.json: 'backup-and-command-guard' PreToolUse must actively cover "
                                 "edit_file, write_file, and run_command via scripts/workflow_hooks.py pre-tool"
+                            )
+                post_spec = hooks_data.get("workflow-hygiene-postcheck")
+                if isinstance(post_spec, dict) and post_spec.get("enabled", True) is True:
+                    post_entries = post_spec.get("PostToolUse")
+                    if not isinstance(post_entries, list) or not post_entries:
+                        errors.append(
+                            ".agents/hooks.json: 'workflow-hygiene-postcheck' missing non-empty PostToolUse list"
+                        )
+                    else:
+                        post_tool_cmd_re = re.compile(r"""['"]?[^'"]*scripts[/\\]workflow_hooks\.py['"]?\s+post-tool(?:\s|$)""")
+                        post_covered: Set[str] = set()
+                        for grp in post_entries:
+                            if not isinstance(grp, dict) or grp.get("enabled", True) is not True:
+                                continue
+                            grp_hooks = grp.get("hooks")
+                            if not isinstance(grp_hooks, list):
+                                continue
+                            has_active_post = any(
+                                isinstance(h, dict)
+                                and h.get("enabled", True) is True
+                                and post_tool_cmd_re.search(str(h.get("command", "")))
+                                for h in grp_hooks
+                            )
+                            if not has_active_post:
+                                continue
+                            for tok in re.split(r"[|,\s]+", str(grp.get("matcher", ""))):
+                                if tok.strip():
+                                    post_covered.add(tok.strip())
+                        if not {"edit_file", "write_file", "run_command"}.issubset(post_covered):
+                            errors.append(
+                                ".agents/hooks.json: 'workflow-hygiene-postcheck' PostToolUse must actively cover "
+                                "edit_file, write_file, and run_command via scripts/workflow_hooks.py post-tool"
                             )
                 for hook_name, spec in hooks_data.items():
                     if not isinstance(spec, dict):
@@ -641,6 +728,39 @@ def audit_workspace(root: Path) -> List[str]:
                                     errors.append(
                                         f"{rel_j} -> .agents/agents/verifier.md: Sibling Re-check clause missing '{vtok}'"
                                     )
+                    parity_token_map = {
+                        ".agents/agents/lead.md": ("learn recall", "suggest-tools", "check-command", "check-swarm", "auto-swarm", "Blind-Spot", "/bug-hunt"),
+                        ".agents/agents/planner.md": ("learn recall", "suggest-tools", "Blind-Spot"),
+                        ".agents/agents/verifier.md": ("learn recall", "audit-diff", "/bug-hunt"),
+                        ".agents/skills/plan-and-build/SKILL.md": ("learn recall", "suggest-tools", "check-command", "check-swarm", "auto-swarm"),
+                        ".agents/skills/verify-and-debug/SKILL.md": ("learn recall", "audit-diff", "/bug-hunt", "bug close"),
+                    }
+                    for pt_rel, req_tokens in parity_token_map.items():
+                        pt_body = p_files.get(pt_rel, "")
+                        if not isinstance(pt_body, str) or not pt_body:
+                            errors.append(f"{rel_j}: missing required profile template entry '{pt_rel}'")
+                            continue
+                        for req_tok in req_tokens:
+                            if req_tok not in pt_body:
+                                errors.append(
+                                    f"{rel_j} -> {pt_rel}: profile parity drift — missing required token '{req_tok}'"
+                                )
+                    if (
+                        p_id == "coding"
+                        and (root / "install.py").is_file()
+                        and "{{CHAT_AND_ARTIFACTS_LANGUAGE}}" in agents_md_text
+                    ):
+                        for p_rel, p_content in sorted(p_files.items()):
+                            disk_file = root / p_rel
+                            if not disk_file.is_file():
+                                errors.append(f"{rel_j} -> {p_rel}: template entry missing on disk")
+                                continue
+                            disk_text = disk_file.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
+                            tmpl_text = str(p_content).replace("\r\n", "\n")
+                            if disk_text != tmpl_text:
+                                errors.append(
+                                    f"{rel_j} -> {p_rel}: profile parity drift — coding.json differs from disk '{p_rel}'"
+                                )
         for plugin_src in sorted(templates_dir.rglob("*")):
             if not plugin_src.is_file() or plugin_src.suffix.lower() not in {".js", ".mjs", ".html", ".css", ".svg"}:
                 continue
@@ -683,9 +803,33 @@ def audit_workspace(root: Path) -> List[str]:
     drive_example_re = re.compile(r"`[A-Za-z]:[\\/]`")
     inline_code_re = re.compile(r"`[^`]*`")
     trunc_example_re = re.compile(r"`[^`]*(//|#)\s*\.\.\.\s*(existing code|rest of)[^`]*`", re.IGNORECASE)
-    agents_heading_re = re.compile(r"^##\s+[^\d\r\n]*?(\d+)\.", re.M)
+    agents_heading_re = re.compile(r"^##\s+[^\d\r\n]*?(\d+)\.")
+
+    def _extract_heading_sections(md_text: str) -> Set[str]:
+        found_secs: Set[str] = set()
+        in_code_fence = False
+        for raw_ln in md_text.splitlines():
+            if raw_ln.strip().startswith(("```", "~~~")):
+                in_code_fence = not in_code_fence
+                continue
+            if not in_code_fence:
+                hm = agents_heading_re.match(raw_ln)
+                if hm:
+                    found_secs.add(hm.group(1))
+        return found_secs
+
     agents_sec_ref_re = re.compile(r"AGENTS\.md(?:\]\([^)]+\))?`?\s*§\s*(\d+(?:\.\d+)?)")
-    valid_agents_sections: Set[str] = set(agents_heading_re.findall(agents_md_text)) if agents_md_text else set()
+    skill_sec_ref_re = re.compile(
+        r"(?:\[[^\]]+\]\([^)]*?/([a-z0-9-]+)/SKILL\.md\)|([a-z0-9-]+)/SKILL\.md)`?\s*§\s*(\d+(?:\s*[–-]\s*§?\s*\d+)?)"
+    )
+    valid_agents_sections: Set[str] = _extract_heading_sections(agents_md_text) if agents_md_text else set()
+    valid_skill_sections: Dict[str, Set[str]] = {}
+    if skills_dir.is_dir():
+        for sf in sorted(skills_dir.glob("*/SKILL.md")):
+            s_text = sf.read_text(encoding="utf-8", errors="replace")
+            s_secs = _extract_heading_sections(s_text)
+            if s_secs:
+                valid_skill_sections[sf.parent.name] = s_secs
 
     root_resolved = root.resolve()
     for f in md_files:
@@ -727,6 +871,25 @@ def audit_workspace(root: Path) -> List[str]:
                                 f"{rel}:{idx}: stale or non-existent AGENTS.md section reference '§{sec_ref}' "
                                 f"(valid: {', '.join(sorted(valid_agents_sections, key=int))})"
                             )
+                if valid_skill_sections and (
+                    rel == "AGENTS.md" or rel.startswith((".agents/rules/", ".agents/agents/", ".agents/skills/"))
+                ):
+                    for ssm in skill_sec_ref_re.finditer(line):
+                        sname = ssm.group(1) or ssm.group(2)
+                        if sname not in valid_skill_sections:
+                            continue
+                        raw_nums = re.findall(r"\d+", ssm.group(3))
+                        for sec_num in raw_nums:
+                            if sec_num not in valid_skill_sections[sname]:
+                                errors.append(
+                                    f"{rel}:{idx}: stale or non-existent {sname}/SKILL.md section reference '§{sec_num}' "
+                                    f"(valid: {', '.join(sorted(valid_skill_sections[sname], key=int))})"
+                                )
+                        if sname == "verify-and-debug" and "4" in raw_nums and "5" not in raw_nums:
+                            if ("Sibling" in line or "Mode (b)" in line or "Continue fixing" in line) and "/bug-hunt" not in line:
+                                errors.append(
+                                    f"{rel}:{idx}: stale verify-and-debug/SKILL.md '§4' reference for Sibling Re-check (moved to §5)"
+                                )
             sanitized_drive = drive_example_re.sub("", line)
             if drive_re.search(sanitized_drive):
                 errors.append(f"{rel}:{idx}: hardcoded drive letter detected")
@@ -816,6 +979,15 @@ def collect_warnings(root: Path) -> List[str]:
                 f"(latest ADR {latest_adr or 'none'} < latest implemented blueprint/diff {latest_change}) "
                 "— record ADR via `workflow_ops.py adr`"
             )
+
+    script_path = Path(__file__).resolve().parent / "workflow_learning.py"
+    if script_path.is_file():
+        script_dir = str(script_path.parent)
+        if script_dir not in sys.path:
+            sys.path.insert(0, script_dir)
+        import workflow_learning
+
+        warnings.extend(workflow_learning.find_stale_knowledge_warnings(root))
     return warnings
 
 

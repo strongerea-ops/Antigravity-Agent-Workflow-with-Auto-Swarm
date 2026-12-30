@@ -8,6 +8,7 @@ import {
   classifyUsage,
   formatResetCountdown,
   inferCapacity,
+  isValidConversationId,
   parseAgyUsageJson,
   parseTranscriptText,
   readTailTextBounded,
@@ -28,6 +29,17 @@ test('inferCapacity detects model capacities and overrides', () => {
   assert.equal(inferCapacity('gemini-4-neon-high'), 1_000_000);
   assert.equal(inferCapacity('claude-sonnet-5-5-medium'), 200_000);
   assert.equal(inferCapacity('auto', 500_000), 500_000);
+});
+
+test('isValidConversationId accepts valid ids and rejects dot or traversal', () => {
+  assert.equal(isValidConversationId('46a3ec09-25ac-4adb-acb7-a256d435f20b'), true);
+  assert.equal(isValidConversationId('conv_01.ok'), true);
+  assert.equal(isValidConversationId('.'), false);
+  assert.equal(isValidConversationId('..'), false);
+  assert.equal(isValidConversationId('a..b'), false);
+  assert.equal(isValidConversationId('../secret'), false);
+  assert.equal(isValidConversationId(''), false);
+  assert.equal(isValidConversationId('dir/file'), false);
 });
 
 test('parseTranscriptText computes input + cache_read tokens and history', () => {

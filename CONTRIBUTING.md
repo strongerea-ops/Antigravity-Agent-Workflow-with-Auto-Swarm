@@ -13,7 +13,7 @@ Thank you for helping improve and evolve this portable Antigravity Agent Workflo
 
 - **Bug Fixes:** Fix issues in hooks (`workflow_hooks.py`), operations CLI (`workflow_ops.py`), verifier (`verify_workflow.py`), or workflow templates.
 - **Capability Upgrades:** Add support for newly released Antigravity customization capabilities (hooks, `run_workflow`, `swarm`, MCP, plugins, automations) while keeping the starter kit lean.
-- **Documentation & Translations:** Improve clarity in [README.md](./README.md), [QUICK_GUIDE_EN.md](./QUICK_GUIDE_EN.md), [QUICK_GUIDE_TH.md](./QUICK_GUIDE_TH.md), [MANUAL_EN.md](./MANUAL_EN.md), and [MANUAL_TH.md](./MANUAL_TH.md), or add opt-in examples without polluting core project-agnostic files.
+- **Documentation & Translations:** Improve clarity in [README.md](./README.md), [manual/README.md](./manual/README.md), [manual/QUICK_GUIDE_EN.md](./manual/QUICK_GUIDE_EN.md), [manual/QUICK_GUIDE_TH.md](./manual/QUICK_GUIDE_TH.md), [manual/CAPABILITIES_GUIDE_EN.md](./manual/CAPABILITIES_GUIDE_EN.md), [manual/CAPABILITIES_GUIDE_TH.md](./manual/CAPABILITIES_GUIDE_TH.md), [manual/MANUAL_EN.md](./manual/MANUAL_EN.md), and [manual/MANUAL_TH.md](./manual/MANUAL_TH.md), or add opt-in examples without polluting core project-agnostic files.
 
 ### Core Design Invariants (Please Keep Intact)
 
@@ -21,7 +21,7 @@ Thank you for helping improve and evolve this portable Antigravity Agent Workflo
 2. **Zero External Dependencies:** All scripts under `.agents/scripts/` MUST use **Pure Python 3.10+ Standard Library** only so any project can run them immediately.
 3. **Language Split & Documentation Parity:**
    - **Agent-Loaded System Files (English 100%):** Keep `AGENTS.md`, `.agents/rules/`, `.agents/agents/`, `.agents/skills/`, `.agents/scripts/`, `.agents/workflows/`, and `.agents/templates/` in **English** to conserve agent context tokens.
-   - **Human-Facing GitHub Docs (English & Thai):** Keep both English and Thai sections in sync across [README.md](./README.md), [CONTRIBUTING.md](./CONTRIBUTING.md), [MANUAL_EN.md](./MANUAL_EN.md), and [MANUAL_TH.md](./MANUAL_TH.md) whenever adding commands, capabilities, or placeholders.
+   - **Human-Facing GitHub Docs (English & Thai):** Keep both English and Thai sections in sync across [README.md](./README.md), [CONTRIBUTING.md](./CONTRIBUTING.md), [manual/MANUAL_EN.md](./manual/MANUAL_EN.md), and [manual/MANUAL_TH.md](./manual/MANUAL_TH.md) whenever adding commands, capabilities, or placeholders.
 4. **Budget & Schema Constraints:**
    - `AGENTS.md` MUST stay $\le 10,000$ bytes (`UTF-8`, `BOM=False`, lean budget enforced by `verify_workflow.py`; Antigravity truncates at 24 KB).
    - Each `.agents/skills/<name>/SKILL.md` MUST stay $\le 300$ lines with matching YAML `name`.
@@ -57,7 +57,7 @@ By contributing to this repository, you agree that your contributions will be li
 
 - **แก้บั๊ก (Bug Fixes):** ปรับปรุงข้อผิดพลาดในระบบฮุค (`workflow_hooks.py`), คำสั่ง CLI (`workflow_ops.py`), ตัวตรวจสอบ (`verify_workflow.py`), หรือไฟล์เทมเพลต
 - **ต่อยอดความสามารถใหม่ (Capability Upgrades):** เพิ่มการรองรับฟีเจอร์ใหม่ของ Antigravity (เช่น Hooks, `run_workflow`, `swarm`, MCP, Plugins, Scheduled Automations) โดยยังคงความกะทัดรัดของชุดเริ่มต้น
-- **ปรับปรุงเอกสารและคำแปล (Docs & Translations):** เพิ่มความชัดเจนให้ [README.md](./README.md), [QUICK_GUIDE_EN.md](./QUICK_GUIDE_EN.md), [QUICK_GUIDE_TH.md](./QUICK_GUIDE_TH.md), [MANUAL_EN.md](./MANUAL_EN.md), และ [MANUAL_TH.md](./MANUAL_TH.md) หรือเพิ่มเทมเพลตเสริมโดยไม่ทำให้แกนกลางผูกติดกับโดเมนเฉพาะ
+- **ปรับปรุงเอกสารและคำแปล (Docs & Translations):** เพิ่มความชัดเจนให้ [README.md](./README.md), [manual/README.md](./manual/README.md), [manual/QUICK_GUIDE_EN.md](./manual/QUICK_GUIDE_EN.md), [manual/QUICK_GUIDE_TH.md](./manual/QUICK_GUIDE_TH.md), [manual/CAPABILITIES_GUIDE_EN.md](./manual/CAPABILITIES_GUIDE_EN.md), [manual/CAPABILITIES_GUIDE_TH.md](./manual/CAPABILITIES_GUIDE_TH.md), [manual/MANUAL_EN.md](./manual/MANUAL_EN.md), และ [manual/MANUAL_TH.md](./manual/MANUAL_TH.md) หรือเพิ่มเทมเพลตเสริมโดยไม่ทำให้แกนกลางผูกติดกับโดเมนเฉพาะ
 
 ### กฎหลักที่ต้องรักษาไว้เสมอ (Core Design Invariants)
 
@@ -65,7 +65,7 @@ By contributing to this repository, you agree that your contributions will be li
 2. **ห้ามเพิ่ม Dependency ภายนอก:** สคริปต์ทั้งหมดใน `.agents/scripts/` ต้องใช้ **Pure Python 3.10+ Standard Library** เท่านั้น เพื่อให้ทุกโปรเจกต์รันได้ทันทีโดยไม่ต้องลงแพ็กเกจเพิ่ม
 3. **นโยบายแยกภาษาเพื่อประหยัด Token และความตรงกันของคู่มือ:**
    - **ไฟล์ระบบที่เอเจนต์โหลด (English 100%):** คง `AGENTS.md`, `.agents/rules/`, `.agents/agents/`, `.agents/skills/`, `.agents/scripts/`, `.agents/workflows/`, และ `.agents/templates/` เป็น **ภาษาอังกฤษ** เพื่อประหยัด Token ของเอเจนต์
-   - **เอกสารสำหรับคนอ่านบน GitHub (English & ภาษาไทย):** เมื่อเพิ่มคำสั่ง ความสามารถ หรือ Placeholder ใหม่ ให้ปรับเนื้อหาทั้งอังกฤษและไทยให้สอดคล้องกันใน [README.md](./README.md), [CONTRIBUTING.md](./CONTRIBUTING.md), [MANUAL_EN.md](./MANUAL_EN.md), และ [MANUAL_TH.md](./MANUAL_TH.md)
+   - **เอกสารสำหรับคนอ่านบน GitHub (English & ภาษาไทย):** เมื่อเพิ่มคำสั่ง ความสามารถ หรือ Placeholder ใหม่ ให้ปรับเนื้อหาทั้งอังกฤษและไทยให้สอดคล้องกันใน [README.md](./README.md), [CONTRIBUTING.md](./CONTRIBUTING.md), [manual/MANUAL_EN.md](./manual/MANUAL_EN.md), และ [manual/MANUAL_TH.md](./manual/MANUAL_TH.md)
 4. **เพดานขนาดไฟล์และมาตรฐาน Schema:**
    - `AGENTS.md` ต้องมีขนาด $\le 10,000$ bytes (`UTF-8`, `BOM=False` — เพดานกระชับที่ `verify_workflow.py` บังคับใช้; แอป Antigravity ตัดท้ายที่ 24 KB)
    - ไฟล์ `.agents/skills/<name>/SKILL.md` แต่ละไฟล์ต้องยาว $\le 300$ บรรทัด และ YAML `name` ตรงกับชื่อโฟลเดอร์

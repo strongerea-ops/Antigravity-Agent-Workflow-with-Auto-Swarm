@@ -3,9 +3,9 @@
 [![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/F6V72AZBUH)
 
 > **Language / เลือกภาษา:** [English](#english) | [ภาษาไทย](#ภาษาไทย) | [Changelog / ประวัติการเปลี่ยนแปลง](./CHANGELOG.md) | [Sponsor / สนับสนุนโปรเจกต์](#support-this-project)  
-> **Quick Guides (3-Min Start) / คู่มือฉบับย่อ (เริ่มใน 3 นาที):** [QUICK_GUIDE_EN.md](./QUICK_GUIDE_EN.md) (English) | [QUICK_GUIDE_TH.md](./QUICK_GUIDE_TH.md) (ภาษาไทย)  
-> **Capabilities & Field Guides / คู่มือความสามารถแยกตามสายงาน:** [CAPABILITIES_GUIDE_EN.md](./CAPABILITIES_GUIDE_EN.md) (English) | [CAPABILITIES_GUIDE_TH.md](./CAPABILITIES_GUIDE_TH.md) (ภาษาไทย)  
-> **Complete Manuals / คู่มือฉบับสมบูรณ์:** [MANUAL_EN.md](./MANUAL_EN.md) (English) | [MANUAL_TH.md](./MANUAL_TH.md) (ภาษาไทย)  
+> **Quick Guides (3-Min Start) / คู่มือฉบับย่อ (เริ่มใน 3 นาที):** [QUICK_GUIDE_EN.md](./manual/QUICK_GUIDE_EN.md) (English) | [QUICK_GUIDE_TH.md](./manual/QUICK_GUIDE_TH.md) (ภาษาไทย)  
+> **Capabilities & Field Guides / คู่มือความสามารถแยกตามสายงาน:** [CAPABILITIES_GUIDE_EN.md](./manual/CAPABILITIES_GUIDE_EN.md) (English) | [CAPABILITIES_GUIDE_TH.md](./manual/CAPABILITIES_GUIDE_TH.md) (ภาษาไทย)  
+> **Complete Manuals / คู่มือฉบับสมบูรณ์:** [MANUAL_EN.md](./manual/MANUAL_EN.md) (English) | [MANUAL_TH.md](./manual/MANUAL_TH.md) (ภาษาไทย) | [Manual Index / สารบัญคู่มือ](./manual/README.md)  
 > **Installation / วิธีติดตั้ง:** [1-Minute Auto-Install (English)](#1-minute-auto-install-no-technical-background-needed) | [ติดตั้งอัตโนมัติใน 1 นาที (ภาษาไทย)](#ติดตั้งอัตโนมัติใน-1-นาที-ไม่ต้องมีพื้นฐานเทคนิค)  
 > **Upgrade / วิธีอัปเกรด:** [Safe 1-Minute Upgrade (English)](#safe-1-minute-upgrade-existing-projects) | [อัปเกรดอย่างปลอดภัยใน 1 นาที (ภาษาไทย)](#อัปเกรดเวอร์ชันอย่างปลอดภัยใน-1-นาที-สำหรับโปรเจกต์ที่ติดตั้งไว้แล้ว)
 
@@ -49,8 +49,10 @@ Even if you are **not a programmer**, you can drop these files into any project 
 | Chat is getting long — stay in this window | `/compact` *(type & press `Enter`)* | Compresses old messages in Antigravity so you can keep going here |
 | Monitor live 4-color Context Memory & Quota Pie Charts | `workflow_ops.py context-usage` / `install-context-plugin` | Reads real `transcript.jsonl` tokens (`🟢<45%`, `🟡≥450K/45%`, `🟠≥60%`, `🔴≥80%`) and installs the live Context & Quota Pie-Chart side pane |
 | Undo recent changes or clean backups >30d | `workflow_ops.py rollback` / `prune` | Safe preview first (`dry-run`); add `--apply` to restore (`SHA-256`) or prune old backups |
-| Record lessons, user preferences, ADRs & telemetry | `workflow_ops.py learn` / `adr` / `stats` | Bounded self-improvement (`v1.1.0`), User Working Profile (`<= 10`), ADR indexing & Near-Miss telemetry |
-| Run all health checks in one command | `workflow_ops.py inspect --mode quick` | Runs workflow audit + self-tests (`default 240s` timeout + optional reusable `--tool` scripts) |
+| Record & recall lessons, ADRs, bugs & telemetry | `workflow_ops.py learn recall` / `bug` / `adr` / `stats` | Evolutionary learning (`v1.2.0` offline 4-source recall + failed approaches), structured Bug Ledger, ADR & effectiveness telemetry |
+| Check command risk & anti-quick-fix diffs | `workflow_ops.py check-command` / `audit-diff` | 3-Tier Command Risk (Red/Amber/Green 4-part guidance) & deterministic 5-pattern Anti-Quick-Fix diff gate |
+| Recommend & verify best-fit tools for your task | `workflow_ops.py suggest-tools --task "<goal>" [--check-env]` | 4-layer tool advisor (Workflow CLI + `artifacts/tools/`, Native Harness, Preflight stack readiness + safe install, Marketplace/MCP) |
+| Run all health checks in one command | `workflow_ops.py inspect --mode quick [--test-filter "<pat>"] [--audit-diff]` | Fast `< 15s` workflow audit + smoke self-tests (`--mode full` runs 100% tests; supports `--audit-diff` & `--tool`) |
 
 *(Note: Clicking a workflow command like `/handoff` or `/vibe` runs it immediately. Built-in Antigravity commands like `/compact` or `/plan` must be typed directly into the chat box followed by pressing `Enter`.)*
 
@@ -115,7 +117,7 @@ Run one line inside **your project's main folder** *(note the `-` before `--upgr
   ```
 - **What `--upgrade` does automatically:**
   1. Validates the archive & target paths first, then saves a SHA-256 `rollback`-compatible backup to `backup/<timestamp>_workflow_upgrade/` (with automatic rollback if an error occurs mid-upgrade).
-  2. Updates `.agents/` scripts, rules, hooks, templates, `version.json`, `QUICK_GUIDE_*.md`, and `MANUAL_*.md` while preserving `.agents/ck/`, `artifacts/`, `Ref/`, `AGENTS.md` *(syncs only the version badge)*, customized `project-tasks/SKILL.md`, custom rules/agents/skills, `alert-stop-gate`, and custom `FORBIDDEN_COMMAND_PATTERNS` / `CUSTOM_PROTECTED_PREFIXES` in `workflow_hooks.py` (and automatically adds `.agents/ck/*.lock` to `.gitignore`).
+  2. Updates `.agents/` scripts, rules, hooks, templates, `version.json`, and `manual/` (migrating/cleaning legacy root manuals safely into backup) while preserving `.agents/ck/`, `artifacts/`, `Ref/`, `AGENTS.md` *(syncs only the version badge)*, customized `project-tasks/SKILL.md`, custom rules/agents/skills, `alert-stop-gate`, and custom `FORBIDDEN_COMMAND_PATTERNS` / `CUSTOM_PROTECTED_PREFIXES` in `workflow_hooks.py` (and automatically adds `.agents/ck/*.lock` to `.gitignore`).
   3. Automatically re-applies your saved language (including legacy pre-`v1.11.0` installs), workflow profile, and previously saved `placeholder_values` from `.agents/ck/context.json`, flags any remaining active placeholders so Antigravity opens a clickable guidance menu on your next chat (or via `workflow_ops.py check-placeholders --guide` / `set-placeholders`), and runs `verify_workflow.py`.
   4. *(If using the side pane plugin)* Refresh it once with `python .agents/scripts/workflow_ops.py install-context-plugin` and restart Antigravity.
 - **Need a full clean reset instead?** Pass `--force` instead of `--upgrade` *(overwrites `AGENTS.md` and `.agents/`; still preserves `artifacts/`)*.
@@ -123,18 +125,19 @@ Run one line inside **your project's main folder** *(note the `-` before `--upgr
 </details>
 
 > **Optional Setting — "Turbo Mode" (Defense-in-Depth Note):** `PreToolUse` backup guards cover `edit_file` and `write_file` only (and `run_command` regex checks are best-effort defense-in-depth — they do **not** guard arbitrary shell redirections or external MCP write tools, and are **not** a security boundary). Enable **Turbo Mode** only if you are working inside a Git-backed or OS/host-sandboxed project and still review `/approve` plans carefully.  
-> **Start chatting in Antigravity:** Once installation is complete, use **`/plan`** to begin project planning, or **`/grill-me`** to elicit requirements step-by-step (and `/vibe <task>` once ready to build). All responses and saved `artifacts/` stay in your initially selected language regardless of the language you type in — if you ask to switch languages, the assistant will ask whether to make it permanent and update `AGENTS.md` automatically. Full beginner guides are in [MANUAL_EN.md](./MANUAL_EN.md) and [MANUAL_TH.md](./MANUAL_TH.md).
+> **Start chatting in Antigravity:** Once installation is complete, use **`/plan`** to begin project planning, or **`/grill-me`** to elicit requirements step-by-step (and `/vibe <task>` once ready to build). All responses and saved `artifacts/` stay in your initially selected language regardless of the language you type in — if you ask to switch languages, the assistant will ask whether to make it permanent and update `AGENTS.md` automatically. Full beginner guides are in [manual/MANUAL_EN.md](./manual/MANUAL_EN.md) and [manual/MANUAL_TH.md](./manual/MANUAL_TH.md).
 
 ### Documentation Hub
 
 | Document | Language | What's Inside |
 |---|---|---|
-| [QUICK_GUIDE_EN.md](./QUICK_GUIDE_EN.md) | **English** | 3-minute jargon-free starter guide for general audiences (3 steps, 7 shortcuts, 4-color traffic light & FAQ) |
-| [QUICK_GUIDE_TH.md](./QUICK_GUIDE_TH.md) | **Thai** | คู่มือฉบับย่อ 3 นาทีสำหรับคนทั่วไป ไร้ศัพท์เทคนิค (เริ่มใน 3 ขั้น, 7 คำสั่งลัด, ไฟจราจรความจำ & FAQ) |
-| [CAPABILITIES_GUIDE_EN.md](./CAPABILITIES_GUIDE_EN.md) | **English** | Easy-to-understand overview of capabilities by job function, user type & field recommendations |
-| [CAPABILITIES_GUIDE_TH.md](./CAPABILITIES_GUIDE_TH.md) | **Thai** | คู่มือความสามารถและฟีเจอร์แยกตามสายงาน ประเภทผู้ใช้ และคำแนะนำเฉพาะทาง |
-| [MANUAL_EN.md](./MANUAL_EN.md) | **English** | Beginner-friendly complete guide: plain-English glossary, all features, every command, and step-by-step setup |
-| [MANUAL_TH.md](./MANUAL_TH.md) | **Thai** | คู่มือฉบับภาษาไทยอ่านง่าย: คำศัพท์พื้นฐาน, ความสามารถทั้งหมด, คำสั่งทุกตัว, และวิธีเริ่มต้นทีละขั้น |
+| [manual/README.md](./manual/README.md) | **English & Thai** | Central manual index linking all English and Thai guides inside `manual/` |
+| [manual/QUICK_GUIDE_EN.md](./manual/QUICK_GUIDE_EN.md) | **English** | 3-minute jargon-free starter guide for general audiences (3 steps, 7 shortcuts, 4-color traffic light & FAQ) |
+| [manual/QUICK_GUIDE_TH.md](./manual/QUICK_GUIDE_TH.md) | **Thai** | คู่มือฉบับย่อ 3 นาทีสำหรับคนทั่วไป ไร้ศัพท์เทคนิค (เริ่มใน 3 ขั้น, 7 คำสั่งลัด, ไฟจราจรความจำ & FAQ) |
+| [manual/CAPABILITIES_GUIDE_EN.md](./manual/CAPABILITIES_GUIDE_EN.md) | **English** | Easy-to-understand overview of capabilities by job function, user type & field recommendations |
+| [manual/CAPABILITIES_GUIDE_TH.md](./manual/CAPABILITIES_GUIDE_TH.md) | **Thai** | คู่มือความสามารถและฟีเจอร์แยกตามสายงาน ประเภทผู้ใช้ และคำแนะนำเฉพาะทาง |
+| [manual/MANUAL_EN.md](./manual/MANUAL_EN.md) | **English** | Beginner-friendly complete guide: plain-English glossary, all features, every command, and step-by-step setup |
+| [manual/MANUAL_TH.md](./manual/MANUAL_TH.md) | **Thai** | คู่มือฉบับภาษาไทยอ่านง่าย: คำศัพท์พื้นฐาน, ความสามารถทั้งหมด, คำสั่งทุกตัว, และวิธีเริ่มต้นทีละขั้น |
 | [CHANGELOG.md](./CHANGELOG.md) | **English & Thai** | Complete release history and notable changes in both English and Thai |
 | [AGENTS.md](./AGENTS.md) | English | Master rulebook loaded automatically by Antigravity |
 | [.agents/rules/rules.md](./.agents/rules/rules.md) | English | Task-based rule index (safety, tooling, approvals, onboarding) |
@@ -146,10 +149,14 @@ Run one line inside **your project's main folder** *(note the `-` before `--upgr
 Antigravity-Agent-Workflow-with-Auto-Swarm/
 ├── README.md                              # Plain-language overview & quick start (English & Thai)
 ├── CHANGELOG.md                           # Bilingual release history & notable changes (English & Thai)
-├── QUICK_GUIDE_EN.md                      # 3-minute jargon-free quick guide (English)
-├── QUICK_GUIDE_TH.md                      # 3-minute jargon-free quick guide (Thai)
-├── MANUAL_EN.md                           # Complete beginner-friendly manual (English)
-├── MANUAL_TH.md                           # Complete beginner-friendly manual (Thai)
+├── manual/                                # User manuals & guides (English & Thai)
+│   ├── README.md                          # Bilingual manual hub & directory index
+│   ├── QUICK_GUIDE_EN.md                  # 3-minute jargon-free quick guide (English)
+│   ├── QUICK_GUIDE_TH.md                  # 3-minute jargon-free quick guide (Thai)
+│   ├── CAPABILITIES_GUIDE_EN.md           # Capabilities & field guide (English)
+│   ├── CAPABILITIES_GUIDE_TH.md           # Capabilities & field guide (Thai)
+│   ├── MANUAL_EN.md                       # Complete beginner-friendly manual (English)
+│   └── MANUAL_TH.md                       # Complete beginner-friendly manual (Thai)
 ├── AGENTS.md                              # Master rulebook loaded automatically (<= 10 KB lean budget)
 ├── install.py                             # Zero-dependency auto-installer into any project folder (no Git needed)
 ├── CONTRIBUTING.md                        # Contribution guidelines (English & Thai)
@@ -174,23 +181,26 @@ Antigravity-Agent-Workflow-with-Auto-Swarm/
 │   │   ├── planner.md                     # Strategist: checklists, blueprints (U-IDs), /grill-me & /plan guidance
 │   │   ├── builder.md                     # Maker: backs up and produces approved code, prompts, or verified reports
 │   │   └── verifier.md                    # Quality checker (Read-Only): tests, continuity checks, or Python fact-checks
-│   ├── skills/                            # 6 on-demand playbooks (tailored automatically by setup --profile)
+│   ├── skills/                            # 7 on-demand playbooks (tailored automatically by setup --profile)
 │   │   ├── project-tasks/SKILL.md         # Your project's goals, tasks & pass criteria
 │   │   ├── plan-and-build/SKILL.md        # /vibe, /design, /approve, /code, /simplify, /finalize
 │   │   ├── verify-and-debug/SKILL.md      # /test, /debug, /audit, safety breaker (recommend /boost > 3 tries)
 │   │   ├── auto-boost/SKILL.md            # Replaces routine /boost: 3-stage parallel investigation + 3-round loop
+│   │   ├── auto-swarm/SKILL.md            # Tier 2 Multi-Agent Swarm orchestration (sanctioned swarm trigger after /approve)
 │   │   ├── auto-learn/SKILL.md            # Replaces /learn: recurring error & rule-change proposals for /approve
 │   │   └── workflow-ops/SKILL.md          # Fast startup memory, 15 checkpoints, /handoff, setup/rollback/prune/inspect
-│   ├── hooks.json                         # Automatic safety & telemetry hooks (startup wizard, pre-edit/cmd, post-edit, 4-level context meter, opt-in stop)
-│   ├── version.json                       # Canonical workflow name & release version metadata (v1.16.2)
+│   ├── hooks.json                         # Automatic safety & telemetry hooks (startup wizard, pre-edit/cmd, post-edit/cmd auto-capture, 4-level context meter, opt-in stop)
+│   ├── version.json                       # Canonical workflow name & release version metadata (v1.17.0)
 │   ├── scripts/                           # Zero-dependency Python 3.10+ helper scripts
-│   │   ├── workflow_hooks.py              # Startup wizard, User Profile, PreToolUse guards, Near-Miss telemetry & 4-level Context Meter
-│   │   ├── workflow_ops.py                # setup, set-language, backup, diff, rollback, prune, inspect, task, learn, adr, stats, version, context-usage, install-context-plugin, log-turn, handoff
-│   │   ├── verify_workflow.py             # Automated health checker & zero-drift version audit
+│   │   ├── workflow_hooks.py              # Startup wizard, User Profile, PreToolUse Red/Amber guards, PostToolUse auto-capture + one-shot recall & 4-level Context Meter
+│   │   ├── workflow_ops.py                # Unified CLI: setup, scan-project, preflight, suggest-tools, backup, diff, rollback, prune, inspect, task, learn, bug, check-command, check-swarm, audit-diff, adr, stats, handoff
+│   │   ├── workflow_learning.py           # Evolutionary learning v1.2.0, offline 4-source BM25 recall, stale checks & Bug Ledger (.agents/ck/bugs.json)
+│   │   ├── workflow_risk.py               # 3-Tier Command Risk Engine (Red/Amber/Green) & 5-pattern Anti-Quick-Fix diff gate
+│   │   ├── verify_workflow.py             # Automated health checker, 4-profile parity gate & zero-drift version audit
 │   │   └── test_workflow_ops_and_hooks.py # Built-in self-test suite
 │   ├── workflows/                         # Optional parallel multi-file analysis script (run_workflow)
 │   ├── templates/                         # MCP server example, 4 domain profiles & Context/Quota Pie-Chart sidecar plugin (`plugins/context-meter/`)
-│   └── ck/                                # Rolling 15 snapshots & durable state (context.json, CONTEXT.md, tasks.json, learning_memory.json, history/)
+│   └── ck/                                # Rolling 15 snapshots & durable state (context.json, CONTEXT.md, tasks.json, bugs.json, learning_memory.json, history/)
 ├── Ref/                                   # Low-priority user external reference folder (read-only, on-demand only; Ref/README.md)
 └── artifacts/                             # User-managed reference records (never auto-deleted: Conversations, blueprints, project-memory, diffs, reviews, comments, tools)
 ```
@@ -259,8 +269,10 @@ This project is licensed under the **GNU General Public License v3.0 (GPL-3.0)**
 | แชตเริ่มยาว แต่อยากทำต่อในหน้าต่างเดิม | `/compact` *(พิมพ์แล้วกด `Enter`)* | สั่งให้แอป Antigravity บีบอัดประวัติเก่าในหน้าต่างนี้ |
 | ดูแถบ Context Memory 4 สีและกราฟวงกลม Quota สด | `workflow_ops.py context-usage` / `install-context-plugin` | วัด Token จริง (`🟢<45%`, `🟡≥450K/45%`, `🟠≥60%`, `🔴≥80%`) และติดตั้งปลั๊กอินแผงข้าง Context & Quota Pie Chart |
 | อยากย้อนไฟล์กลับ หรือล้าง Backup เก่าเกิน 30 วัน | `workflow_ops.py rollback` / `prune` | แสดงตัวอย่างก่อน (`dry-run`) แล้วค่อยใส่ `--apply` เพื่อกู้คืน (`SHA-256`) หรือล้าง Backup เก่า |
-| บันทึกบทเรียน โปรไฟล์ผู้ใช้ ADR และดู Telemetry | `workflow_ops.py learn` / `adr` / `stats` | คลังเรียนรู้มีขอบเขต (`v1.1.0`), โปรไฟล์การทำงาน (`<= 10`), บันทึก ADR + สารบัญ และสถิติชนเกราะ |
-| ตรวจสุขภาพเวิร์กโฟลว์และชุดทดสอบในคำสั่งเดียว | `workflow_ops.py inspect --mode quick` | รันตรวจโครงสร้าง + เทสต์ตัวเอง (ค่าเริ่มต้น `240s` + สคริปต์เสริมใน `artifacts/tools/`) |
+| ค้นคืน-บันทึกบทเรียน คลังบั๊ก ADR และ Telemetry | `workflow_ops.py learn recall` / `bug` / `adr` / `stats` | ระบบเรียนรู้เชิงวิวัฒนาการ (`v1.2.0` ค้นคืน 4 แหล่งออฟไลน์ + บันทึกทางตัน), คลังบั๊ก `bugs.json`, ADR และตัวชี้วัดผลลัพธ์ |
+| เตือนความเสี่ยงคำสั่ง 3 ระดับและตรวจกันลัดวงจร | `workflow_ops.py check-command` / `audit-diff` | จำแนกคำสั่ง Red/Amber/Green พร้อมคำแนะนำ 4 ส่วน และสแกน Diff ดักจับการแก้แบบขอไปที 5 รูปแบบ |
+| แนะนำและตรวจความพร้อมเครื่องมือที่เหมาะกับงาน | `workflow_ops.py suggest-tools --task "<งาน>" [--check-env]` | จับคู่งานกับเครื่องมือครบ 4 ชั้น (CLI/`artifacts/tools/`, คำสั่ง-ซับเอเจนต์ของแอป, ตรวจเครื่องมือจริงในเครื่อง, ปลั๊กอิน/MCP) |
+| ตรวจสุขภาพเวิร์กโฟลว์และชุดทดสอบในคำสั่งเดียว | `workflow_ops.py inspect --mode quick [--test-filter "<pat>"] [--audit-diff]` | โหมดเร็ว `< 15s` ตรวจโครงสร้าง + เทสต์ย่อยสำคัญ (`--mode full` รันครบ 100%; รองรับ `--audit-diff` & `--tool`) |
 
 *(หมายเหตุ: คำสั่งของเวิร์กโฟลว์ เช่น `/handoff` หรือ `/vibe` คลิกจากเมนูแล้ว AI รันต่อให้ทันที ส่วนคำสั่งหลักของแอป Antigravity เช่น `/compact` หรือ `/plan` ผู้ใช้พิมพ์ลงในช่องแชตแล้วกดปุ่ม `Enter` ด้วยตนเองครับ)*
 
@@ -325,7 +337,7 @@ This project is licensed under the **GNU General Public License v3.0 (GPL-3.0)**
   ```
 - **สิ่งที่ `--upgrade` ทำให้โดยอัตโนมัติ:**
   1. ตรวจความถูกต้องของไฟล์ ZIP และป้องกัน Symlink/ไฟล์ชนก่อน แล้วสำรองชุดเดิมแบบ `SHA-256` ลง `backup/<เวลา>_workflow_upgrade/` (พร้อมย้อนกลับอัตโนมัติหากเกิดข้อผิดพลาดกลางคัน)
-  2. อัปเดตสคริปต์ กฎ ฮุค เทมเพลต `version.json`, `QUICK_GUIDE_*.md`, และ `MANUAL_*.md` โดยคง `.agents/ck/`, `artifacts/`, `Ref/`, `AGENTS.md` *(ซิงค์เฉพาะเลขเวอร์ชันหัวไฟล์)*, `project-tasks/SKILL.md`, กฎ/เอเจนต์/สกิลที่เพิ่มเอง, `alert-stop-gate` และ `FORBIDDEN_COMMAND_PATTERNS` / `CUSTOM_PROTECTED_PREFIXES` ใน `workflow_hooks.py` ไว้ครบ (พร้อมเพิ่ม `.agents/ck/*.lock` ลง `.gitignore` อัตโนมัติ)
+  2. อัปเดตสคริปต์ กฎ ฮุค เทมเพลต `version.json` และโฟลเดอร์ `manual/` (พร้อมสำรองและเก็บกวาดไฟล์คู่มือเก่าที่ Root อัตโนมัติ) โดยคง `.agents/ck/`, `artifacts/`, `Ref/`, `AGENTS.md` *(ซิงค์เฉพาะเลขเวอร์ชันหัวไฟล์)*, `project-tasks/SKILL.md`, กฎ/เอเจนต์/สกิลที่เพิ่มเอง, `alert-stop-gate` และ `FORBIDDEN_COMMAND_PATTERNS` / `CUSTOM_PROTECTED_PREFIXES` ใน `workflow_hooks.py` ไว้ครบ (พร้อมเพิ่ม `.agents/ck/*.lock` ลง `.gitignore` อัตโนมัติ)
   3. นำภาษา (รวมถึงการรองรับรุ่นก่อน `v1.11.0`), สายงาน และค่า `placeholder_values` ที่เคยบันทึกไว้ใน `.agents/ck/context.json` มาปรับใช้ซ้ำอัตโนมัติ หากยังมี Placeholder ค้างอยู่จะตั้งสถานะให้ Antigravity เปิดเมนูคลิกแนะนำการกรอกค่าในแชตถัดไป (หรือดูผ่าน `workflow_ops.py check-placeholders --guide` / เติมด้วย `set-placeholders`) แล้วรัน `verify_workflow.py`
   4. *(หากใช้ปลั๊กอินแผงข้าง)* อัปเดตปลั๊กอินซ้ำ `1` ครั้งด้วย `python .agents/scripts/workflow_ops.py install-context-plugin` แล้วรีสตาร์ต Antigravity
 - **ต้องการล้างและติดตั้งใหม่สะอาดทั้งหมด?** ใช้ `--force` แทน `--upgrade` *(เขียนทับ `AGENTS.md` และ `.agents/` แต่ยังเก็บไฟล์เดิมใน `artifacts/` ไว้)*
@@ -333,7 +345,7 @@ This project is licensed under the **GNU General Public License v3.0 (GPL-3.0)**
 </details>
 
 > **ตัวเลือกเสริม — "Turbo Mode" (หมายเหตุด้านขอบเขตความปลอดภัย):** ฮุค `PreToolUse` สำหรับตรวจ Pre-Action Backup คุ้มครองเฉพาะเครื่องมือ `edit_file` และ `write_file` เท่านั้น (ส่วนการตรวจ `run_command` เป็นเพียงเกราะเสริมเชิงรับแบบ best-effort ไม่ครอบคลุมการเขียนไฟล์ผ่าน shell หรือ MCP write tool ภายนอก และ **ไม่ใช่** security boundary) จึงควรเปิด **Turbo Mode** เฉพาะในโปรเจกต์ที่มี Git หรือทำงานใน OS/host sandbox ที่ปลอดภัย และอ่านแผน `/approve` ให้รอบคอบทุกครั้ง  
-> **เริ่มใช้งานใน Antigravity ได้เลย:** เมื่อติดตั้งเสร็จ ให้ใช้ **`/plan`** เพื่อเริ่มวางแผนโปรเจกต์ หรือ **`/grill-me`** เพื่อซักถามเก็บความต้องการทีละขั้น (และใช้ `/vibe <สิ่งที่อยากสร้าง>` เมื่อพร้อมลงมือทำ) โดยไม่ว่าคุณจะพิมพ์ภาษาใดระหว่างสนทนา คำตอบและเอกสาร `artifacts/` ทั้งหมดจะคงภาษาที่เลือกไว้ตอนแรกเสมอ หากขอเปลี่ยนภาษา AI จะถามก่อนว่าต้องการเปลี่ยนถาวรหรือไม่และอัปเดต `AGENTS.md` ให้อัตโนมัติ อ่านคู่มือฉบับเต็มได้ที่ [MANUAL_TH.md](./MANUAL_TH.md)
+> **เริ่มใช้งานใน Antigravity ได้เลย:** เมื่อติดตั้งเสร็จ ให้ใช้ **`/plan`** เพื่อเริ่มวางแผนโปรเจกต์ หรือ **`/grill-me`** เพื่อซักถามเก็บความต้องการทีละขั้น (และใช้ `/vibe <สิ่งที่อยากสร้าง>` เมื่อพร้อมลงมือทำ) โดยไม่ว่าคุณจะพิมพ์ภาษาใดระหว่างสนทนา คำตอบและเอกสาร `artifacts/` ทั้งหมดจะคงภาษาที่เลือกไว้ตอนแรกเสมอ หากขอเปลี่ยนภาษา AI จะถามก่อนว่าต้องการเปลี่ยนถาวรหรือไม่และอัปเดต `AGENTS.md` ให้อัตโนมัติ อ่านคู่มือฉบับเต็มได้ที่ [manual/MANUAL_TH.md](./manual/MANUAL_TH.md)
 
 ### สนับสนุนโปรเจกต์ (Sponsor)
 

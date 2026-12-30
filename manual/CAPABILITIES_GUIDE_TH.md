@@ -1,8 +1,8 @@
 # คู่มือความสามารถและฟีเจอร์ฉบับเข้าใจง่าย (Capabilities & Features Guide)
 
-> **สำหรับ:** `Antigravity Agent Workflow with Auto-Swarm` (`portable-agent-workflow` รุ่น `v1.16.2`)  
-> **อัปเดตล่าสุด:** 2026-12-27  
-> **เอกสารที่เกี่ยวข้อง:** [AGENTS.md](./AGENTS.md) | [QUICK_GUIDE_TH.md](./QUICK_GUIDE_TH.md) | [MANUAL_TH.md](./MANUAL_TH.md)
+> **สำหรับ:** `Antigravity Agent Workflow with Auto-Swarm` (`portable-agent-workflow` รุ่น `v1.17.0`)  
+> **อัปเดตล่าสุด:** 2026-12-30  
+> **เอกสารที่เกี่ยวข้อง:** [AGENTS.md](../AGENTS.md) | [QUICK_GUIDE_TH.md](./QUICK_GUIDE_TH.md) | [MANUAL_TH.md](./MANUAL_TH.md)
 
 ---
 
@@ -25,8 +25,8 @@
   - `Tier 0`: งานเล็ก แก้จบในแชตเดียว
   - `Tier 1`: งาน `1–10` ไฟล์ พร้อมสกิล **`auto-boost`** (แยกสายสืบสวน 2 ทาง + ตัวหลักสังเคราะห์ + วนแก้/ตรวจสูงสุด `3` รอบ; พลาดครบ 3 รอบจึงแนะนำ `/boost`)
   - `Tier 2`: Auto-Swarm สำหรับ `>= 11` ไฟล์หรือหลายสายอิสระ เลือกพูลได้ 3 แบบ: **`gemini-first`** (ค่าเริ่มต้น), **`claude-first`**, หรือ **`gemini-only`** (ไม่ใช้ Claude)
-- **ความปลอดภัยและการย้อนกลับครบวงจร:** สำรองไฟล์อัตโนมัติ (เก็บ `30` วัน พร้อมรหัส `SHA-256`), คำสั่ง `rollback`, `prune`, `inspect`, บล็อกการสร้าง Git branch โดยพลการ, บล็อกคำสั่ง Git ล้างงานถาวร, ห้ามลบ `artifacts/` และ `Ref/` อัตโนมัติ, รวมถึงเกราะความปลอดภัย AI 9 ด้าน
-- **ความต่อเนื่องและการเรียนรู้:** Auto Checkpoint `15` ก้าวล่าสุด, แถบ Context 4 สี (`🟢<45%` / `🟡≥450K|45%` / `🟠≥60%` / `🔴≥80%`) พร้อมปลั๊กอินกราฟวงกลมข้างจอ (`install-context-plugin`), ส่งต่องาน (`/handoff` แนบ `Source Conversation ID`), เตือนบั๊กค้างเกิน `3` วัน (`3–7d` / `>7d OVERDUE`), และระบบ **`auto-learn`** + ADR + Telemetry (`stats`)
+- **ความปลอดภัย เตือนคำสั่ง 3 ระดับที่ Runtime กันลัดวงจร & แนะนำเครื่องมือครบวงจร:** สำรองไฟล์อัตโนมัติ (เก็บ `30` วัน พร้อม `SHA-256`), `rollback`, `prune`, `inspect --mode quick` โหมดเร็ว `< 15s` (รองรับ `--audit-diff`), **เตือนความเสี่ยงคำสั่ง 3 ระดับ (`check-command` + ฮุค `PreToolUse` จริง)** พร้อมคำอธิบาย 4 ส่วน (Red `deny` รวม `curl | [sudo/env] sh` และ `git push --force`, Amber บังคับยืนยัน `ask`/`force_ask` ผ่าน `setup --amber-policy` สำหรับคำสั่ง DB/Git/Infra เสี่ยงสูง, Green `allow`), **Anti-Quick-Fix Diff Gate (`audit-diff`)** ดักการแก้ขอไปที 5 รูปแบบ, **คลังบั๊ก (`bug`) และกระบวนการล่าบั๊ก `/bug-hunt` 6 ขั้นตอน**, **กรอบชี้จุดบอดเชิงรุก 7 มิติ**, และ **ระบบแนะนำ/จัดหาเครื่องมือตามงาน 4 ชั้น (`suggest-tools`)** รวมถึงเกราะความปลอดภัย AI 9 ด้าน
+- **ความต่อเนื่องและการเรียนรู้เชิงวิวัฒนาการ (`v1.2.0`):** Auto Checkpoint `15` ก้าวล่าสุด, แถบ Context 4 สี (`🟢<45%` / `🟡≥450K|45%` / `🟠≥60%` / `🔴≥80%`) พร้อมปลั๊กอินกราฟวงกลมข้างจอ (`install-context-plugin`), ส่งต่องาน (`/handoff` แนบ `Source Conversation ID`), เตือนบั๊กค้างเกิน `3` วัน (`3–7d` / `>7d OVERDUE`), **`PostToolUse (run_command)` ดักจับโครงคำสั่งล้มเหลวแบบ Zero-Secrets + ส่ง One-Shot Recall ผ่าน `PreInvocation`**, **ค้นคืนความรู้ออฟไลน์ก่อนลงมือ (`learn recall`)** ข้าม 4 แหล่งที่ตรวจสอบได้ (แสดงทั้งวิธีแก้ที่พิสูจน์แล้วและทางตัน `failed_approaches` แม้ในโหมด `Balanced`), **`auto-learn`**, ADR และตัวชี้วัดผลลัพธ์ (`stats`)
 - **ติดตั้งและอัปเกรดใน 1 นาที:** ใช้ Python `3.10+` มาตรฐาน (ไม่ต้องลงไลบรารีเสริม) ใช้ได้ทั้งแบบมี Git และไม่มี Git และรองรับ `--upgrade` ที่รักษาค่าที่ตั้งไว้และประวัติเดิม
 
 ### 1.2 ช่วยได้อย่างไร?
@@ -125,7 +125,7 @@
 - **แนวทางปฏิบัติที่ดี (Best Practices):**
   - แยกการแก้โค้ด (Minimal Diff) ออกจาก Refactor ใหญ่เสมอ
   - บังคับใช้คำสั่ง Test & Lint จริงในไฟล์ตั้งค่าโปรเจกต์เพื่อให้ `@verifier` ตรวจสอบได้แบบ Zero-Mock
-  - บันทึกเหตุผลเชิงสถาปัตยกรรมด้วย `workflow_ops.py adr` ทุกครั้งที่เปลี่ยนโครงสร้างหลัก
+  - บันทึก ADR ด้วย `workflow_ops.py adr` ทุกครั้งที่มีการเปลี่ยนแปลงใหญ่หรือการเปลี่ยนแปลงย่อยหลายรายการ (`>= 3` ไฟล์/รายการ)
 
 ### 4.2 สายครีเอทีฟ ภาพ และวิดีโอ (`Visual & Video` Profile)
 - **เครื่องมือที่ควรติดตั้งเพิ่ม:** เครื่องมือจัดการไฟล์มีเดีย (เช่น `ffmpeg` สำหรับตัดต่อ/แปลงไฟล์), ปลั๊กอินหรือ API สำหรับสร้างภาพ/วิดีโอ, และโฟลเดอร์เก็บ Reference (`Ref/`) เช่น Moodboard, Style Guide, หรือ Character Sheet

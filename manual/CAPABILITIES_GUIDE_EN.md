@@ -1,8 +1,8 @@
 # Capabilities & Features Guide (Easy-to-Understand Overview)
 
-> **For:** `Antigravity Agent Workflow with Auto-Swarm` (`portable-agent-workflow` `v1.16.2`)  
-> **Last Updated:** 2026-12-27  
-> **Related Docs:** [AGENTS.md](./AGENTS.md) | [QUICK_GUIDE_EN.md](./QUICK_GUIDE_EN.md) | [MANUAL_EN.md](./MANUAL_EN.md)
+> **For:** `Antigravity Agent Workflow with Auto-Swarm` (`portable-agent-workflow` `v1.17.0`)  
+> **Last Updated:** 2026-12-30  
+> **Related Docs:** [AGENTS.md](../AGENTS.md) | [QUICK_GUIDE_EN.md](./QUICK_GUIDE_EN.md) | [MANUAL_EN.md](./MANUAL_EN.md)
 
 ---
 
@@ -25,8 +25,8 @@
   - `Tier 0`: small fixes completed in one step
   - `Tier 1`: `1–10` file tasks with **`auto-boost`** (2-angle parallel investigation + main-chat synthesis + bounded 3-round Build/Verify loop; recommends native `/boost` if unresolved after 3 tries)
   - `Tier 2`: Auto-Swarm for `>= 11` file or multi-stream tasks honoring your chosen pool: **`gemini-first`** (default), **`claude-first`**, or **`gemini-only`** (no Claude models)
-- **End-to-End Safety & Recovery:** Automatic backups (kept up to `30` days with `SHA-256` verification), `rollback`, `prune`, and `inspect` commands, hooks blocking accidental Git branch creation, destructive Git resets, and automatic deletion of `artifacts/` or `Ref/`, plus 9-risk AI safety guardrails.
-- **Continuity & Continuous Learning:** Rolling `15`-step Auto Checkpoint, 4-level Context Memory bar (`🟢<45%` / `🟡≥450K|45%` / `🟠≥60%` / `🔴≥80%`) with an optional side-pane pie-chart plugin (`install-context-plugin`), `/handoff` (with `Source Conversation ID`), `>3`-day (`3–7d` / `>7d OVERDUE`) bug reminders, **`auto-learn`**, ADR indexing, and telemetry (`stats`).
+- **End-to-End Safety, Runtime 3-Tier Command Risk & Anti-Quick-Fix:** Automatic backups (kept up to `30` days with `SHA-256` verification), `rollback`, `prune`, fast `inspect --mode quick` (`< 15s`, optional `--audit-diff`), **3-Tier Command Risk (`check-command` + runtime `PreToolUse`)** with 4-part plain warnings (Red `deny` including `curl | [sudo/env] sh` & unleased `git push --force`, Amber runtime `ask`/`force_ask` confirmation via `setup --amber-policy` for risky DB/Git/infra commands, Green `allow`), **Anti-Quick-Fix Diff Gate (`audit-diff`)** blocking 5 shortcut anti-patterns, **6-stage `/bug-hunt` + structured Bug Ledger (`bug`)**, **7-Dimension Proactive Blind-Spot Advisor**, and **4-Layer Task-to-Tool Advisor (`suggest-tools`)**, plus 9-risk AI safety guardrails.
+- **Continuity & Evolutionary Learning (`v1.2.0`):** Rolling `15`-step Auto Checkpoint, 4-level Context Memory bar (`🟢<45%` / `🟡≥450K|45%` / `🟠≥60%` / `🔴≥80%`) with an optional side-pane pie-chart plugin (`install-context-plugin`), `/handoff` (with `Source Conversation ID`), `>3`-day (`3–7d` / `>7d OVERDUE`) bug reminders, **`PostToolUse (run_command)` Zero-Secrets auto-capture + one-shot `PreInvocation` recall**, **Passive Offline Pre-Solve Recall (`learn recall`)** across 4 verified sources (surfacing proven fixes & `failed_approaches` silently even in `Balanced`), **`auto-learn`**, ADR indexing, and effectiveness telemetry (`stats`).
 - **1-Minute Install & Safe Upgrade:** Runs on standard Python `3.10+` (zero extra libraries), works with or without Git, and supports `--upgrade` while preserving your settings and history.
 
 ### 1.2 How It Helps
@@ -125,7 +125,7 @@ To get the most accurate and tailored results for your specific professional fie
 - **Best Practices:**
   - Separate minimal bug fixes from large refactors.
   - Configure real test/lint commands in `AGENTS.md` so `@verifier` runs genuine Zero-Mock checks.
-  - Record key architectural decisions with `workflow_ops.py adr`.
+  - Record an ADR with `workflow_ops.py adr` whenever making a major change or multiple minor changes (`>= 3` non-artifact files/edits).
 
 ### 4.2 Visual & Video Production (`Visual & Video` Profile)
 - **Recommended Tools to Install:** Media processing tools (e.g., `ffmpeg` for trimming/encoding), image/video generation APIs or plugins, and an organized `Ref/` folder containing moodboards, style guides, and character sheets.

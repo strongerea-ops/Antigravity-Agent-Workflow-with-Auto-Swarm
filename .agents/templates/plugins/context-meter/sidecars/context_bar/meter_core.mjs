@@ -15,7 +15,7 @@ const ID_RE = /^[0-9a-f-]{8,}$/i;
 const SAFE_CONV_RE = /^[A-Za-z0-9._-]{1,128}$/;
 
 export function isValidConversationId(id) {
-  return typeof id === 'string' && !id.includes('..') && (ID_RE.test(id) || SAFE_CONV_RE.test(id));
+  return typeof id === 'string' && id !== '.' && !id.includes('..') && (ID_RE.test(id) || SAFE_CONV_RE.test(id));
 }
 
 export function inferCapacity(modelName = '', explicitCapacity = null) {

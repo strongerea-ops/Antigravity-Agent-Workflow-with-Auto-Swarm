@@ -9,6 +9,6 @@
   ],
   "touched_files": [],
   "pending_next_steps": [
-    "Follow MANUAL_EN.md or MANUAL_TH.md to fill {{PLACEHOLDERS}} and run verify_workflow.py"
+    "Follow manual/MANUAL_EN.md or manual/MANUAL_TH.md to fill {{PLACEHOLDERS}} and run verify_workflow.py"
   ]
 }

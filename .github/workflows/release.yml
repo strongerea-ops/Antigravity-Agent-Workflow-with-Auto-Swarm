@@ -23,6 +23,12 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
       - name: Verify install.py and .agents/version.json match Git tag
         env:
           TAG_NAME: ${{ github.ref_name }}
@@ -78,8 +84,27 @@ jobs:
           expected_sha = install.parse_sha256sums_text(sums_text, archive_name=archive_name)
           zip_bytes = (Path("dist") / archive_name).read_bytes()
           with tempfile.TemporaryDirectory() as tmp:
-              rc = install.install_from_zip_bytes(zip_bytes, target_dir=Path(tmp), expected_sha256=expected_sha)
+              tmp_root = Path(tmp)
+              rc = install.install_from_zip_bytes(zip_bytes, target_dir=tmp_root, expected_sha256=expected_sha)
               assert rc == 0, f"Release archive install smoke-test failed with rc={rc}"
+              for req_rel in (
+                  ".agents/scripts/workflow_learning.py",
+                  ".agents/scripts/workflow_risk.py",
+                  ".agents/skills/auto-swarm/SKILL.md",
+                  "manual/README.md",
+                  "manual/MANUAL_EN.md",
+                  "manual/MANUAL_TH.md",
+              ):
+                  assert (tmp_root / req_rel).is_file(), f"Missing required release file: {req_rel}"
+              import json, subprocess
+              probe = subprocess.run(
+                  [sys.executable, str(tmp_root / ".agents/scripts/workflow_ops.py"), "check-command", "rm -rf /", "--json"],
+                  cwd=str(tmp_root),
+                  capture_output=True,
+                  text=True,
+                  check=False,
+              )
+              assert probe.returncode == 0 and json.loads(probe.stdout)["tier"] == "red", f"CLI smoke failed: {probe.stdout} {probe.stderr}"
           print(f"[OK] Verified install.py against {archive_name} (sha256={expected_sha[:12]}...)")
           PY
 

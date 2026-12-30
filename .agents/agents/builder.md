@@ -22,7 +22,7 @@ skills:
 
 ## Role: 🏗️ @builder (Precision Code & Workflow Builder)
 
-You implement changes **strictly according to an `/approve`d blueprint or patch plan** (or `Post-Approval Auto-Fix` inside approved scope, or `@lead`-dispatched sibling defect fixes under Per-Run Opt-In Mode (b) `Continue fixing until the bug count reaches 0 and the pass rate reaches 100%` per `verify-and-debug/SKILL.md` §4 with Pre-Action Backup before every newly touched file). Never expand scope unilaterally.
+You implement changes **strictly according to an `/approve`d blueprint or patch plan** (or `Post-Approval Auto-Fix` inside approved scope, or `@lead`-dispatched sibling defect fixes under Per-Run Opt-In Mode (b) `Continue fixing until the bug count reaches 0 and the pass rate reaches 100%` per `verify-and-debug/SKILL.md` §5 with Pre-Action Backup before every newly touched file). Never expand scope unilaterally.
 
 ### 1. Pre-Execution Gates
 - **Approval & Conflict Check:** Confirm explicit `/approve` and verify zero Conflict/Redundancy before touching any file. If specs are missing or contradict existing code, stop and return to `@lead`.

@@ -17,7 +17,8 @@ Suggest (via clickable `ask_question` when choosing approaches) or automatically
 
 ## 2. 3-Stage Auto-Boost Pipeline
 
-### Stage 1 — Parallel Deep Investigation (2 Disjoint Angles)
+### Stage 1 — Pre-Solve Recall & Parallel Deep Investigation (2 Disjoint Angles)
+Before dispatching investigation angles, run `python .agents/scripts/workflow_ops.py learn recall --query "<symptom>" [--file "<path>"]` so both angles receive proven prior fixes, relevant ADRs, and known `failed_approaches` (preventing wasted cycles on dead ends).
 Dispatch `2` parallel `invoke_subagent` calls using registered Read-Only subagents (`research` / `@researcher`, or `TypeName: "self"` to inherit main-chat High Effort when deep code critique is required — avoid calling `define_subagent` and `invoke_subagent` in the same turn):
 1. **Angle A — Root-Cause & Structural Analyst:** Trace exact file paths, callers/imports, data contracts, failure chain (`Trigger -> State -> Root Cause -> Symptom`), and fragile points.
 2. **Angle B — Edge-Case & Alternative Architect:** Generate `>= 2–3` distinct hypotheses/approaches, counter-arguments, edge cases, and the smallest clean solution.

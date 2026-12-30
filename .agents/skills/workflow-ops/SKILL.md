@@ -50,8 +50,8 @@ python .agents/scripts/workflow_ops.py scan-project [--apply] [--profile <id>] [
 # Standalone Read-Only Environment Preflight for active or specified profile (auto-detects .venv/venv)
 python .agents/scripts/workflow_ops.py preflight [--profile <id>] [--python <path>] [--json]
 
-# First-time Initial Setup Wizard: language + task profile + protected dirs + optional .diff + Auto systems (supports --dry-run)
-python .agents/scripts/workflow_ops.py setup --lang "<Language>" --profile coding --save-diff on --auto-preset balanced [--protect-dir <dir>] [--dry-run]
+# First-time Initial Setup Wizard: language + task profile + protected dirs + optional .diff + Auto systems + Tier Amber policy (supports --dry-run)
+python .agents/scripts/workflow_ops.py setup --lang "<Language>" --profile coding --save-diff on --auto-preset balanced [--amber-policy ask|force_ask|off] [--protect-dir <dir>] [--dry-run]
 
 # Legacy/standalone language update (creates backup automatically)
 python .agents/scripts/workflow_ops.py set-language --lang "<Language>"
@@ -80,8 +80,23 @@ python .agents/scripts/workflow_ops.py rollback --backup "<backup_dir>" [--apply
 # Preview or prune expired backups older than 30 days (backup/ only — never touches artifacts/)
 python .agents/scripts/workflow_ops.py prune --keep-days 30 [--apply]
 
-# Run unified workflow health gates (+ optional --domain-check & reusable --tool scripts)
-python .agents/scripts/workflow_ops.py inspect --mode quick [--domain-check]
+# Run unified workflow health gates (quick < 15s fast smoke tests; supports --test-filter, --audit-diff, --domain-check & reusable --tool scripts)
+python .agents/scripts/workflow_ops.py inspect --mode quick [--test-filter "<pattern>"] [--audit-diff] [--domain-check]
+
+# Recall verified prior fixes, ADRs, bugs & failed approaches offline across 4 sources
+python .agents/scripts/workflow_ops.py learn recall --query "<symptom>" [--file "<path>"] [--tags "<tag>"] [--json]
+
+# Classify shell command risk (Red/Amber/Green) with 4-part guidance (what, risk, dry-run, rollback)
+python .agents/scripts/workflow_ops.py check-command "<cmd>" [--fail-on red|amber] [--json]
+
+# Anti-Quick-Fix Diff Gate: detect swallowed errors, skipped tests, suppressions, HACK markers, test tampering
+python .agents/scripts/workflow_ops.py audit-diff [--base <ref|backup>] [--json]
+
+# Structured Bug Ledger (.agents/ck/bugs.json synced with artifacts/bug-reports/README.md; enforces root-cause + verify-cmd on close)
+python .agents/scripts/workflow_ops.py bug <add|list|update|close|summary> ...
+
+# Recommend & verify task-matched tools across 4 layers (CLI/artifacts/tools, Harness, Preflight stack, Marketplace/MCP)
+python .agents/scripts/workflow_ops.py suggest-tools --task "<task description>" [--profile <id>] [--check-env] [--json]
 
 # Inspect live 4-level Context Memory Usage bar from transcript.jsonl
 python .agents/scripts/workflow_ops.py context-usage [--conversation-id "<id>"] [--json]
@@ -92,6 +107,6 @@ python .agents/scripts/workflow_ops.py install-context-plugin
 # Generate a new-window handoff packet (.agents/ck/HANDOFF.md + artifacts/handoffs/) with source conversation ID
 python .agents/scripts/workflow_ops.py handoff --objective "<next objective>" --conversation-id "<id>" --next "<step 1>"
 
-# Audit AGENTS.md, 5 Agents, 6 Skills, hooks.json, scripts, profiles, workflows & artifacts
+# Audit AGENTS.md, 5 Agents, 7 Skills, hooks.json, scripts, profiles, workflows & artifacts
 python .agents/scripts/verify_workflow.py
 ```
