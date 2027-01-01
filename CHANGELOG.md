@@ -10,6 +10,13 @@
 
 All notable changes to **Antigravity Agent Workflow with Auto-Swarm** are documented in this file in reverse chronological order.
 
+### [v1.18.1] — 2027-01-01 — Balanced 50/50 Context & Quota Side Pane Layout
+
+#### Improved
+- **Equal 50/50 Context Memory & Quota Usage Card Sizing (`.agents/templates/plugins/context-meter/sidecars/context_bar/styles.css`, `index.html`):** Updated `.ctx-card` and `.quota-card` to `flex: 1 1 0` (preserving `min-height: auto` to prevent content clipping on short panes), vertically centered `.ctx-grid` and `.q-pie-item` inside evenly distributed `.q-group` rows, removed bottom dead space above `.ftr`, and bumped stylesheet cache-busting to `?v=10` (`11/11` Node tests passing).
+
+---
+
 ### [v1.18.0] — 2027-01-01 — SSOT Lean Architecture, Least-Privilege Subagents, Hardened Hooks U1–U4 (AST Diff Gate & Runtime Branch Ask) & Upgraded 5-Category Bilingual Context Meter
 
 #### Added & Upgraded
@@ -387,6 +394,13 @@ All notable changes to **Antigravity Agent Workflow with Auto-Swarm** are docume
 ## ภาษาไทย
 
 บันทึกการเปลี่ยนแปลงสำคัญทั้งหมดของโปรเจกต์ **Antigravity Agent Workflow with Auto-Swarm** เรียงจากรุ่นล่าสุดลงไปครับ
+
+### [v1.18.1] — 2027-01-01 — ปรับสัดส่วนกล่อง Context Memory & Quota Usage เท่ากัน 50/50 พอดีกรอบ
+
+#### ปรับปรุง
+- **แบ่งความสูงกล่อง Context Memory และ Quota Usage เท่ากัน 50/50 (`.agents/templates/plugins/context-meter/sidecars/context_bar/styles.css`, `index.html`):** ปรับ `.ctx-card` และ `.quota-card` เป็น `flex: 1 1 0` (คง `min-height: auto` ไม่บีบเนื้อหาเมื่อหดจอ), จัด `.ctx-grid` และ `.q-pie-item` กึ่งกลางอย่างสมดุลใน `.q-group`, เติมพื้นที่ว่างเหนือแถบ Footer พอดีไม่ล้นขอบ และอัปเดต cache-busting เป็น `?v=10` (ผ่านเทสต์ Node `11/11`)
+
+---
 
 ### [v1.18.0] — 2027-01-01 — สถาปัตยกรรม SSOT กะทัดรัด, ซับเอเจนต์ Least-Privilege, ขันน็อตฮุค U1–U4 (AST Diff Gate & ถามสร้าง Branch รันไทม์) และหน้าปัด Context Meter 5 หมวด 2 ภาษา
 

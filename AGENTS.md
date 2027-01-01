@@ -1,5 +1,5 @@
 # {{PROJECT_NAME}} — Lean Workflow Root Index
-> **Workflow:** `Antigravity Agent Workflow with Auto-Swarm` `v1.18.0` ([.agents/version.json](./.agents/version.json))
+> **Workflow:** `Antigravity Agent Workflow with Auto-Swarm` `v1.18.1` ([.agents/version.json](./.agents/version.json))
 > **Setup:** On first launch, run the clickable Setup Wizard (`workflow_ops.py setup`); on existing projects, run `scan-project [--apply]` first. See [manual/MANUAL_EN.md](./manual/MANUAL_EN.md) or [manual/MANUAL_TH.md](./manual/MANUAL_TH.md).
 
 ## 0. Language, Identity & Truthful Output

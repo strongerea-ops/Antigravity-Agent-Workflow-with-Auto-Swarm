@@ -116,7 +116,7 @@ You don't need the exact same setup for every line of work. Pick the profile tha
 - **Visual & Video Creators (`Visual & Video`):** Keep active scripts/scenes in `scenes/` and `assets/` (with optional external moodboards in read-only `Ref/` on demand) so the AI keeps continuity consistent.
 - **Docs & Data Analysts (`Docs & Data Analysis`):** Put raw datasets in `data/`, export verified reports to `output/` (with optional external specs in read-only `Ref/`), and let Python verify all important numbers.
 - **Teams & Big Projects (`All-in-one`):** Turn on **`Full`** and add the side-pane memory gauge so long projects stay organized.
-- **Built-in Smart Helpers (`v1.18.0`):** Ask the AI to run `suggest-tools --task "<goal>" --check-env` (recommends the best tools for your job), `learn recall --query "<issue>"` (recalls past proven fixes & avoids dead ends read-only), `check-command "<cmd>"` (explains command risks before running; new Git branches ask at runtime), `audit-diff` (AST-backed anti-quick-fix gate), or `/bug-hunt` + `bug` (tracks defects cleanly to `0`).
+- **Built-in Smart Helpers (`v1.18.1`):** Ask the AI to run `suggest-tools --task "<goal>" --check-env` (recommends the best tools for your job), `learn recall --query "<issue>"` (recalls past proven fixes & avoids dead ends read-only), `check-command "<cmd>"` (explains command risks before running; new Git branches ask at runtime), `audit-diff` (AST-backed anti-quick-fix gate), or `/bug-hunt` + `bug` (tracks defects cleanly to `0`).
 
 For recommended tools, bonus skills, and planning tips for each field, see [CAPABILITIES_GUIDE_EN.md](./CAPABILITIES_GUIDE_EN.md).
 
