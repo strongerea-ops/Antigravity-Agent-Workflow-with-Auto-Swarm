@@ -1309,7 +1309,7 @@ def run_diff(
                 diff_lines.extend(file_diff)
 
     suggest_recheck, meaningful_changed = should_suggest_sibling_recheck(changed_paths)
-    suggest_recheck = suggest_recheck and _is_auto_feature_enabled(root, "auto_sibling_recheck", default=True)
+    suggest_recheck = suggest_recheck and _is_auto_feature_enabled(root, "auto_sibling_recheck", default=False)
     if skip_write:
         if suggest_recheck:
             _emit_sibling_recheck_hint(len(meaningful_changed))
@@ -1498,7 +1498,9 @@ def save_checkpoint(
         all_history = sorted(history_dir.glob("context_*.json"))
         while len(all_history) > MAX_CHECKPOINTS:
             drop_idx = 1 if all_history[0] == history_file else 0
-            all_history.pop(drop_idx).unlink(missing_ok=True)
+            victim = all_history.pop(drop_idx)
+            if not _is_junction_or_symlink(victim):
+                victim.unlink(missing_ok=True)
 
         _atomic_write_text(ck_dir / "context.json", serialized_payload)
 
@@ -1894,6 +1896,7 @@ def run_set_language(
     language: str,
     repo_root: Optional[Path] = None,
     create_backup: bool = True,
+    plugin_dest: Optional[Path] = None,
 ) -> Dict[str, Any]:
     """Configures or permanently updates chat/artifacts language across AGENTS.md and workflow files (with Pre-Action Backup)."""
     lang = _validate_placeholder_value(CHAT_LANG_PLACEHOLDER, language)
@@ -1941,6 +1944,11 @@ def run_set_language(
         ck["chat_language"] = lang
         _atomic_write_text(ck_path, json.dumps(ck, indent=2, ensure_ascii=False) + "\n")
 
+    try:
+        sync_context_plugin_language(lang, dest=plugin_dest, repo_root=root)
+    except OSError as exc:
+        print(f"[Plugin] Skipped context-meter language sync: {exc}", file=sys.stderr)
+
     print(f"[Language] Set chat/artifacts language to '{lang}' across {len(updated_rel)} file(s).")
     return {
         "language": lang,
@@ -1975,6 +1983,7 @@ def run_setup(
     dry_run: bool = False,
     repo_root: Optional[Path] = None,
     create_backup: bool = True,
+    plugin_dest: Optional[Path] = None,
 ) -> Dict[str, Any]:
     """Runs first-time or reconfiguration setup: language, workflow profile, protected dirs, optional .diff, auto-feature toggles, gated Tier 2 swarm pool/criteria, and --dry-run preview."""
     root = (repo_root or REPO_ROOT).resolve()
@@ -2239,6 +2248,12 @@ def run_setup(
         ):
             ck["post_upgrade_placeholders_pending"] = False
         _atomic_write_text(ck_path, json.dumps(ck, indent=2, ensure_ascii=False) + "\n")
+
+    if ck.get("chat_language"):
+        try:
+            sync_context_plugin_language(ck.get("chat_language"), dest=plugin_dest, repo_root=root)
+        except OSError as exc:
+            print(f"[Plugin] Skipped context-meter language sync: {exc}", file=sys.stderr)
 
     enabled_auto = [k for k in AUTO_FEATURE_KEYS if effective_auto_features.get(k)]
     auto_summary = ",".join(enabled_auto) if enabled_auto else "none"
@@ -4598,6 +4613,7 @@ def build_parser() -> argparse.ArgumentParser:
     lrn.add_argument("--query", default=None, help="Search query text (for learn recall)")
     lrn.add_argument("--limit", type=int, default=5, help="Max results for learn recall (default: 5)")
     lrn.add_argument("--include-retired", action="store_true", help="Include RETIRED entries in learn recall")
+    lrn.add_argument("--record-telemetry", action="store_true", help="Record recall telemetry in existing learning_memory.json (learn recall)")
     lrn.add_argument("--id", dest="entry_id", default=None, help="Learning entry ID (COR-*, ERR-*, or PAT-*)")
     lrn.add_argument("--target", choices=LEARNING_VALID_TARGETS, default=None, help="Promotion target")
     lrn.add_argument("--result", dest="outcome", choices=LEARNING_VALID_OUTCOMES, default=None, help="Outcome result (for verify-outcome)")
@@ -4690,6 +4706,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Install the bundled Context & Quota Pie-Chart sidecar plugin into ~/.gemini/config/plugins/context-meter",
     )
     icp.add_argument("--dest", default=None, help="Override plugin destination directory")
+    icp.add_argument("--language", default=None, help="Override plugin UI language (Thai -> th, otherwise en)")
     icp.add_argument("--repo-root", default=None, help="Override repository root")
     return parser
 
@@ -4872,6 +4889,53 @@ def run_task(
     if task_id is not None and not task_id.strip():
         raise ValueError("Task --id must not be empty or whitespace-only.")
 
+    if action == "list":
+        store = _load_tasks_store(tasks_path)
+        tasks = store["tasks"]
+        archived = store["archived_tasks"]
+        filtered = [
+            t
+            for t in tasks
+            if (not status or t.get("status") == status)
+            and (not norm_priority or str(t.get("priority") or "P2").upper() == norm_priority)
+        ]
+        if sort_by == "priority":
+            filtered.sort(
+                key=lambda t: (
+                    TASK_PRIORITY_RANK.get(str(t.get("priority") or "P2").upper(), 9),
+                    TASK_STATUS_URGENCY.get(str(t.get("status") or ""), 9),
+                    str(t.get("id") or ""),
+                )
+            )
+        elif sort_by == "id":
+            filtered.sort(key=lambda t: str(t.get("id") or ""))
+        result = {"total": len(filtered), "archived_total": len(archived), "tasks": filtered}
+        if json_output:
+            print(json.dumps(result, indent=2, ensure_ascii=False))
+        elif not filtered:
+            print("[Tasks] No matching tasks.")
+        else:
+            print(f"[Tasks] total={len(filtered)} (archived={len(archived)})")
+            for t in filtered:
+                prio_tag = f"{str(t.get('priority') or 'P2').upper()} " if t.get("priority") else ""
+                meta: List[str] = []
+                if t.get("owner"):
+                    meta.append(f"owner={t['owner']}")
+                if t.get("blueprint_ref"):
+                    meta.append(f"ref={t['blueprint_ref']}")
+                if isinstance(t.get("depends_on"), list) and t["depends_on"]:
+                    meta.append(f"deps={','.join(str(d) for d in t['depends_on'])}")
+                if t.get("blocker"):
+                    meta.append(f"blocker={t['blocker']}")
+                if t.get("next_step"):
+                    meta.append(f"next={t['next_step']}")
+                suffix = (" | " + " | ".join(meta)) if meta else ""
+                print(
+                    f"  - {t.get('id', '?')} [{prio_tag}{t.get('status', 'pending')} {t.get('progress', 0)}%] "
+                    f"{t.get('title', '')}{suffix}"
+                )
+        return result
+
     with _file_lock(tasks_path.parent / ".tasks.lock"):
         store = _load_tasks_store(tasks_path)
         tasks: List[Dict[str, Any]] = store["tasks"]
@@ -4977,50 +5041,6 @@ def run_task(
                 print(f"[Task Archived] count={len(moved)} remaining={len(store['tasks'])}")
             return res
 
-        if action == "list":
-            filtered = [
-                t
-                for t in tasks
-                if (not status or t.get("status") == status)
-                and (not norm_priority or str(t.get("priority") or "P2").upper() == norm_priority)
-            ]
-            if sort_by == "priority":
-                filtered.sort(
-                    key=lambda t: (
-                        TASK_PRIORITY_RANK.get(str(t.get("priority") or "P2").upper(), 9),
-                        TASK_STATUS_URGENCY.get(str(t.get("status") or ""), 9),
-                        str(t.get("id") or ""),
-                    )
-                )
-            elif sort_by == "id":
-                filtered.sort(key=lambda t: str(t.get("id") or ""))
-            result = {"total": len(filtered), "archived_total": len(archived), "tasks": filtered}
-            if json_output:
-                print(json.dumps(result, indent=2, ensure_ascii=False))
-            elif not filtered:
-                print("[Tasks] No matching tasks.")
-            else:
-                print(f"[Tasks] total={len(filtered)} (archived={len(archived)})")
-                for t in filtered:
-                    prio_tag = f"{str(t.get('priority') or 'P2').upper()} " if t.get("priority") else ""
-                    meta: List[str] = []
-                    if t.get("owner"):
-                        meta.append(f"owner={t['owner']}")
-                    if t.get("blueprint_ref"):
-                        meta.append(f"ref={t['blueprint_ref']}")
-                    if isinstance(t.get("depends_on"), list) and t["depends_on"]:
-                        meta.append(f"deps={','.join(str(d) for d in t['depends_on'])}")
-                    if t.get("blocker"):
-                        meta.append(f"blocker={t['blocker']}")
-                    if t.get("next_step"):
-                        meta.append(f"next={t['next_step']}")
-                    suffix = (" | " + " | ".join(meta)) if meta else ""
-                    print(
-                        f"  - {t.get('id', '?')} [{prio_tag}{t.get('status', 'pending')} {t.get('progress', 0)}%] "
-                        f"{t.get('title', '')}{suffix}"
-                    )
-            return result
-
         raise ValueError(f"Unsupported task action: {action}")
 
 
@@ -5115,6 +5135,7 @@ def run_learn(
     query: Optional[str] = None,
     limit: int = 5,
     include_retired: bool = False,
+    record_telemetry: bool = False,
     entry_id: Optional[str] = None,
     target: Optional[str] = None,
     outcome: Optional[str] = None,
@@ -5152,6 +5173,7 @@ def run_learn(
         query=query,
         limit=limit,
         include_retired=include_retired,
+        record_telemetry=record_telemetry,
         entry_id=entry_id,
         target=target,
         outcome=outcome,
@@ -6191,9 +6213,61 @@ def run_context_usage(
     return usage
 
 
+def resolve_context_plugin_ui_language(raw_language: Optional[str]) -> str:
+    low = str(raw_language or "").strip().lower()
+    if not low or "{{" in low:
+        return "en"
+    if low in ("th", "th-th", "thai") or "thai" in low or "ไทย" in low:
+        return "th"
+    return "en"
+
+
+def _is_under_temp_dir(path: Path) -> bool:
+    try:
+        resolved = _norm_case_path(str(path.resolve()))
+        tmp_root = _norm_case_path(str(Path(tempfile.gettempdir()).resolve()))
+        prefix = tmp_root if tmp_root.endswith(os.sep) else tmp_root + os.sep
+        return resolved == tmp_root or resolved.startswith(prefix)
+    except OSError:
+        return False
+
+
+def _is_installed_context_meter_dir(target: Path) -> bool:
+    if _is_junction_or_symlink(target) or not target.is_dir():
+        return False
+    manifest_file = target / "plugin.json"
+    if not manifest_file.is_file() or _is_junction_or_symlink(manifest_file):
+        return False
+    try:
+        meta = json.loads(manifest_file.read_text(encoding="utf-8"))
+        return isinstance(meta, dict) and meta.get("name") == "context-meter"
+    except (OSError, json.JSONDecodeError):
+        return False
+
+
+def sync_context_plugin_language(
+    language: Optional[str],
+    dest: Optional[Path] = None,
+    repo_root: Optional[Path] = None,
+) -> Optional[str]:
+    ui_lang = resolve_context_plugin_ui_language(language)
+    if dest is None:
+        if repo_root is not None and _is_under_temp_dir(repo_root):
+            return None
+        raw_target = Path.home() / ".gemini" / "config" / "plugins" / "context-meter"
+    else:
+        raw_target = dest
+    if not _is_installed_context_meter_dir(raw_target):
+        return None
+    cfg_path = raw_target.resolve() / "ui_config.json"
+    _atomic_write_text(cfg_path, json.dumps({"language": ui_lang}, indent=2) + "\n")
+    return ui_lang
+
+
 def run_install_context_plugin(
     dest: Optional[Path] = None,
     repo_root: Optional[Path] = None,
+    language: Optional[str] = None,
 ) -> Path:
     root = (repo_root or REPO_ROOT).resolve()
     src = root / ".agents" / "templates" / "plugins" / "context-meter"
@@ -6221,28 +6295,44 @@ def run_install_context_plugin(
         if not target.is_dir():
             raise ValueError(f"Refusing to overwrite non-directory destination: {target}")
         if any(target.iterdir()):
-            manifest_file = target / "plugin.json"
-            is_same_plugin = False
-            if manifest_file.is_file() and not _is_junction_or_symlink(manifest_file):
-                try:
-                    existing_meta = json.loads(manifest_file.read_text(encoding="utf-8"))
-                    is_same_plugin = isinstance(existing_meta, dict) and existing_meta.get("name") == "context-meter"
-                except (OSError, json.JSONDecodeError):
-                    is_same_plugin = False
-            if not is_same_plugin:
+            if not _is_installed_context_meter_dir(target):
                 raise ValueError(
                     f"Refusing to overwrite non-empty directory that is not an existing context-meter plugin: {target}"
                 )
+        target.parent.mkdir(parents=True, exist_ok=True)
         try:
-            shutil.rmtree(target)
+            shutil.copytree(src, target, dirs_exist_ok=True)
         except PermissionError as exc:
             raise PermissionError(
                 f"Cannot overwrite locked plugin directory '{target}'. "
                 "Please close Antigravity completely and retry."
             ) from exc
-    target.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(src, target, dirs_exist_ok=True)
-    print(f"[Plugin Installed] {target}")
+        src_rel_files = {p.relative_to(src).as_posix() for p in src.rglob("*") if p.is_file()}
+        src_rel_files.add("ui_config.json")
+        for existing in sorted(target.rglob("*"), reverse=True):
+            rel = existing.relative_to(target).as_posix()
+            if existing.is_file() and rel not in src_rel_files:
+                try:
+                    existing.unlink()
+                except OSError as exc:
+                    print(f"[Plugin] Could not remove stale file '{rel}': {exc}", file=sys.stderr)
+            elif existing.is_dir() and not any(existing.iterdir()):
+                try:
+                    existing.rmdir()
+                except OSError as exc:
+                    print(f"[Plugin] Could not remove empty dir '{rel}': {exc}", file=sys.stderr)
+    else:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(src, target, dirs_exist_ok=True)
+
+    effective_lang = language
+    if not effective_lang:
+        ck = _load_context_json(root, strict=False)
+        if isinstance(ck, dict) and isinstance(ck.get("chat_language"), str):
+            effective_lang = ck["chat_language"]
+    ui_lang = resolve_context_plugin_ui_language(effective_lang)
+    _atomic_write_text(target / "ui_config.json", json.dumps({"language": ui_lang}, indent=2) + "\n")
+    print(f"[Plugin Installed] {target} (ui_language={ui_lang})")
     print("Restart Antigravity once, then open the 'Context Memory Usage' tab in the side pane.")
     return target
 
@@ -6451,6 +6541,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             query=args.query,
             limit=args.limit,
             include_retired=args.include_retired,
+            record_telemetry=args.record_telemetry,
             entry_id=args.entry_id,
             target=args.target,
             outcome=args.outcome,
@@ -6544,6 +6635,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         run_install_context_plugin(
             dest=Path(args.dest) if args.dest else None,
             repo_root=root,
+            language=args.language,
         )
         return 0
     return 1

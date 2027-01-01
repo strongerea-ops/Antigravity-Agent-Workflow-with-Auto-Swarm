@@ -11,14 +11,18 @@ Pure Python 3.10+ Standard Library only.
 import argparse
 import ast
 import json
+import os
 import re
+import stat
 import sys
 from pathlib import Path
-from typing import Dict, List, Optional, Set
+from typing import Dict, List, Optional, Set, Tuple
 from urllib.parse import unquote
 
 AGENTS_MD_BYTE_BUDGET = 10000
 SKILL_MAX_LINES = 300
+LINE_MAX_CHARS_WARN = 650
+AGENT_MAX_BYTES_WARN = 10240
 VALID_TOOLS = {
     "read_file",
     "edit_file",
@@ -107,9 +111,141 @@ def _parse_frontmatter(text: str) -> Dict[str, object]:
     return result
 
 
-def audit_workspace(root: Path) -> List[str]:
+def audit_workspace(root: Path, *, fast: bool = False, edited_rel_path: Optional[str] = None) -> List[str]:
     """Audits AGENTS.md, .agents/ (rules, agents, skills, hooks, scripts, workflows, templates, ck), root docs, and artifacts/."""
     errors: List[str] = []
+    root_resolved = root.resolve()
+    root_abs = Path(os.path.abspath(root))
+    resolve_cache: Dict[Tuple[Path, str], Path] = {}
+    text_cache: Dict[Path, str] = {}
+    edited_norm = (edited_rel_path or "").replace("\\", "/")
+    skip_script_compile = fast and edited_norm.endswith(".md")
+
+    seen_error_msgs: Set[str] = set()
+
+    def _add_error_once(msg: str) -> None:
+        if msg not in seen_error_msgs:
+            seen_error_msgs.add(msg)
+            errors.append(msg)
+
+    def _is_link_like(path: Path) -> bool:
+        try:
+            if os.path.islink(path):
+                return True
+        except OSError:
+            return True
+        if hasattr(os.path, "isjunction"):
+            try:
+                if os.path.isjunction(path):
+                    return True
+            except OSError:
+                return True
+        elif os.name == "nt":
+            try:
+                st = os.lstat(path)
+                reparse = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+                if bool(getattr(st, "st_file_attributes", 0) & reparse):
+                    return True
+            except OSError:
+                return False
+        return False
+
+    def _rel_label(path: Path) -> str:
+        try:
+            return path.relative_to(root).as_posix()
+        except ValueError:
+            return path.name
+
+    def _step_cached(cur: Path, part: str) -> Path:
+        if part in ("", "."):
+            return cur
+        if part == "..":
+            return cur.parent
+        key = (cur, part)
+        cached = resolve_cache.get(key)
+        if cached is None:
+            nxt = cur / part
+            cached = nxt.resolve() if _is_link_like(nxt) else nxt
+            resolve_cache[key] = cached
+        return cached
+
+    def _resolve_under_root(base_dir: Path, target: str) -> Path:
+        try:
+            base_rel = Path(os.path.abspath(base_dir)).relative_to(root_abs)
+        except ValueError:
+            return (base_dir / target).resolve()
+        if Path(target).anchor:
+            return (base_dir / target).resolve()
+        cur = root_resolved
+        for part in base_rel.parts:
+            cur = _step_cached(cur, part)
+        for part in target.replace("\\", "/").split("/"):
+            cur = _step_cached(cur, part)
+        return cur
+
+    def _is_contained_file(path: Path) -> bool:
+        try:
+            resolved = _resolve_under_root(path.parent, path.name)
+        except OSError as exc:
+            _add_error_once(f"{_rel_label(path)}: unreadable path ({exc})")
+            return False
+        try:
+            resolved.relative_to(root_resolved)
+        except ValueError:
+            _add_error_once(f"{_rel_label(path)}: symlink/junction escapes workspace root")
+            return False
+        try:
+            return path.is_file()
+        except OSError as exc:
+            _add_error_once(f"{_rel_label(path)}: unreadable path ({exc})")
+            return False
+
+    def _safe_read_bytes(path: Path) -> Optional[bytes]:
+        if not _is_contained_file(path):
+            return None
+        try:
+            return path.read_bytes()
+        except OSError as exc:
+            _add_error_once(f"{_rel_label(path)}: failed to read file ({exc})")
+            return None
+
+    def _safe_glob(directory: Path, pattern: str, recursive: bool = False) -> List[Path]:
+        if not directory.is_dir():
+            return []
+        try:
+            resolved_dir = _resolve_under_root(directory.parent, directory.name)
+            resolved_dir.relative_to(root_resolved)
+        except (OSError, ValueError):
+            _add_error_once(f"{_rel_label(directory)}: symlink/junction escapes workspace root")
+            return []
+        try:
+            iterator = directory.rglob(pattern) if recursive else directory.glob(pattern)
+            return sorted(iterator)
+        except OSError as exc:
+            _add_error_once(f"{_rel_label(directory)}: failed to scan directory ({exc})")
+            return []
+
+    def _resolve_link(base_dir: Path, target: str) -> Path:
+        key = (base_dir, target)
+        hit = resolve_cache.get(key)
+        if hit is None:
+            hit = _resolve_under_root(base_dir, target)
+            resolve_cache[key] = hit
+        return hit
+
+    def _read_raw_text(path: Path) -> str:
+        cached = text_cache.get(path)
+        if cached is None:
+            raw_data = _safe_read_bytes(path)
+            if raw_data is None:
+                return ""
+            cached = raw_data.decode("utf-8", errors="replace")
+            text_cache[path] = cached
+        return cached
+
+    def _read_md(path: Path) -> str:
+        return _read_raw_text(path).replace("\r\n", "\n").replace("\r", "\n")
+
     agents_md = root / "AGENTS.md"
     agents_dir = root / ".agents" / "agents"
     skills_dir = root / ".agents" / "skills"
@@ -126,16 +262,17 @@ def audit_workspace(root: Path) -> List[str]:
     if not agents_md.is_file():
         errors.append("Missing root AGENTS.md")
     else:
-        raw = agents_md.read_bytes()
-        if raw.startswith(b"\xef\xbb\xbf"):
-            errors.append("AGENTS.md contains UTF-8 BOM")
-        if len(raw) > AGENTS_MD_BYTE_BUDGET:
-            errors.append(f"AGENTS.md exceeds {AGENTS_MD_BYTE_BUDGET} bytes ({len(raw)} bytes)")
-        agents_md_text = raw.decode("utf-8", errors="replace")
+        raw = _safe_read_bytes(agents_md)
+        if raw is not None:
+            if raw.startswith(b"\xef\xbb\xbf"):
+                errors.append("AGENTS.md contains UTF-8 BOM")
+            if len(raw) > AGENTS_MD_BYTE_BUDGET:
+                errors.append(f"AGENTS.md exceeds {AGENTS_MD_BYTE_BUDGET} bytes ({len(raw)} bytes)")
+            agents_md_text = raw.decode("utf-8", errors="replace")
 
     rules_index_file = rules_dir / "rules.md"
     rules_index_text = (
-        rules_index_file.read_text(encoding="utf-8", errors="replace") if rules_index_file.is_file() else ""
+        _read_md(rules_index_file) if rules_index_file.is_file() else ""
     )
     catalog_text = f"{agents_md_text}\n{rules_index_text}"
 
@@ -148,26 +285,26 @@ def audit_workspace(root: Path) -> List[str]:
         errors.append("Missing .agents/skills directory")
 
     md_files: List[Path] = []
-    for doc_path in sorted(root.glob("*.md")):
-        if doc_path.is_file():
+    for doc_path in _safe_glob(root, "*.md"):
+        if _is_contained_file(doc_path):
             md_files.append(doc_path)
     manual_dir = root / "manual"
     if manual_dir.is_dir():
-        md_files.extend(sorted(manual_dir.rglob("*.md")))
+        md_files.extend(p for p in _safe_glob(manual_dir, "*.md", recursive=True) if _is_contained_file(p))
     if rules_dir.is_dir():
-        md_files.extend(sorted(rules_dir.glob("*.md")))
+        md_files.extend(p for p in _safe_glob(rules_dir, "*.md") if _is_contained_file(p))
     if agents_dir.is_dir():
-        md_files.extend(sorted(agents_dir.glob("*.md")))
+        md_files.extend(p for p in _safe_glob(agents_dir, "*.md") if _is_contained_file(p))
     if skills_dir.is_dir():
-        md_files.extend(sorted(skills_dir.glob("*/SKILL.md")))
+        md_files.extend(p for p in _safe_glob(skills_dir, "*/SKILL.md") if _is_contained_file(p))
     if ck_dir.is_dir():
-        md_files.extend(sorted(ck_dir.glob("*.md")))
+        md_files.extend(p for p in _safe_glob(ck_dir, "*.md") if _is_contained_file(p))
     if artifacts_dir.is_dir():
-        md_files.extend(sorted(artifacts_dir.rglob("*.md")))
+        md_files.extend(p for p in _safe_glob(artifacts_dir, "*.md", recursive=True) if _is_contained_file(p))
 
     # Validate skills
-    for skill_file in sorted(skills_dir.glob("*/SKILL.md")) if skills_dir.is_dir() else []:
-        text = skill_file.read_text(encoding="utf-8", errors="replace")
+    for skill_file in (p for p in _safe_glob(skills_dir, "*/SKILL.md") if _is_contained_file(p)):
+        text = _read_md(skill_file)
         fm = _parse_frontmatter(text)
         rel = skill_file.relative_to(root).as_posix()
         skill_name = str(fm.get("name", ""))
@@ -184,10 +321,10 @@ def audit_workspace(root: Path) -> List[str]:
             )
 
     # Validate 10-element agent schema
-    agent_files = sorted(agents_dir.glob("*.md")) if agents_dir.is_dir() else []
+    agent_files = [p for p in _safe_glob(agents_dir, "*.md") if _is_contained_file(p)]
     referenced_skills: Set[str] = set()
     for agent_file in agent_files:
-        text = agent_file.read_text(encoding="utf-8", errors="replace")
+        text = _read_md(agent_file)
         fm = _parse_frontmatter(text)
         rel = agent_file.relative_to(root).as_posix()
         required_keys = (
@@ -256,7 +393,7 @@ def audit_workspace(root: Path) -> List[str]:
     )
     wf_ops_skill = skills_dir / "workflow-ops" / "SKILL.md"
     if wf_ops_skill.is_file() and existing_skills:
-        wf_ops_text = wf_ops_skill.read_text(encoding="utf-8", errors="replace")
+        wf_ops_text = _read_md(wf_ops_skill)
         for m in re.finditer(r"`?(\d+)`?\s*Skills\b", wf_ops_text):
             if int(m.group(1)) != len(existing_skills):
                 errors.append(
@@ -264,7 +401,7 @@ def audit_workspace(root: Path) -> List[str]:
                 )
     cmd_rules_file = rules_dir / "commands-and-tools.md"
     if has_check_swarm_cli and cmd_rules_file.is_file():
-        cmd_rules_text = cmd_rules_file.read_text(encoding="utf-8", errors="replace")
+        cmd_rules_text = _read_md(cmd_rules_file)
         if "check-swarm" not in cmd_rules_text:
             errors.append(".agents/rules/commands-and-tools.md: missing CLI documentation for 'check-swarm'")
     manual_doc_specs = (
@@ -281,7 +418,7 @@ def audit_workspace(root: Path) -> List[str]:
         if not m_path.is_file():
             continue
         m_rel = m_path.relative_to(root).as_posix()
-        m_text = m_path.read_text(encoding="utf-8", errors="replace")
+        m_text = _read_md(m_path)
         if existing_skills:
             for pat in m_patterns:
                 for m in re.finditer(pat, m_text):
@@ -292,7 +429,7 @@ def audit_workspace(root: Path) -> List[str]:
         if has_check_swarm_cli and "check-swarm" not in m_text:
             errors.append(f"{m_rel}: missing CLI documentation for 'check-swarm'")
     if (root / "install.py").is_file() and (root / "README.md").is_file():
-        readme_text = (root / "README.md").read_text(encoding="utf-8", errors="replace")
+        readme_text = _read_md(root / "README.md")
         if existing_skills:
             for m in re.finditer(r"#\s*(\d+)\s+on-demand playbooks", readme_text):
                 if int(m.group(1)) != len(existing_skills):
@@ -429,9 +566,9 @@ def audit_workspace(root: Path) -> List[str]:
                                 for sm in re.finditer(r'(?:"([^"]+\.py)"|\'([^\']+\.py)\'|([^\s"\']+\.py))(?=\s|$|["\'])', cmd):
                                     raw_script = sm.group(1) or sm.group(2) or sm.group(3)
                                     rel_script = raw_script.strip("\"'").replace("\\", "/")
-                                    script_resolved = (hooks_json.parent / rel_script).resolve()
+                                    script_resolved = _resolve_link(hooks_json.parent, rel_script)
                                     try:
-                                        script_resolved.relative_to(root.resolve())
+                                        script_resolved.relative_to(root_resolved)
                                     except ValueError:
                                         errors.append(
                                             f".agents/hooks.json ({hook_name}): script outside workspace '{rel_script}'"
@@ -470,8 +607,10 @@ def audit_workspace(root: Path) -> List[str]:
 
     # Validate JSON files under .agents/ck/
     if ck_dir.is_dir():
-        for ck_json in sorted(ck_dir.glob("*.json")):
-            raw_j = ck_json.read_bytes()
+        for ck_json in _safe_glob(ck_dir, "*.json"):
+            raw_j = _safe_read_bytes(ck_json)
+            if raw_j is None:
+                continue
             rel_j = ck_json.relative_to(root).as_posix()
             if raw_j.startswith(b"\xef\xbb\xbf"):
                 errors.append(f"{rel_j}: contains UTF-8 BOM")
@@ -482,14 +621,20 @@ def audit_workspace(root: Path) -> List[str]:
 
     # Validate Python scripts under .agents/scripts/
     if scripts_dir.is_dir():
-        for py_file in sorted(scripts_dir.glob("*.py")):
-            raw_py = py_file.read_bytes()
+        for py_file in _safe_glob(scripts_dir, "*.py"):
+            raw_py = _safe_read_bytes(py_file)
+            if raw_py is None:
+                continue
             rel_py = py_file.relative_to(root).as_posix()
             if raw_py.startswith(b"\xef\xbb\xbf"):
                 errors.append(f"{rel_py}: contains UTF-8 BOM")
             src = raw_py.decode("utf-8", errors="replace")
+            skip_compile = skip_script_compile or (
+                fast and py_file.name.startswith("test_") and edited_norm != rel_py
+            )
             try:
-                compile(src, str(py_file), "exec")
+                if not skip_compile:
+                    compile(src, str(py_file), "exec")
             except (SyntaxError, ValueError) as exc:
                 lineno = getattr(exc, "lineno", 0) or 0
                 errors.append(f"{rel_py}:{lineno}: Python syntax error ({exc})")
@@ -499,8 +644,10 @@ def audit_workspace(root: Path) -> List[str]:
 
     # Validate run_workflow scripts (top-level await supported) & workflow.json
     if workflows_dir.is_dir():
-        for wf_json in sorted(workflows_dir.glob("*.json")):
-            raw_j = wf_json.read_bytes()
+        for wf_json in _safe_glob(workflows_dir, "*.json"):
+            raw_j = _safe_read_bytes(wf_json)
+            if raw_j is None:
+                continue
             rel_j = wf_json.relative_to(root).as_posix()
             if raw_j.startswith(b"\xef\xbb\xbf"):
                 errors.append(f"{rel_j}: contains UTF-8 BOM")
@@ -508,8 +655,10 @@ def audit_workspace(root: Path) -> List[str]:
                 json.loads(raw_j.decode("utf-8"))
             except (UnicodeDecodeError, json.JSONDecodeError) as exc:
                 errors.append(f"{rel_j}: invalid JSON ({exc})")
-        for wf_py in sorted(workflows_dir.glob("*.py")):
-            raw_py = wf_py.read_bytes()
+        for wf_py in _safe_glob(workflows_dir, "*.py"):
+            raw_py = _safe_read_bytes(wf_py)
+            if raw_py is None:
+                continue
             rel_py = wf_py.relative_to(root).as_posix()
             if raw_py.startswith(b"\xef\xbb\xbf"):
                 errors.append(f"{rel_py}: contains UTF-8 BOM")
@@ -525,8 +674,10 @@ def audit_workspace(root: Path) -> List[str]:
 
     # Validate JSON and plugin source files under .agents/templates/
     if templates_dir.is_dir():
-        for tmpl_json in sorted(templates_dir.rglob("*.json")):
-            raw_j = tmpl_json.read_bytes()
+        for tmpl_json in _safe_glob(templates_dir, "*.json", recursive=True):
+            raw_j = _safe_read_bytes(tmpl_json)
+            if raw_j is None:
+                continue
             rel_j = tmpl_json.relative_to(root).as_posix()
             if raw_j.startswith(b"\xef\xbb\xbf"):
                 errors.append(f"{rel_j}: contains UTF-8 BOM")
@@ -579,12 +730,9 @@ def audit_workspace(root: Path) -> List[str]:
                             continue
                         if p_content.startswith("\ufeff"):
                             errors.append(f"{rel_j} -> {p_rel}: content contains UTF-8 BOM")
-                        p_in_fence = False
+                        p_non_fenced = {ln for ln, _ in _iter_non_fenced_lines(p_content)}
                         p_virtual_dir = (root / p_rel).parent
                         for p_ln, p_line in enumerate(p_content.splitlines(), 1):
-                            if p_line.strip().startswith(("```", "~~~")):
-                                p_in_fence = not p_in_fence
-                                continue
                             if "browser_preview" in p_line and not neg_bp_re.search(p_line):
                                 errors.append(f"{rel_j} -> {p_rel}:{p_ln}: references non-existent tool 'browser_preview'")
                             if drive_re.search(p_drive_ex_re.sub("", p_line)):
@@ -595,7 +743,7 @@ def audit_workspace(root: Path) -> List[str]:
                                 errors.append(f"{rel_j} -> {p_rel}:{p_ln}: file:// link prohibited in profile template")
                             if p_trunc_re.search(p_trunc_ex_re.sub("", p_line)):
                                 errors.append(f"{rel_j} -> {p_rel}:{p_ln}: code truncation ellipsis detected")
-                            if not p_in_fence:
+                            if p_ln in p_non_fenced:
                                 for pm in re.finditer(r"\[[^\]]+\]\(([^)]+)\)", p_line):
                                     ptgt = unquote(pm.group(1).split("#")[0].strip())
                                     if not ptgt or ptgt.startswith(
@@ -603,9 +751,9 @@ def audit_workspace(root: Path) -> List[str]:
                                     ):
                                         continue
                                     try:
-                                        pres = (p_virtual_dir / ptgt).resolve()
-                                        pres.relative_to(root.resolve())
-                                        p_link_ok = pres.exists() or pres.relative_to(root.resolve()).as_posix() in p_files
+                                        pres = _resolve_link(p_virtual_dir, ptgt)
+                                        p_rel_posix = pres.relative_to(root_resolved).as_posix()
+                                        p_link_ok = pres.exists() or p_rel_posix in p_files
                                     except (OSError, ValueError):
                                         p_link_ok = False
                                     if not p_link_ok:
@@ -761,10 +909,12 @@ def audit_workspace(root: Path) -> List[str]:
                                 errors.append(
                                     f"{rel_j} -> {p_rel}: profile parity drift — coding.json differs from disk '{p_rel}'"
                                 )
-        for plugin_src in sorted(templates_dir.rglob("*")):
-            if not plugin_src.is_file() or plugin_src.suffix.lower() not in {".js", ".mjs", ".html", ".css", ".svg"}:
+        for plugin_src in _safe_glob(templates_dir, "*", recursive=True):
+            if plugin_src.suffix.lower() not in {".js", ".mjs", ".html", ".css", ".svg"}:
                 continue
-            raw_p = plugin_src.read_bytes()
+            raw_p = _safe_read_bytes(plugin_src)
+            if raw_p is None:
+                continue
             rel_p = plugin_src.relative_to(root).as_posix()
             if raw_p.startswith(b"\xef\xbb\xbf"):
                 errors.append(f"{rel_p}: contains UTF-8 BOM")
@@ -778,11 +928,11 @@ def audit_workspace(root: Path) -> List[str]:
     # Validate artifacts catalog parity
     if artifacts_dir.is_dir():
         root_readme = artifacts_dir / "README.md"
-        root_readme_text = root_readme.read_text(encoding="utf-8", errors="replace") if root_readme.is_file() else ""
+        root_readme_text = _read_md(root_readme) if root_readme.is_file() else ""
         for cat_dir in sorted(artifacts_dir.iterdir()):
             if not cat_dir.is_dir() or cat_dir.name == "scratch":
                 continue
-            cat_files = [p for p in sorted(cat_dir.rglob("*")) if p.is_file() and p.name != "README.md"]
+            cat_files = [p for p in _safe_glob(cat_dir, "*", recursive=True) if _is_contained_file(p) and p.name != "README.md"]
             if not cat_files:
                 continue
             if root_readme.is_file() and cat_dir.name not in root_readme_text:
@@ -791,7 +941,7 @@ def audit_workspace(root: Path) -> List[str]:
             if not cat_readme.is_file():
                 errors.append(f"artifacts/{cat_dir.name}: missing README.md catalog")
             else:
-                cat_text = cat_readme.read_text(encoding="utf-8", errors="replace")
+                cat_text = _read_md(cat_readme)
                 for item in cat_files:
                     rel_item = item.relative_to(cat_dir).as_posix()
                     if rel_item not in cat_text and item.name not in cat_text:
@@ -807,15 +957,10 @@ def audit_workspace(root: Path) -> List[str]:
 
     def _extract_heading_sections(md_text: str) -> Set[str]:
         found_secs: Set[str] = set()
-        in_code_fence = False
-        for raw_ln in md_text.splitlines():
-            if raw_ln.strip().startswith(("```", "~~~")):
-                in_code_fence = not in_code_fence
-                continue
-            if not in_code_fence:
-                hm = agents_heading_re.match(raw_ln)
-                if hm:
-                    found_secs.add(hm.group(1))
+        for _ln, raw_ln in _iter_non_fenced_lines(md_text):
+            hm = agents_heading_re.match(raw_ln)
+            if hm:
+                found_secs.add(hm.group(1))
         return found_secs
 
     agents_sec_ref_re = re.compile(r"AGENTS\.md(?:\]\([^)]+\))?`?\s*§\s*(\d+(?:\.\d+)?)")
@@ -826,28 +971,22 @@ def audit_workspace(root: Path) -> List[str]:
     valid_skill_sections: Dict[str, Set[str]] = {}
     if skills_dir.is_dir():
         for sf in sorted(skills_dir.glob("*/SKILL.md")):
-            s_text = sf.read_text(encoding="utf-8", errors="replace")
+            s_text = _read_md(sf)
             s_secs = _extract_heading_sections(s_text)
             if s_secs:
                 valid_skill_sections[sf.parent.name] = s_secs
 
-    root_resolved = root.resolve()
     for f in md_files:
-        raw = f.read_bytes()
+        text = _read_raw_text(f)
         rel = f.relative_to(root).as_posix()
-        if raw.startswith(b"\xef\xbb\xbf"):
+        if text.startswith("\ufeff"):
             errors.append(f"{rel}: contains UTF-8 BOM")
-        text = raw.decode("utf-8", errors="replace")
         check_agents_sec = bool(valid_agents_sections) and (
             rel.startswith((".agents/rules/", ".agents/agents/", ".agents/skills/")) or rel == "artifacts/README.md"
         )
-        in_fence = False
+        non_fenced_set = {ln for ln, _ in _iter_non_fenced_lines(text)}
         for idx, line in enumerate(text.splitlines(), 1):
-            stripped_line = line.strip()
-            if stripped_line.startswith(("```", "~~~")):
-                in_fence = not in_fence
-                continue
-            if not in_fence:
+            if idx in non_fenced_set:
                 for m in link_re.finditer(line):
                     target = unquote(m.group(1).split("#")[0].strip())
                     if not target or target.startswith(("http://", "https://", "mailto:", "customization://", "conversation://", "sidecar://")):
@@ -856,7 +995,7 @@ def audit_workspace(root: Path) -> List[str]:
                         errors.append(f"{rel}:{idx}: file:// link prohibited in committed Markdown -> {target}")
                         continue
                     try:
-                        resolved_target = (f.parent / target).resolve()
+                        resolved_target = _resolve_link(f.parent, target)
                         resolved_target.relative_to(root_resolved)
                         link_exists = resolved_target.exists()
                     except (OSError, ValueError):
@@ -951,16 +1090,87 @@ IMPLEMENTED_MARKER_RE = re.compile(r"\bimplemented\b", re.IGNORECASE)
 NEGATED_IMPLEMENTED_RE = re.compile(r"\b(?:not|non|un|never)[\s_-]+implemented\b|\bunimplemented\b", re.IGNORECASE)
 
 
+_OPEN_FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+_CLOSE_FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})[ \t]*$")
+
+
+def _iter_non_fenced_lines(text: str) -> List[Tuple[int, str]]:
+    result: List[Tuple[int, str]] = []
+    fence_char = ""
+    fence_len = 0
+    for idx, line in enumerate(text.splitlines(), 1):
+        if not fence_char:
+            m = _OPEN_FENCE_RE.match(line)
+            if m:
+                marker, info = m.group(1), m.group(2)
+                if marker[0] == "~" or "`" not in info:
+                    fence_char = marker[0]
+                    fence_len = len(marker)
+                    continue
+            result.append((idx, line))
+        else:
+            cm = _CLOSE_FENCE_RE.match(line)
+            if cm:
+                marker = cm.group(1)
+                if marker[0] == fence_char and len(marker) >= fence_len:
+                    fence_char = ""
+                    fence_len = 0
+    return result
+
+
 def collect_warnings(root: Path) -> List[str]:
-    """Returns non-blocking hygiene warnings (leftover artifacts/scratch files and ADR drift)."""
+    """Returns non-blocking hygiene warnings (scratch leftovers, ADR drift, bloat, stale knowledge)."""
     warnings: List[str] = []
     scratch_dir = root / "artifacts" / "scratch"
     if scratch_dir.is_dir():
-        leftovers = [p for p in sorted(scratch_dir.rglob("*")) if p.is_file()]
+        try:
+            leftovers = [p for p in sorted(scratch_dir.rglob("*")) if p.is_file()]
+        except OSError:
+            leftovers = []
         if leftovers:
             warnings.append(
                 f"artifacts/scratch: {len(leftovers)} leftover file(s) found "
                 "(use Antigravity session scratch/ for temporary files)"
+            )
+
+    active_md_files: List[Path] = []
+    root_agents_md = root / "AGENTS.md"
+    if root_agents_md.is_file():
+        active_md_files.append(root_agents_md)
+    for rel_dir, glob_pat in (
+        (".agents/rules", "*.md"),
+        (".agents/agents", "*.md"),
+        (".agents/skills", "*/SKILL.md"),
+    ):
+        target_dir = root / rel_dir
+        if target_dir.is_dir():
+            try:
+                active_md_files.extend(sorted(target_dir.glob(glob_pat)))
+            except OSError:
+                continue
+    for md_path in active_md_files:
+        if not md_path.is_file():
+            continue
+        rel_md = md_path.relative_to(root).as_posix()
+        try:
+            raw_bytes = md_path.read_bytes()
+        except OSError:
+            continue
+        if rel_md.startswith(".agents/agents/") and len(raw_bytes) > AGENT_MAX_BYTES_WARN:
+            warnings.append(
+                f"{rel_md}: agent file size {len(raw_bytes)} B exceeds {AGENT_MAX_BYTES_WARN} B (10 KB) target"
+            )
+        decoded = raw_bytes.decode("utf-8", errors="replace")
+        long_lines = [
+            (idx, len(line))
+            for idx, line in _iter_non_fenced_lines(decoded)
+            if len(line) > LINE_MAX_CHARS_WARN
+        ]
+        if long_lines:
+            worst_ln, worst_len = max(long_lines, key=lambda pair: pair[1])
+            warnings.append(
+                f"{rel_md}: {len(long_lines)} line(s) exceed {LINE_MAX_CHARS_WARN} chars "
+                f"(longest line {worst_ln}: {worst_len} chars)"
             )
 
     adr_readme = root / "artifacts" / "project-memory" / "README.md"

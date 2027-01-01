@@ -1,12 +1,12 @@
 <!DOCTYPE html>
-<html lang="th">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="frame-src 'none'; child-src 'none'">
   <title>Context Memory &amp; Quota</title>
   <script src="/preload.js"></script>
-  <link rel="stylesheet" href="/styles.css?v=6">
+  <link rel="stylesheet" href="/styles.css?v=9">
 </head>
 <body>
   <main class="wrap">
@@ -16,6 +16,7 @@
         <h1>Context &amp; Quota</h1>
       </div>
       <div class="hdr-controls">
+        <button id="ringModeBtn" class="mode-btn" type="button" title="Toggle ring color: by usage type / by alert level">Ring: Type</button>
         <select id="capSelect" class="cap-select" aria-label="Context Capacity">
           <option value="">Auto</option>
           <option value="1000000">1M</option>
@@ -46,6 +47,11 @@
           <svg id="ctxRingSvg" class="ctx-ring-svg" viewBox="0 0 120 120" aria-label="Context Memory Usage Pie Chart"></svg>
         </div>
       </div>
+
+      <div id="breakdownWrap" class="bd-wrap">
+        <div id="bdBar" class="bd-bar" aria-label="Context Memory Breakdown"></div>
+        <div id="bdLegend" class="bd-legend"></div>
+      </div>
     </section>
 
     <section class="card quota-card" aria-live="polite">
@@ -63,6 +69,6 @@
       <span id="pollInfo" class="muted">Live</span>
     </footer>
   </main>
-  <script src="/app.js?v=6"></script>
+  <script src="/app.js?v=9"></script>
 </body>
 </html>

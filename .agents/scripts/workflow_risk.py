@@ -10,6 +10,7 @@ Pure Python 3.10+ Standard Library only.
 
 from __future__ import annotations
 
+import ast
 import json
 import os
 import re
@@ -72,6 +73,72 @@ CATASTROPHIC_DELETE_RE = re.compile(
     rf"\brm\b(?=[^\n;&|]*\s{_RM_CATASTROPHIC_TARGET}){_RM_RECURSIVE_FORCE_COMBO}"
     rf"|\b(?:remove-item|ri)\b(?=[^\n;&|]*\s{_PS_CATASTROPHIC_TARGET})(?=[^\n;&|]*-recurse\b)(?=[^\n;&|]*-force\b)[^\n;&|]*"
     rf")",
+    re.IGNORECASE,
+)
+
+_FILE_REDIRECT_PAT = (
+    r"(?<![<>-])(?:>>|>\||>(?!&(?:[0-9]+|-)(?=$|[\s;|&)]))(?!=)(?![\])])"
+    r"(?!\s*-?\d+(?:\.\d+)?(?=$|[\s)\]}:;,'\"&|])))"
+)
+_SED_INPLACE_PAT = r"\bsed\b[^\n;|&]*\s(?:-[nErzsu]*i\S*|--in-place(?:=\S*)?\b)"
+_OPEN_WRITE_MODE_PAT = r"['\"](?:[rwa]\+?|\+?[wa]|x)[bt]?['\"]"
+_GIT_BRANCH_CREATE_OPT = (
+    r"(?:-(?:[a-zA-Z]*[qvfFt]|vv)\b"
+    r"|--(?:quiet|verbose|force|track|no-track|create-reflog|no-color|no-column|all|remotes|color=\S+|column=\S+|abbrev=\S+))"
+)
+GIT_BRANCH_CREATE_RE = re.compile(
+    rf"\bgit(?:\.exe)?{_GIT_OPT_PREFIX}\s+(?:"
+    rf"checkout\s+(?:[^\n;|&]*\s)?(?:-[a-zA-Z]*[bB]\S*|--orphan\b)"
+    rf"|switch\s+(?:[^\n;|&]*\s)?(?:-[a-zA-Z]*[cC]\S*|--create\b|--force-create\b|--orphan\b)"
+    rf"|worktree\s+add\b[^\n;|&]*\s(?:-[a-zA-Z]*[bB]\S*|--orphan\b)"
+    rf"|branch\s+(?:[^\n;|&]*\s)?(?:-[a-zA-Z]*[cC]\b|--copy\b)"
+    rf"|branch(?:\s+{_GIT_BRANCH_CREATE_OPT})*\s+(?:['\"](?![-`])[A-Za-z0-9_./:-]+['\"]|(?![-`])[A-Za-z0-9_./:-]+)(?=$|[\s;&|)'\"])"
+    rf")",
+    re.IGNORECASE,
+)
+_PROTECTED_TARGET_PAT = (
+    r"(?:(?:^|(?<=[\s/\\'\"=>|]))AGENTS\.md\b"
+    r"|(?:^|(?<=[\s/\\'\"=>|]))\.agents[\\/]+(?:rules|agents|skills|scripts|workflows|templates|hooks\.json|version\.json)(?:[\\/:]|$|\s|['\"*):;|&])"
+    r"|(?:^|(?<=[\s/\\'\"=>|]))\.agents[\\/]+ck[\\/]+context\.json\b"
+    r"|(?:^|(?<=[\s/\\'\"=>|]))hooks\.json\b"
+    r"|(?:^|(?<=[\s/\\'\"=>|]))\.agents(?:[\\/]*\*?)(?=$|[\s'\";|&):])"
+    r"|(?:^|(?<=[\s/\\'\"=>|]))backup(?:[\\/]+[^\s'\"|;&)]*|[\\/]*\*?(?=$|[\s'\";|&):])))"
+)
+_PROTECTED_QUOTED_PATH_INNER = (
+    r"(?:AGENTS\.md"
+    r"|\.agents(?:[\\/](?:(?:rules|agents|skills|scripts|workflows|templates)(?:[\\/][^'\"]*)?|ck[\\/]context\.json|hooks\.json|version\.json))?"
+    r"|\.agents[\\/]*"
+    r"|hooks\.json"
+    r"|backup(?:[\\/][^'\"]*)?)"
+)
+_PROTECTED_PATH_CALL_ARG = (
+    r"(?:['\"](?:[^'\"]*[\\/])?" + _PROTECTED_QUOTED_PATH_INNER + r"['\"]"
+    r"|['\"](?:[^'\"]*[\\/])?\.agents['\"]\s*(?:,|\)\s*/)\s*['\"](?:rules|agents|skills|scripts|workflows|templates|hooks\.json|version\.json)['\"][^)]*"
+    r"|['\"](?:[^'\"]*[\\/])?\.agents['\"]\s*(?:,\s*['\"]ck['\"]\s*,\s*|\)\s*/\s*['\"]ck['\"]\s*/\s*)['\"]context\.json['\"][^)]*"
+    r"|['\"](?:[^'\"]*[\\/])?\.agents[\\/]+ck['\"]\s*(?:,|/|\)\s*/)\s*['\"]context\.json['\"][^)]*"
+    r"|['\"](?:[^'\"]*[\\/])?backup['\"](?:\s*,[^)]*)?)"
+)
+PROTECTED_WORKFLOW_MUTATION_RE = re.compile(
+    r"(?:"
+    r"(?:(?:^|(?<=[\s;|&(]))(?:set-content|add-content|out-file|clear-content|remove-item|move-item|rename-item|copy-item|new-item|sc|ac|clc|ni|cpi|rni|rm|del|erase|rd|rmdir|ri|mv|ren|mi|cp|tee)\b|"
+    + _SED_INPLACE_PAT
+    + r"|"
+    + _FILE_REDIRECT_PAT
+    + r")[^\n;|&]*"
+    + _PROTECTED_TARGET_PAT
+    + r"|\bfind\b[^\n;|&]*"
+    + _PROTECTED_TARGET_PAT
+    + r"[^\n;|&]*(?<=\s)-delete\b"
+    + rf"|\bgit(?:\.exe)?{_GIT_OPT_PREFIX}\s+checkout\s+(?![-])[A-Za-z0-9_./:~^{{}}-]+\s+[^\n;|&]*(?:AGENTS\.md\b|\.agents(?:[\\/](?:rules|agents|skills|scripts|workflows|templates|hooks\.json|version\.json|ck[\\/]context\.json)\b|[\\/]*$|\s|:)|backup(?:[\\/]|$|\s|:)|Ref(?:[\\/]|$|\s|:)|artifacts(?:[\\/]|$|\s|:))"
+    + r"|(?:(?:^|(?<=[\s/\\'\"=>|]))AGENTS\.md\b|(?:^|(?<=[\s/\\'\"=>|]))\.agents(?:[\\/]+(?:rules|agents|skills|scripts|workflows|templates|hooks\.json|version\.json|ck[\\/]context\.json)(?:[\\/][^\n;|&]*)?)?|(?:^|(?<=[\s/\\'\"=>|]))backup(?:[\\/][^\n;|&]*)?)[^\n;&]*\|\s*(?:(?:xargs\b[^\n;|&]*\s+)?(?:rm|del|mv|cp)\b|(?:remove-item|move-item|rename-item|clear-content|set-content|out-file|sc|ac|clc|ni|cpi|rni|rm|del|ri|mv)\b)"
+    + r"|(?:pathlib\.)?Path\s*\([^)]*" + _PROTECTED_PATH_CALL_ARG + r"[^)]*\)\s*\.\s*(?:write_text|write_bytes|unlink|rmdir|rename|replace|open\s*\([^)]*(?:mode\s*=\s*)?" + _OPEN_WRITE_MODE_PAT + r")"
+    + r"|\.rename\s*\([^)]*" + _PROTECTED_PATH_CALL_ARG
+    + r"|\.\s*replace\s*\(\s*(?:(?:(?:pathlib\.)?(?:Posix|Windows|Pure)?Path|os\.path\.join)\s*\([^\n]*?" + _PROTECTED_PATH_CALL_ARG + r"|[^,\n)]*" + _PROTECTED_PATH_CALL_ARG + r"[^,\n)]*\))"
+    + r"|open\s*\([^)]*" + _PROTECTED_PATH_CALL_ARG + r"\s*,\s*(?:mode\s*=\s*)?" + _OPEN_WRITE_MODE_PAT
+    + r"|(?:os\.(?:remove|unlink|rmdir|replace|rename|truncate)|shutil\.(?:rmtree|copy|copy2|copyfile|copytree|move))\s*\([^\n)]*" + _PROTECTED_PATH_CALL_ARG
+    + r"|\[(?:System\.)?IO\.(?:File|Directory)\]::(?:Write\w*|Append\w*|Create\w*|OpenWrite|Delete|Move|Copy|Replace)\s*\([^\n]*" + _PROTECTED_PATH_CALL_ARG
+    + r"|(?:require\s*\(\s*['\"](?:node:)?fs(?:/promises)?['\"]\s*\)|\bfs(?:\.promises)?)\.(?:writeFile|appendFile|unlink|rm|rmdir|rename|copyFile|cp|truncate)(?:Sync)?\s*\([^\n]*" + _PROTECTED_PATH_CALL_ARG
+    + r")",
     re.IGNORECASE,
 )
 
@@ -142,13 +209,37 @@ _RISK_RULES: Tuple[Dict[str, Any], ...] = (
         "tier": "red",
         "category": "workflow_protection",
         "pattern": re.compile(
-            r"(?:^|(?<=[\s;|&(]))(?:remove-item|rm|del|erase|rd|rmdir|ri)\b[^\n;|&]*\b(?:artifacts|ref)(?:[\\/*?:]|$|\s|['\"])",
+            r"(?:"
+            r"(?:^|(?<=[\s;|&(]))(?:remove-item|rm|del|erase|rd|rmdir|ri)\b[^\n;|&]*\b(?:artifacts|ref)(?:[\\/*?:]|$|\s|['\"])"
+            rf"|\bgit(?:\.exe)?{_GIT_OPT_PREFIX}\s+rm\b[^\n;|&]*\b(?:artifacts|ref)(?:[\\/*?:]|$|\s|['\"])"
+            r"|\bfind\b[^\n;|&]*\b(?:artifacts|ref)(?:[\\/*?:]|$|\s|['\"])[^\n;|&]*(?<=\s)-delete\b"
+            r")",
             re.IGNORECASE,
         ),
         "what_it_does": "Deletes user-managed documents under `artifacts/` or external references under `Ref/`.",
         "risk_impact": "Violates workflow artifact-retention guardrails and destroys audit history or user reference materials.",
         "dry_run_alternative": "List files read-only (`Get-ChildItem artifacts/` or `ls Ref/`) and ask the user how they want to handle outdated docs.",
         "rollback_plan": "Restore from Git or OS recycle bin/backup if available.",
+    },
+    {
+        "rule_id": "AMBER-git-branch-create",
+        "tier": "amber",
+        "category": "git_history",
+        "pattern": GIT_BRANCH_CREATE_RE,
+        "what_it_does": "Creates, copies, or renames a Git branch or worktree branch.",
+        "risk_impact": "Can fragment local working state away from the tracked branch unless explicitly requested.",
+        "dry_run_alternative": "Inspect existing branches read-only with `git branch --list` or `git status --short`; confirm before creating a branch.",
+        "rollback_plan": "If created accidentally, confirm clean state before running `git branch -d <branch>` after explicit user review.",
+    },
+    {
+        "rule_id": "RED-protected-workflow-mutation",
+        "tier": "red",
+        "category": "workflow_protection",
+        "pattern": PROTECTED_WORKFLOW_MUTATION_RE,
+        "what_it_does": "Mutates or deletes protected workflow files (`AGENTS.md`, `.agents/`, `hooks.json`, `.agents/ck/context.json`, or `backup/`).",
+        "risk_impact": "Bypasses Pre-Action Backup and `/approve` guardrails or corrupts workflow configuration and hooks.",
+        "dry_run_alternative": "Inspect target files read-only, create a Pre-Action Backup (`workflow_ops.py backup`), and use approved edit tools.",
+        "rollback_plan": "Restore from Pre-Action Backup (`workflow_ops.py rollback --backup <dir> --apply`).",
     },
     {
         "rule_id": "AMBER-sql-destructive-ddl",
@@ -300,6 +391,176 @@ def check_pretool_amber_command(cmd: str) -> Optional[Tuple[str, str]]:
 
 
 _SQL_COMMENT_RE = re.compile(r"(?:--(?:\s|$)[^\n]*|/\*[\s\S]*?\*/)")
+_QUOTE_ESCAPE_RE = re.compile(r'\\["\'$]|`["\']')
+_SAFE_DQ_INNER = r'(?:[^"\\`\r\n$]|\$(?![({])|\\[^"\'$\r\n`])'
+_SAFE_SQ_INNER = r"(?:''|[^'\r\n])"
+_SAFE_LITERAL_ARG_PAT = rf'(?:"{_SAFE_DQ_INNER}*"|\'{_SAFE_SQ_INNER}*\')'
+_SAFE_LITERAL_ARG_RE = re.compile(rf"^{_SAFE_LITERAL_ARG_PAT}$")
+_SHELL_SEG_DELIM_RE = re.compile(r"&&|\|\||[;|\r\n]")
+_GIT_SUBCMD_HEAD_RE = re.compile(
+    r"^\s*(?:&\s*)?['\"]?(?:[A-Za-z0-9_.:/\\-]*[\\/])?git(?:\.exe)?['\"]?"
+    r"(?:\s+(?:-[Cc](?:\s+(?:\"[^\"]*\"|'[^']*'|\S+))|--(?:git-dir|work-tree|namespace|no-pager|paginate|bare|literal-pathspecs)(?:=(?:\"[^\"]*\"|'[^']*'|\S+))?))*"
+    r"\s+(commit|tag|merge|revert|log)\b",
+    re.IGNORECASE,
+)
+_SEARCH_CMD_HEAD_RE = re.compile(
+    r"^\s*(?:&\s*)?['\"]?(?:[A-Za-z0-9_.:/\\-]*[\\/])?(select-string|sls|rg|grep|egrep|fgrep)(?:\.exe)?['\"]?(?=\s|$)",
+    re.IGNORECASE,
+)
+_GIT_MSG_FLAG_RE = re.compile(rf"((?:^|\s)(?-i:-am|-ma|-m|--message)(?:\s+|=)){_SAFE_LITERAL_ARG_PAT}")
+_GIT_GREP_FLAG_RE = re.compile(rf"((?:^|\s)--grep(?:\s+|=)){_SAFE_LITERAL_ARG_PAT}")
+_SEARCH_TOKEN_RE = re.compile(r"""--?[A-Za-z0-9-]+=(?:@?"[^"]*"@?|@?'[^']*'@?)|@?"[^"]*"@?|@?'[^']*'@?|<\(|>>|>\|?|\||\S+""")
+_SEARCH_SHORT_BOOL_CLUSTER_RE = re.compile(r"^-[inlcwvrRHhoqsFEPxSu]+$")
+_SEARCH_BOOL_LONG_FLAGS = frozenset({
+    "--ignore-case",
+    "--line-number",
+    "--fixed-strings",
+    "--word-regexp",
+    "--invert-match",
+    "--quiet",
+    "--silent",
+    "--files-with-matches",
+    "--count",
+    "--recursive",
+    "--no-heading",
+    "--with-filename",
+    "-simplematch",
+    "-casesensitive",
+    "-allmatches",
+    "-quiet",
+    "-notmatch",
+    "-list",
+})
+_SEARCH_EXEC_FLAG_RE = re.compile(r"(?:^|\s)--(?:pre|hostname-bin|pager)(?:=|\s|$)", re.IGNORECASE)
+
+
+def _is_search_pattern_flag(tok: str) -> bool:
+    return tok == "-e" or tok.lower() in ("-pattern", "--pattern", "--regexp")
+
+
+def _is_search_bool_flag(tok: str) -> bool:
+    if _SEARCH_SHORT_BOOL_CLUSTER_RE.fullmatch(tok):
+        return True
+    return tok.lower() in _SEARCH_BOOL_LONG_FLAGS
+
+
+def _split_shell_segments_quote_aware(cmd: str) -> Optional[List[Tuple[str, str]]]:
+    parts: List[Tuple[str, str]] = []
+    start = 0
+    in_quote: Optional[str] = None
+    idx = 0
+    n = len(cmd)
+    while idx < n:
+        ch = cmd[idx]
+        if in_quote is None:
+            if ch in ("'", '"'):
+                in_quote = ch
+                idx += 1
+                continue
+            m = _SHELL_SEG_DELIM_RE.match(cmd, idx)
+            if m:
+                parts.append((cmd[start:idx], m.group(0)))
+                idx = m.end()
+                start = idx
+                continue
+        elif in_quote == "'":
+            if ch == "'":
+                if idx + 1 < n and cmd[idx + 1] == "'":
+                    idx += 2
+                    continue
+                in_quote = None
+        else:
+            if ch == '"':
+                in_quote = None
+        idx += 1
+    if in_quote is not None:
+        return None
+    parts.append((cmd[start:], ""))
+    return parts
+
+
+def _blank_search_segment(segment: str) -> str:
+    tokens = list(_SEARCH_TOKEN_RE.finditer(segment))
+    if not tokens:
+        return segment
+    replacements: List[Tuple[int, int, str]] = []
+    saw_pattern = False
+    expect_pattern = False
+    skip_next_value = False
+    saw_unknown_flag = False
+    for idx, tok_match in enumerate(tokens):
+        if idx == 0:
+            continue
+        tok = tok_match.group(0)
+        if tok in (">", ">>", ">|", "<(", "|") or tok.startswith((">", "<(")):
+            break
+        if expect_pattern:
+            expect_pattern = False
+            if _SAFE_LITERAL_ARG_RE.fullmatch(tok):
+                replacements.append((tok_match.start(), tok_match.end(), '""'))
+            saw_pattern = True
+            continue
+        if skip_next_value:
+            skip_next_value = False
+            continue
+        if tok.startswith("-") and not (len(tok) >= 2 and tok[0] in ('"', "'")):
+            if tok == "--":
+                continue
+            if "=" in tok:
+                flag_name, _, flag_val = tok.partition("=")
+                if _is_search_pattern_flag(flag_name):
+                    if _SAFE_LITERAL_ARG_RE.fullmatch(flag_val):
+                        val_start = tok_match.start() + len(flag_name) + 1
+                        replacements.append((val_start, tok_match.end(), '""'))
+                    saw_pattern = True
+                elif not _is_search_bool_flag(flag_name):
+                    saw_unknown_flag = True
+                continue
+            if _is_search_pattern_flag(tok):
+                expect_pattern = True
+                continue
+            if _is_search_bool_flag(tok):
+                continue
+            skip_next_value = True
+            saw_unknown_flag = True
+            continue
+        if not saw_pattern and not saw_unknown_flag:
+            saw_pattern = True
+            if _SAFE_LITERAL_ARG_RE.fullmatch(tok):
+                replacements.append((tok_match.start(), tok_match.end(), '""'))
+    if not replacements:
+        return segment
+    result = segment
+    for start, end, rep in reversed(replacements):
+        result = result[:start] + rep + result[end:]
+    return result
+
+
+def _strip_benign_literal_args(cmd: str) -> str:
+    if _QUOTE_ESCAPE_RE.search(cmd):
+        return cmd
+    parts = _split_shell_segments_quote_aware(cmd)
+    if parts is None:
+        return cmd
+    out: List[str] = []
+    for seg, delim in parts:
+        cleaned = seg
+        gm = _GIT_SUBCMD_HEAD_RE.match(seg)
+        if gm:
+            sub = gm.group(1).lower()
+            head = seg[: gm.end()]
+            tail = seg[gm.end() :]
+            if sub in ("commit", "tag", "merge", "revert"):
+                tail = _GIT_MSG_FLAG_RE.sub(r'\1""', tail)
+            elif sub == "log":
+                tail = _GIT_GREP_FLAG_RE.sub(r'\1""', tail)
+            cleaned = head + tail
+        else:
+            sm = _SEARCH_CMD_HEAD_RE.match(seg)
+            if sm and not _SEARCH_EXEC_FLAG_RE.search(seg):
+                cleaned = _blank_search_segment(cleaned)
+        out.append(cleaned + delim)
+    return "".join(out)
 
 
 def classify_command_risk(command: str) -> Dict[str, Any]:
@@ -307,12 +568,13 @@ def classify_command_risk(command: str) -> Dict[str, Any]:
     raw = str(command or "").strip()
     if not raw:
         raise ValueError("check-command requires a non-empty command string.")
-    sql_clean = _SQL_COMMENT_RE.sub(" ", raw)
+    scan_text = _strip_benign_literal_args(raw)
+    sql_clean = _SQL_COMMENT_RE.sub(" ", scan_text)
 
     findings: List[Dict[str, Any]] = []
     seen_ids: set[str] = set()
     for rule in _RISK_RULES:
-        target_text = sql_clean if rule["rule_id"].startswith("AMBER-sql-") else raw
+        target_text = sql_clean if rule["rule_id"].startswith("AMBER-sql-") else scan_text
         if rule["pattern"].search(target_text) and rule["rule_id"] not in seen_ids:
             seen_ids.add(rule["rule_id"])
             findings.append(
@@ -446,8 +708,94 @@ _SHORTCUT_MARKER_RE = re.compile(
     r"(?:#|//|/\*|\*)\s*(?:HACK|WORKAROUND|FIXME|KLUDGE|TEMP_FIX|QUICK_FIX)\s*:",
     re.IGNORECASE,
 )
-_ASSERT_LITERAL_RE = re.compile(r"""(?:==\s*['"\d]|assertEqual\s*\([^,]+,\s*['"\d]|toBe\s*\(\s*['"\d]|toEqual\s*\(\s*['"\d])""")
+_ASSERT_LITERAL_RE = re.compile(r"""(?:==\s*['"\d]|assert(?:Almost)?Equal\s*\([^,]+,\s*['"\d]|toBe\s*\(\s*['"\d]|toEqual\s*\(\s*['"\d])""")
 _QUOTED_STRING_RE = re.compile(r"""(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')""")
+_PY_ASSERT_MAX_LINE_LEN = 2000
+_PY_ASSERT_MSG_POS_INDEX: Dict[str, int] = {
+    "assertTrue": 1,
+    "assertFalse": 1,
+    "assertIsNone": 1,
+    "assertIsNotNone": 1,
+    "assertEqual": 2,
+    "assertNotEqual": 2,
+    "assertIs": 2,
+    "assertIsNot": 2,
+    "assertIn": 2,
+    "assertNotIn": 2,
+    "assertIsInstance": 2,
+    "assertNotIsInstance": 2,
+    "assertGreater": 2,
+    "assertGreaterEqual": 2,
+    "assertLess": 2,
+    "assertLessEqual": 2,
+    "assertRegex": 2,
+    "assertNotRegex": 2,
+    "assertCountEqual": 2,
+    "assertListEqual": 2,
+    "assertDictEqual": 2,
+    "assertSetEqual": 2,
+    "assertTupleEqual": 2,
+    "assertMultiLineEqual": 2,
+    "assertSequenceEqual": 2,
+}
+
+
+def _is_pure_assert_msg(node: ast.AST) -> bool:
+    for sub in ast.walk(node):
+        if isinstance(sub, (ast.Call, ast.NamedExpr, ast.Yield, ast.YieldFrom, ast.Await)):
+            return False
+    return True
+
+
+def _canonical_py_assert_signature(line: str) -> Optional[str]:
+    stripped = line.strip()
+    if not stripped or len(stripped) > _PY_ASSERT_MAX_LINE_LEN:
+        return None
+    try:
+        tree = ast.parse(stripped, mode="exec")
+    except (SyntaxError, ValueError, RecursionError):
+        return None
+    if len(tree.body) != 1:
+        return None
+    stmt = tree.body[0]
+    if isinstance(stmt, ast.Assert):
+        if stmt.msg is not None and not _is_pure_assert_msg(stmt.msg):
+            return None
+        return "assert:" + ast.dump(stmt.test, include_attributes=False)
+    if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call):
+        call = stmt.value
+        if (
+            not isinstance(call.func, ast.Attribute)
+            or not isinstance(call.func.value, ast.Name)
+            or call.func.value.id != "self"
+            or not call.func.attr.startswith("assert")
+        ):
+            return None
+        if any(isinstance(a, ast.Starred) for a in call.args):
+            return None
+        if any(kw.arg is None for kw in call.keywords):
+            return None
+        method = call.func.attr
+        non_msg_kws: List[ast.keyword] = []
+        for kw in call.keywords:
+            if kw.arg == "msg":
+                if not _is_pure_assert_msg(kw.value):
+                    return None
+            else:
+                non_msg_kws.append(kw)
+        core_args = list(call.args)
+        msg_pos = _PY_ASSERT_MSG_POS_INDEX.get(method)
+        if msg_pos is not None and len(core_args) == msg_pos + 1:
+            if not _is_pure_assert_msg(core_args[-1]):
+                return None
+            core_args = core_args[:-1]
+        args_dump = ",".join(ast.dump(a, include_attributes=False) for a in core_args)
+        kw_dump = ",".join(
+            f"{kw.arg}={ast.dump(kw.value, include_attributes=False)}"
+            for kw in sorted(non_msg_kws, key=lambda k: k.arg or "")
+        )
+        return f"call:{method}|args:({args_dump})|kw:({kw_dump})"
+    return None
 
 
 def _strip_quoted_strings(line: str) -> str:
@@ -604,13 +952,22 @@ def audit_diff_text(diff_text: str) -> Dict[str, Any]:
             elif rem_asserts and add_asserts:
                 from collections import Counter
 
-                common = Counter(ln.strip() for ln in rem_asserts) & Counter(
-                    ln.strip() for _lno, ln in add_asserts
+                is_py_test = current_file.lower().endswith(".py")
+
+                def _assert_key(ln: str) -> str:
+                    if is_py_test:
+                        sig = _canonical_py_assert_signature(ln)
+                        if sig is not None:
+                            return sig
+                    return f"raw:{ln.strip()}"
+
+                common = Counter(_assert_key(ln) for ln in rem_asserts) & Counter(
+                    _assert_key(ln) for _lno, ln in add_asserts
                 )
                 rem_cancel = Counter(common)
                 net_rem: List[str] = []
                 for ln in rem_asserts:
-                    key = ln.strip()
+                    key = _assert_key(ln)
                     if rem_cancel[key] > 0:
                         rem_cancel[key] -= 1
                     else:
@@ -618,7 +975,7 @@ def audit_diff_text(diff_text: str) -> Dict[str, Any]:
                 add_cancel = Counter(common)
                 net_add: List[Tuple[int, str]] = []
                 for lno, ln in add_asserts:
-                    key = ln.strip()
+                    key = _assert_key(ln)
                     if add_cancel[key] > 0:
                         add_cancel[key] -= 1
                     else:

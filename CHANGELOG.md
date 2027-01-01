@@ -10,6 +10,24 @@
 
 All notable changes to **Antigravity Agent Workflow with Auto-Swarm** are documented in this file in reverse chronological order.
 
+### [v1.18.0] — 2027-01-01 — SSOT Lean Architecture, Least-Privilege Subagents, Hardened Hooks U1–U4 (AST Diff Gate & Runtime Branch Ask) & Upgraded 5-Category Bilingual Context Meter
+
+#### Added & Upgraded
+- **5-Category Bilingual Context Meter & Compact Quota Side Pane (`.agents/templates/plugins/context-meter/`, `workflow_ops.py`):** Split Context Memory into `5` color-coded usage categories (*Conversation*, *Tools*, *Subagents*, *AI Thinking*, *System & Rules*) with a `Ring: Type` / `Ring: Level` toggle, synced plugin UI language (`ui_config.json`: Thai/English via `setup`, `set-language`, or `install-context-plugin --language`), added `.agents/ck/context_capacity.json` & `CONTEXT_METER_CAPACITY_MAP` overrides, filtered `PLANNER_RESPONSE` token records accurately, reset `aria-valuenow`, moved `Weekly`/`5h` labels above rings with color-coded reset countdowns (`<25%`/`Full` green, `25–50%` orange, `>50%` red), and compacted the Quota Usage box (`~245px`, Option A, `?v=9`) so cards and footer fit cleanly without vertical overflow (`11/11` Node tests passing).
+- **SSOT Prompt Bloat Reduction, Dynamic 2-Pool Swarm Policy & Output Mode Precedence (`AGENTS.md`, `.agents/rules/`, `.agents/agents/`, `4` Profiles, `verify_workflow.py`):** Cut active Markdown bloat across rules/agents/profiles (zero drift across all `4` profiles sharing a single core), added the explicit Output Mode & Filename Precedence Table, unified the Retry Ladder, replaced hardcoded model matrices with Dynamic 2-Pool runtime resolution (`swarm action:"models"`), and added non-blocking bloat `[WARN]` guards plus fenced-code-block skipping & `OSError` resilience in `verify_workflow.py`.
+- **Least-Privilege Subagents & Domain-Leak Cleanup (`.agents/agents/`, `4` Profiles):** Enforced `mainAgent: false` on Read-Only/specialist subagents, tightened `sandbox` policies, and removed cross-domain leaks with automated parity tests.
+- **Refreshed `v1.18.0` End-to-End Flowcharts & Bilingual Manuals (`.github/assets/workflow-flowchart-{en,th}.jpg`, `README.md`, `manual/`):** Re-rendered pixel-sharp `2688x1512` EN & TH workflow flowcharts and synced all `6` manuals plus `README.md` and `CHANGELOG.md` to `v1.18.0`.
+
+#### Hardened & Fixed
+- **Hooks U1–U4 Security & Ergonomics Revision (`workflow_hooks.py`, `workflow_risk.py`, `test_workflow_ops_and_hooks.py`):**
+  - **U1 (`_has_today_backup`):** Switched to Fail-Closed latest-backup integrity verification (`backup_sha == expected_sha`, `size`, `timestamp`, `st_nlink == 1`, full-chain symlink/junction checks across `backup_root` → `files/` → backup & `live_path`) allowing clean same-day multi-edits without mid-task backup churn while keeping `status == "absent"` Fail-Safe.
+  - **U2 (`_is_session_artifact_path`):** Expanded outside-repo write allowlist strictly to safe top-level session Artifacts (`.html,.htm,.md,.png,.jpg,.jpeg,.webp,.svg,.json,.txt,.csv,.pdf`), `scratch/`, and `browser_sandbox/{uploads,references}/` (requiring absolute `artifactDirectoryPath`, pre-`resolve()` symlink/junction chain checks, hardlink rejection, and executable extension blocking).
+  - **U3 (`AMBER-git-branch-create` Runtime `ask`):** Converted Git branch creation (`checkout -b/-B`, `switch -c`, `worktree -b`, `branch <name>`) from hard-deny to always-prompt runtime confirmation (`decision: "ask"` / `"force_ask"`, never silently `"allow"` even when `amber_policy=off`), deferred until **all** Tier Red `deny` checks finish (preventing short-circuit downgrade on chained destructive commands), and hardened `BUILTIN_GIT_ALIAS_RE` (`GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_*`, `git config alias.*`, `include.path`) plus combined branch flags (`-vC`, `-fc`, `-fM`).
+  - **U4 (Python `ast` Fail-Closed `test_expectation_tampering`):** Added 1:1 canonical AST assertion cancellation `(func_name, core_args, non_msg_keywords)` on `.py` tests (pure `msg`-only changes produce `0` false positives; value changes, side-effectful `msg`, `assertAlmostEqual` precision edits, and `SyntaxError`/non-Python cases fall back Fail-Closed to regex `[MAJOR]`).
+- **Performance, Read-Only `learn recall` & Sibling Re-check Fixes (`verify_workflow.py`, `workflow_learning.py`, `workflow_hooks.py`, `workflow_ops.py`):** Accelerated `audit_workspace` (`6.6s` → `2.4s`), made `learn recall` strictly Read-Only by default (`--record-telemetry` opt-in), fixed `PostToolUse` non-zero exit capture with fast zero-exit early return, closed `21` verified defects from Sibling Re-check, and expanded regression coverage to `87` Python tests + `11` Node tests.
+
+---
+
 ### [v1.17.0] — 2026-12-30 — Evolutionary Problem-Solving, Sanctioned Auto-Swarm Skill & `check-swarm`, Runtime Tier Red/Amber Hooks, PostToolUse Escalation & Recall, Anti-Quick-Fix Gate, Bug Ledger `/bug-hunt`, 4-Layer Tool Advisor & `manual/` Hub
 
 #### Fixed & Optimized
@@ -369,6 +387,24 @@ All notable changes to **Antigravity Agent Workflow with Auto-Swarm** are docume
 ## ภาษาไทย
 
 บันทึกการเปลี่ยนแปลงสำคัญทั้งหมดของโปรเจกต์ **Antigravity Agent Workflow with Auto-Swarm** เรียงจากรุ่นล่าสุดลงไปครับ
+
+### [v1.18.0] — 2027-01-01 — สถาปัตยกรรม SSOT กะทัดรัด, ซับเอเจนต์ Least-Privilege, ขันน็อตฮุค U1–U4 (AST Diff Gate & ถามสร้าง Branch รันไทม์) และหน้าปัด Context Meter 5 หมวด 2 ภาษา
+
+#### เพิ่มเติมและอัปเกรด
+- **ปลั๊กอิน Context Memory Usage แยก 5 หมวด 2 ภาษา & Quota Usage กะทัดรัด (`.agents/templates/plugins/context-meter/`, `workflow_ops.py`):** แยกการใช้ความจำเป็น `5` หมวดสี (*สนทนา*, *เครื่องมือ*, *ซับเอเจนต์*, *การคิด AI*, *ฐานระบบและกฎ*) พร้อมปุ่มสลับโหมดสีวงแหวน (`สี: ประเภท` / `สี: ระดับ`), ซิงค์ภาษาหน้าปัดไทย/อังกฤษอัตโนมัติ (`ui_config.json` ผ่าน `setup`, `set-language`, หรือ `install-context-plugin --language`), รองรับ `.agents/ck/context_capacity.json` และ `CONTEXT_METER_CAPACITY_MAP`, กรอง `PLANNER_RESPONSE` แม่นยำ, รีเซ็ต `aria-valuenow`, ย้ายป้าย `Weekly`/`5h` เหนือวงแหวนพร้อมสีเวลารอรีเซ็ต (`<25%`/`Full` เขียว, `25–50%` ส้ม, `>50%` แดง), และลดความสูงกล่อง Quota Usage ตาม Option A (`~245px`, `?v=9`) ให้พอดีขอบล่างพร้อมแถบ Footer ครบไม่ล้นจอ (ผ่านเทสต์ Node `11/11`)
+- **ลด Prompt Bloat แบบ SSOT, นโยบาย Swarm 2 พูลไดนามิก และตารางลำดับการแสดงชื่อไฟล์ (`AGENTS.md`, `.agents/rules/`, `.agents/agents/`, 4 โปรไฟล์, `verify_workflow.py`):** ลดขนาดไฟล์ Markdown ที่โหลดซ้ำซ้อนและล็อกความตรงกัน 100% ของทั้ง `4` โปรไฟล์, เพิ่มตาราง Output Mode & Filename Precedence, รวม Retry Ladder เป็นเส้นเดียว, เปลี่ยนตารางโมเดลเป็นนโยบายไดนามิก 2 พูล (`swarm action:"models"`), และเพิ่ม `[WARN]` กัน Bloat รวมถึงข้าม Fenced Code Block และ `OSError` guard ใน `verify_workflow.py`
+- **ซับเอเจนต์แบบ Least-Privilege และล้าง Domain Leak (`.agents/agents/`, 4 โปรไฟล์):** ตั้ง `mainAgent: false` สำหรับซับเอเจนต์สายอ่าน/เฉพาะทาง, คุม `sandbox`, และล้างข้อมูลข้ามโดเมนพร้อมเทสต์ Parity อัตโนมัติ
+- **อัปเดตภาพ Flowcharts `v1.18.0` EN/TH และคู่มือทั้งหมด (`.github/assets/workflow-flowchart-{en,th}.jpg`, `README.md`, `manual/`):** เรนเดอร์แผนภาพความละเอียดเต็ม `2688x1512` ใหม่ทั้งภาษาอังกฤษและภาษาไทย พร้อมซิงค์คู่มือครบ `6` ไฟล์, `README.md` และ `CHANGELOG.md` เป็นรุ่น `v1.18.0`
+
+#### ขันน็อตและแก้ไข
+- **ปรับปรุงความปลอดภัยและลดแรงเสียดทานฮุค U1–U4 (`workflow_hooks.py`, `workflow_risk.py`, `test_workflow_ops_and_hooks.py`):**
+  - **U1 (`_has_today_backup`):** เปลี่ยนเป็นตรวจ integrity ของ Pre-Action Backup ล่าสุดของวันนั้นแบบ Fail-Closed (`backup_sha == expected_sha`, `size`, `timestamp`, `st_nlink == 1`, เดินตรวจ symlink/junction ทุกชั้น) อนุญาตแก้ไฟล์ Protected ซ้ำในวันเดียวกันได้โดยไม่สร้าง backup กลางทางซ้ำซ้อน และคง `status == "absent"` แบบ Fail-Safe
+  - **U2 (`_is_session_artifact_path`):** ขยายสิทธิ์เขียนนอกโปรเจกต์เฉพาะ Session Artifact ที่ปลอดภัย (`.html,.htm,.md,.png,.jpg,.jpeg,.webp,.svg,.json,.txt,.csv,.pdf`), `scratch/`, และ `browser_sandbox/{uploads,references}/` พร้อมบังคับ absolute path, ตรวจ symlink/junction ก่อน `resolve()`, บล็อก hardlink และบล็อกไฟล์ executable 100%
+  - **U3 (`AMBER-git-branch-create` ถามรันไทม์ `ask`):** เปลี่ยนการสร้าง Git Branch (`checkout -b/-B`, `switch -c`, `worktree -b`, `branch <name>`) จาก hard-deny เป็นถามยืนยันรันไทม์เสมอ (`decision: "ask"`/`"force_ask"` แม้ `amber_policy=off`) โดยรันหลังตรวจ Tier Red ครบทุกชั้น (กัน short-circuit downgrade บนคำสั่งต่อโซ่) และอุด alias/config injection (`GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_*`, `git config alias.*`, `include.path`) รวมถึงแฟล็กรวม (`-vC`, `-fc`, `-fM`)
+  - **U4 (`test_expectation_tampering` ด้วย Python `ast` แบบ Fail-Closed):** เพิ่มการหักล้าง 1:1 ด้วย canonical AST `(func_name, core_args, non_msg_keywords)` บนไฟล์ `.py` (เพิ่มเฉพาะ `msg` ไม่ติด false positive แต่การเปลี่ยนค่า, `msg` ที่มี side-effect, เปลี่ยน `places` ใน `assertAlmostEqual` หรือ `SyntaxError` ยังจับ `[MAJOR]` ครบ)
+- **เร่งความเร็ว, `learn recall` อ่านอย่างเดียว และปิดจุดบกพร่อง Sibling Re-check (`verify_workflow.py`, `workflow_learning.py`, `workflow_hooks.py`, `workflow_ops.py`):** เร่ง `audit_workspace` (`6.6s` → `2.4s`), ปรับ `learn recall` เป็น Read-Only โดยค่าเริ่มต้น (`--record-telemetry` แบบ opt-in), ซ่อม `PostToolUse` จับ non-zero exit + early return, ปิดจุดบกพร่องจริง `21` รายการ และขยายชุดทดสอบเป็น `87` Python tests + `11` Node tests
+
+---
 
 ### [v1.17.0] — 2026-12-30 — ระบบเรียนรู้เชิงวิวัฒนาการ, สกิล `auto-swarm` & `check-swarm`, ฮุคบังคับเตือน Tier Red/Amber, PostToolUse ดักจับ/นับรอบ/ค้นคืนอัตโนมัติ, ด่านกันแก้ขอไปที, คลังบั๊ก `/bug-hunt`, ตัวแนะนำเครื่องมือ 4 ชั้น และศูนย์รวมคู่มือ `manual/`
 

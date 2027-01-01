@@ -865,6 +865,7 @@ def recall_knowledge(
     limit: int = 5,
     include_retired: bool = False,
     exclude_ids: Optional[Union[Sequence[str], Set[str]]] = None,
+    record_telemetry: bool = False,
 ) -> Dict[str, Any]:
     clean_query = (query or "").strip()
     norm_files = normalize_rel_paths(files) if files else []
@@ -972,7 +973,8 @@ def recall_knowledge(
 
     mem_path = learning_memory_path(root)
     if (
-        (mem_path.is_file() or mem_path.parent.is_dir())
+        record_telemetry
+        and mem_path.is_file()
         and not _is_junction_or_symlink(mem_path)
         and not _is_junction_or_symlink(mem_path.parent)
     ):
@@ -1269,6 +1271,7 @@ def run_learn(
     query: Optional[str] = None,
     limit: int = 5,
     include_retired: bool = False,
+    record_telemetry: bool = False,
     entry_id: Optional[str] = None,
     target: Optional[str] = None,
     outcome: Optional[str] = None,
@@ -1301,6 +1304,7 @@ def run_learn(
             tags=tags,
             limit=limit,
             include_retired=include_retired,
+            record_telemetry=record_telemetry,
         )
         if json_output:
             _safe_print(json.dumps(result, indent=2, ensure_ascii=False))
@@ -1331,6 +1335,47 @@ def run_learn(
     mem_path = learning_memory_path(root)
     if _is_junction_or_symlink(mem_path) or _is_junction_or_symlink(mem_path.parent):
         raise ValueError(f"Refused to access learning memory through symlink/junction: {mem_path}")
+    is_read_only = (
+        action == "list"
+        or (action == "profile" and (profile_op or "list").strip().lower() == "list")
+        or (action == "prune" and not apply)
+    )
+    if is_read_only:
+        return _run_learn_locked(
+            action=action,
+            error_type=error_type,
+            context=context,
+            resolution=resolution,
+            root_cause=root_cause,
+            tags=tags,
+            files=files,
+            failed_approach=failed_approach,
+            failed_approaches=failed_approaches,
+            verify_cmd=verify_cmd,
+            severity=severity,
+            category=category,
+            mistake=mistake,
+            preferred=preferred,
+            entry_id=entry_id,
+            target=target,
+            outcome=outcome,
+            profile_op=profile_op,
+            profile_key=profile_key,
+            profile_rule=profile_rule,
+            note=note,
+            min_count=min_count,
+            candidates_only=candidates_only,
+            save_solution=save_solution,
+            stale_days=stale_days,
+            apply=apply,
+            force=force,
+            json_output=json_output,
+            quiet=quiet,
+            root=root,
+            mem_path=mem_path,
+            now_utc=now_utc,
+            load_tasks_fn=load_tasks_fn,
+        )
     with _file_lock(mem_path.parent / ".learning_memory.lock"):
         return _run_learn_locked(
             action=action,
@@ -2157,6 +2202,58 @@ def run_bug(
     now = (now_utc or _utc_now()).astimezone(timezone.utc)
     now_iso = _format_rfc3339_utc(now)
 
+    if action == "list":
+        store = load_bugs_store(bpath)
+        filter_status = (status or "").strip().lower()
+        filter_sev = (severity or "").strip().lower()
+        if filter_status and filter_status not in BUG_VALID_STATUSES:
+            raise ValueError(f"Invalid --status '{filter_status}'.")
+        if filter_sev and filter_sev not in BUG_VALID_SEVERITIES:
+            raise ValueError(f"Invalid --severity '{filter_sev}'.")
+        items = []
+        for item in store["bugs"].values():
+            if not isinstance(item, dict):
+                continue
+            if filter_status and str(item.get("status") or "").lower() != filter_status:
+                continue
+            if filter_sev and str(item.get("severity") or "").lower() != filter_sev:
+                continue
+            items.append(item)
+        items.sort(
+            key=lambda x: (
+                BUG_STATUS_RANK.get(str(x.get("status") or "open").lower(), 9),
+                BUG_SEVERITY_RANK.get(str(x.get("severity") or "minor").lower(), 9),
+                str(x.get("id") or ""),
+            )
+        )
+        result = {"action": "list", "count": len(items), "bugs": items}
+        if json_output:
+            _safe_print(json.dumps(result, indent=2, ensure_ascii=False))
+        else:
+            if not items:
+                _safe_print("[Bug] No matching bugs.")
+            else:
+                _safe_print(f"[Bug] {len(items)} bug(s):")
+                for b in items:
+                    _safe_print(
+                        f"  - {b['id']} [{str(b.get('severity', '')).upper()}] [{str(b.get('status', '')).upper()}] {b.get('title')}"
+                    )
+        return result
+
+    if action == "summary":
+        summ = summarize_bug_ledger(root, now_utc=now)
+        result = {"action": "summary", "summary": summ}
+        if json_output:
+            _safe_print(json.dumps(result, indent=2, ensure_ascii=False))
+        else:
+            sev_map = summ["open_by_severity"]
+            _safe_print(
+                f"[Bug Summary] open={summ['open'] + summ['in_progress']} "
+                f"(critical={sev_map['critical']}, major={sev_map['major']}, minor={sev_map['minor']}) | "
+                f"resolved={summ['resolved']} | stale>3d={summ['stale_gt_3d']} | overdue>7d={summ['overdue_gt_7d']}"
+            )
+        return result
+
     with _file_lock(bpath.parent / ".bugs.lock"):
         store = load_bugs_store(bpath)
 
@@ -2206,57 +2303,6 @@ def run_bug(
                 _safe_print(json.dumps(result, indent=2, ensure_ascii=False))
             else:
                 _safe_print(f"[Bug] Added {bid} [{sev.upper()}] {clean_title}")
-            return result
-
-        if action == "list":
-            filter_status = (status or "").strip().lower()
-            filter_sev = (severity or "").strip().lower()
-            if filter_status and filter_status not in BUG_VALID_STATUSES:
-                raise ValueError(f"Invalid --status '{filter_status}'.")
-            if filter_sev and filter_sev not in BUG_VALID_SEVERITIES:
-                raise ValueError(f"Invalid --severity '{filter_sev}'.")
-            items = []
-            for item in store["bugs"].values():
-                if not isinstance(item, dict):
-                    continue
-                if filter_status and str(item.get("status") or "").lower() != filter_status:
-                    continue
-                if filter_sev and str(item.get("severity") or "").lower() != filter_sev:
-                    continue
-                items.append(item)
-            items.sort(
-                key=lambda x: (
-                    BUG_STATUS_RANK.get(str(x.get("status") or "open").lower(), 9),
-                    BUG_SEVERITY_RANK.get(str(x.get("severity") or "minor").lower(), 9),
-                    str(x.get("id") or ""),
-                )
-            )
-            result = {"action": "list", "count": len(items), "bugs": items}
-            if json_output:
-                _safe_print(json.dumps(result, indent=2, ensure_ascii=False))
-            else:
-                if not items:
-                    _safe_print("[Bug] No matching bugs.")
-                else:
-                    _safe_print(f"[Bug] {len(items)} bug(s):")
-                    for b in items:
-                        _safe_print(
-                            f"  - {b['id']} [{str(b.get('severity', '')).upper()}] [{str(b.get('status', '')).upper()}] {b.get('title')}"
-                        )
-            return result
-
-        if action == "summary":
-            summ = summarize_bug_ledger(root, now_utc=now)
-            result = {"action": "summary", "summary": summ}
-            if json_output:
-                _safe_print(json.dumps(result, indent=2, ensure_ascii=False))
-            else:
-                sev_map = summ["open_by_severity"]
-                _safe_print(
-                    f"[Bug Summary] open={summ['open'] + summ['in_progress']} "
-                    f"(critical={sev_map['critical']}, major={sev_map['major']}, minor={sev_map['minor']}) | "
-                    f"resolved={summ['resolved']} | stale>3d={summ['stale_gt_3d']} | overdue>7d={summ['overdue_gt_7d']}"
-                )
             return result
 
         raw_bid = (bug_id or "").strip().upper()

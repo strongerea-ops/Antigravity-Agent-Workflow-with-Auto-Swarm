@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SidecarApp, Response } from 'sidecar_sdk';
-import { fetchAgyQuota, isValidConversationId, readConversationContext } from './meter_core.mjs';
+import { fetchAgyQuota, isValidConversationId, readConversationContext, readPluginUiLanguage } from './meter_core.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
+const PLUGIN_ROOT = resolve(__dirname, '..', '..');
 const STATIC_FILES = {
   '/styles.css': ['styles.css', 'text/css; charset=utf-8'],
   '/app.js': ['app.js', 'application/javascript; charset=utf-8'],
@@ -44,16 +45,17 @@ for (const [route, [file, contentType]] of Object.entries(STATIC_FILES)) {
 app.api('/api/context', (data) => {
   const conv = String(data.conversationId || app.config.conversationId || '').trim();
   const cap = data.capacity ? Number(data.capacity) : null;
+  const uiLanguage = readPluginUiLanguage(PLUGIN_ROOT);
   if (!conv || !isValidConversationId(conv)) {
-    return { conversationId: null, available: false, reason: 'Open a conversation to monitor Context Memory Usage.', etag: 'empty' };
+    return { conversationId: null, available: false, uiLanguage, reason: 'Open a conversation to monitor Context Memory Usage.', etag: `empty-${uiLanguage}` };
   }
   const snap = readConversationContext(conv, cap);
   const etag = createHash('sha256')
-    .update(`${conv}|${cap || 'auto'}|${snap.mtimeMs || 0}|${snap.size || 0}|${snap.usedTokens || 0}`)
+    .update(`v3|${uiLanguage}|${conv}|${cap || 'auto'}|${snap.mtimeMs || 0}|${snap.size || 0}|${snap.usedTokens || 0}|${snap.breakdown?.tools || 0}`)
     .digest('hex')
     .slice(0, 24);
-  if (data.etag && data.etag === etag) return { conversationId: conv, unchanged: true, etag };
-  return { ...snap, etag };
+  if (data.etag && data.etag === etag) return { conversationId: conv, unchanged: true, uiLanguage, etag };
+  return { ...snap, uiLanguage, etag };
 }, 'GET');
 
 app.api('/api/quota', (data) => {

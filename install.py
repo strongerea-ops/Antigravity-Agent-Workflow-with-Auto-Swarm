@@ -21,7 +21,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, List, Optional, Sequence, Tuple
 
-REPO_VERSION = "v1.17.0"
+REPO_VERSION = "v1.18.0"
 REPO_ARCHIVE_NAME = f"Antigravity-Agent-Workflow-with-Auto-Swarm-{REPO_VERSION}.zip"
 REPO_ZIP_URL = (
     "https://github.com/strongerea-ops/"
@@ -1177,10 +1177,11 @@ def _record_post_upgrade_placeholder_state(
     if ck_path.is_file():
         try:
             loaded = json.loads(ck_path.read_text(encoding="utf-8"))
-            if isinstance(loaded, dict):
-                ck = loaded
         except (OSError, UnicodeDecodeError, json.JSONDecodeError):
             return
+        if not isinstance(loaded, dict):
+            return
+        ck = loaded
     ck["post_upgrade_placeholders_pending"] = bool(remaining_tokens)
     ck["post_upgrade_version"] = upgraded_version or REPO_VERSION
     ck_path.parent.mkdir(parents=True, exist_ok=True)
