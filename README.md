@@ -57,8 +57,8 @@ Even if you are **not a programmer**, you can drop these files into any project 
 *(Note: Clicking a workflow command like `/handoff` or `/vibe` runs it immediately. Built-in Antigravity commands like `/compact` or `/plan` must be typed directly into the chat box followed by pressing `Enter`.)*
 
 <p align="center">
-  <img src="./.github/assets/memory-context-usage.jpg" alt="Context Memory Usage & Quota Pie Charts" width="380" /><br/>
-  <sub><b>Live Context Memory Usage &amp; Quota Monitor</b> — zero-token side pane plugin (4-level alerts: Normal / Warning / High / Critical)</sub>
+  <img src="./.github/assets/memory-context-usage.jpg" alt="Context Memory Usage & Quota Pie Charts" width="280" /><br/>
+  <sub><b>Live Context Memory Usage &amp; Quota Monitor</b> — zero-token side pane plugin (5-category breakdown, bilingual TH/EN UI, 4-level alerts &amp; balanced 50/50 Quota rings)</sub>
 </p>
 
 ### 1-Minute Auto-Install (No Technical Background Needed!)
@@ -277,8 +277,8 @@ This project is licensed under the **GNU General Public License v3.0 (GPL-3.0)**
 *(หมายเหตุ: คำสั่งของเวิร์กโฟลว์ เช่น `/handoff` หรือ `/vibe` คลิกจากเมนูแล้ว AI รันต่อให้ทันที ส่วนคำสั่งหลักของแอป Antigravity เช่น `/compact` หรือ `/plan` ผู้ใช้พิมพ์ลงในช่องแชตแล้วกดปุ่ม `Enter` ด้วยตนเองครับ)*
 
 <p align="center">
-  <img src="./.github/assets/memory-context-usage.jpg" alt="หน้าต่างปลั๊กอิน Context Memory Usage และกราฟวงกลม Quota" width="380" /><br/>
-  <sub><b>ปลั๊กอิน Context Memory Usage &amp; Quota Monitor</b> — แสดง Token และโควตาแบบเรียลไทม์ไม่กินโควตาโมเดล (เตือน 4 ระดับ: ปกติ / เตือน / สูง / วิกฤต)</sub>
+  <img src="./.github/assets/memory-context-usage.jpg" alt="หน้าต่างปลั๊กอิน Context Memory Usage และกราฟวงกลม Quota" width="280" /><br/>
+  <sub><b>ปลั๊กอิน Context Memory Usage &amp; Quota Monitor</b> — แสดง Token แยก 5 หมวดและโควตาแบบเรียลไทม์ไม่กินโควตาโมเดล (รองรับไทย/อังกฤษ, เตือน 4 ระดับ และสัดส่วนกล่อง 50/50)</sub>
 </p>
 
 ### ติดตั้งอัตโนมัติใน 1 นาที (ไม่ต้องมีพื้นฐานเทคนิค!)
